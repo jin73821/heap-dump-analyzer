@@ -186,7 +186,7 @@ class ThreadDumpTemplateSmokeTest {
         assertTrue(ok.contains("id=\"thdPanel-report\""));
         assertTrue(ok.contains("/js/lib/chart.umd.min.js"));
         for (String id : new String[]{"thdBanner", "thdKpi", "thdStateChart", "thdTrendChart", "thdFindings", "thdAiBody", "thdDiag", "thdDeadlocks",
-                "thdLockBody", "thdStuckBody", "thdCpuBody", "thdThreadBody", "thdGroups", "thdPoolBody", "thdRaw", "thdReportFrame"}) {
+                "thdLockBody", "thdStuckBody", "thdCpuBody", "thdThreadBody", "thdGroups", "thdPoolBody", "thdRawLines", "thdRawSnap", "thdRawBusy", "thdLoading", "thdReportBusy", "thdReportFrame"}) {
             assertTrue(ok.contains("id=\"" + id + "\""), "결과 화면에 #" + id + " 가 없다 — 스크립트가 그릴 자리가 사라졌다");
         }
         // 2.7.1 — 옛 행에 추정 미들웨어가 남아 있어도 보이지 않는다(확정할 수 없는 값은 싣지 않는다)
@@ -618,7 +618,17 @@ class ThreadDumpTemplateSmokeTest {
         String an = resource("/static/js/thread-dump-analyze.js");
         assertFalse(an.contains("m.middleware"), "옛 결과의 추정 미들웨어를 화면에 쓴다");
         assertTrue(an.contains("placeAiCard(R.snapshots.length > 1)"), "스냅샷 1개일 때 AI 카드를 추이 자리로 옮기지 않는다");
-        assertTrue(an.contains("var TABS = ['summary', 'locks', 'threads', 'ai', 'report'];"), "AI 분석 탭이 탭 목록에 없다(해시 이동·전환 불가)");
+        assertTrue(an.contains("var TABS = ['summary', 'locks', 'threads', 'raw', 'ai', 'report'];"), "AI 분석·원문 탭이 탭 목록에 없다(해시 이동·전환 불가)");
+        // 2026-12-03 — 움직이는 차트·늦게 뜨는 스피너·원문 탭
+        assertFalse(an.contains("animation: false"), "차트가 다시 움직임 없이 그려진다");
+        assertTrue(an.contains("if (calmMotion()) return false;"), "동작 줄이기 설정에서도 차트가 움직인다");
+        assertTrue(an.contains("var unbusy = delayedBusy(byId('thdLoading'));"), "결과를 받는 동안 스피너가 뜨지 않는다");
+        assertTrue(an.contains("delayedBusy(byId('thdReportBusy'))") && an.contains("delayedBusy(byId('thdRawBusy'))"), "리포트·원문을 읽는 동안 스피너가 뜨지 않는다");
+        assertTrue(an.contains("if (name === 'raw') initRaw();"), "원문 탭을 처음 열 때 원문을 읽지 않는다");
+        assertTrue(an.contains("var h = esc(text);"), "원문 줄을 이스케이프하지 않는다(덤프 안의 < > 가 마크업으로 해석된다)");
+        for (String fn : new String[]{"thdRawMore", "thdRawGoSnap", "thdRawPickFile", "thdRawGoLine", "thdRawFind", "thdRawDownload"}) {
+            assertTrue(an.contains("window." + fn + " = " + fn + ";"), "템플릿이 부르는 " + fn + " 가 전역에 없다");
+        }
         assertTrue(an.contains("setAiBodies(sevHtml, h);"), "요약 탭에는 심각도 띠만, AI 탭에는 전체를 그리지 않는다");
         // 화면이 아는 실패 코드 = 서버가 내는 실패 코드
         for (String code : new String[]{"NOT_THREAD_DUMP", "UNSUPPORTED_FORMAT", "EMPTY", "TOO_LARGE", "TIMEOUT", "CANCELLED", "FILE_MISSING",

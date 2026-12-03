@@ -32,7 +32,7 @@ Always respond in Korean (한국어). Code and technical identifiers remain in E
 | `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 |
 | `LLM_RAG.md` | 31 · 32 · 39 · 40 · 41 · 42 · 43 · 44 · 81 · 82 · 83 · 84 · 85 · 86 · 87 · 88 · 89 · 94 |
 | `GC_LOG.md` | 49 · 50 · 51 · 52 · 53 · 54 · 55 · 57 · 58 · 60 · 61 · 62 · 63 · 64 · 66 · 67 · 68 |
-| `THREAD_DUMP.md` | 72 · 73 · 74 · 75 · 76 · 77 · 78 · 79 · 80 · 90 · 91 |
+| `THREAD_DUMP.md` | 72 · 73 · 74 · 75 · 76 · 77 · 78 · 79 · 80 · 90 · 91 · 95 |
 
 새 규약·함정은 해당 영역 문서에 넣는다. 함정은 마지막 번호 다음 번호를 쓰고 위 색인에도 추가한다. 소스 주석이 번호로 참조하므로 **기존 번호를 바꾸거나 재사용하지 말 것.**
 
@@ -55,11 +55,11 @@ Java Spring Boot **4.1.1** + Java **17** (런타임 OpenJDK 21) 웹앱. 분석 �
 
 ```bash
 mvn clean package -DskipTests           # 빌드 (10~13초)
-mvn test                                 # 단위 테스트 전체 1409건 (라이브 4건 기본 skip, 약 35초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
+mvn test                                 # 단위 테스트 전체 1416건 (라이브 4건 기본 skip, 약 35초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
 mvn test -Dtest=HttpHeaderValuesTest     # 단일 클래스
 mvn test -Dtest='HttpHeaderValuesTest#메서드명'   # 단일 메서드
 mvn test -Dtest=ChromaLiveIntegrationTest -Dchroma.live=true   # Chroma 라이브 통합 (실행 중인 Chroma 스택 필요)
-java -jar target/heap-analyzer-2.7.9.jar   # 버전은 pom.xml <version>과 항상 일치
+java -jar target/heap-analyzer-2.7.10.jar   # 버전은 pom.xml <version>과 항상 일치
 bash restart.sh                          # 운영(18080) 재기동
 ```
 

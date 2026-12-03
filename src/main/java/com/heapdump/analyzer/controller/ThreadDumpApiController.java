@@ -235,6 +235,47 @@ public class ThreadDumpApiController {
                 .body(new FileSystemResource(file));
     }
 
+    /**
+     * 원문 보기(2026-12-03) — {@code from} 번째 줄부터 {@code count} 줄. 묶음이면 {@code file} 로 구성 파일을 고른다(없으면 첫 파일).
+     * 줄 번호는 분석과 같은 기준이라 스냅샷 firstLine 으로 바로 갈 수 있다. 파일 내용을 내리므로 처음 여는 쪽(from=1)·이동은 수행자를 남긴다.
+     */
+    @GetMapping("/api/thread-dump/{filename:.+}/raw")
+    public ResponseEntity<Map<String, Object>> raw(@PathVariable String filename,
+                                                   @RequestParam(name = "file", required = false) String file,
+                                                   @RequestParam(name = "from", defaultValue = "1") long from,
+                                                   @RequestParam(name = "count", defaultValue = "500") int count,
+                                                   Principal principal) {
+        String safe = service.validateFilename(filename);
+        long t0 = System.currentTimeMillis();
+        Map<String, Object> m = new LinkedHashMap<>(service.rawPage(safe, file, from, count));
+        logRaw("raw-view", safe, m.get("file"), from, t0, principal);
+        m.put("success", true);
+        return ResponseEntity.ok(m);
+    }
+
+    /** 원문에서 찾기 — {@code from} 번째 줄부터 {@code q} 가 든 첫 줄. 시간 상한을 넘기면 {@code timedOut} + {@code scannedTo}. */
+    @GetMapping("/api/thread-dump/{filename:.+}/raw/find")
+    public ResponseEntity<Map<String, Object>> rawFind(@PathVariable String filename,
+                                                       @RequestParam(name = "file", required = false) String file,
+                                                       @RequestParam(name = "from", defaultValue = "1") long from,
+                                                       @RequestParam(name = "q") String q,
+                                                       Principal principal) {
+        String safe = service.validateFilename(filename);
+        long t0 = System.currentTimeMillis();
+        Map<String, Object> m = new LinkedHashMap<>(service.rawFind(safe, file, from, q));
+        logger.debug("[ThreadDump] action=raw-find file={} member={} from={} found={} elapsed={}ms by={}",
+                safe, m.get("file"), from, m.get("line"), System.currentTimeMillis() - t0, AuthUtil.who(principal));
+        m.put("success", true);
+        return ResponseEntity.ok(m);
+    }
+
+    /** 원문 보기 감사 — 파일을 처음 열 때(from=1)만 INFO, 스크롤로 이어 읽는 쪽은 DEBUG(한 번 보는 데 수십 줄이 쌓이지 않게). */
+    private void logRaw(String action, String safe, Object member, long from, long t0, Principal principal) {
+        long ms = System.currentTimeMillis() - t0;
+        if (from <= 1) logger.info("[ThreadDump] action={} file={} member={} from={} elapsed={}ms by={}", action, safe, member, from, ms, AuthUtil.who(principal));
+        else logger.debug("[ThreadDump] action={} file={} member={} from={} elapsed={}ms by={}", action, safe, member, from, ms, AuthUtil.who(principal));
+    }
+
     @DeleteMapping("/api/thread-dump/{filename:.+}")
     public ResponseEntity<Map<String, Object>> delete(@PathVariable String filename,
                                                       @RequestParam(defaultValue = "true") boolean deleteFile,
@@ -481,6 +522,29 @@ public class ThreadDumpApiController {
     public ResponseEntity<String> heapResult(@PathVariable String filename) {
         var l = heap().load(heap().validateFilename(filename));
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(l.json());
+    }
+
+    /** 힙 모드 원문 보기 — 분석에 넣은 것과 같은 변환 텍스트(jstack 형식). 계약은 {@code /api/thread-dump/{fn}/raw} 와 같다. */
+    @GetMapping("/api/thread-dump/heap/{filename:.+}/raw")
+    public ResponseEntity<Map<String, Object>> heapRaw(@PathVariable String filename,
+                                                       @RequestParam(name = "from", defaultValue = "1") long from,
+                                                       @RequestParam(name = "count", defaultValue = "500") int count,
+                                                       Principal principal) {
+        String safe = heap().validateFilename(filename);
+        long t0 = System.currentTimeMillis();
+        Map<String, Object> m = new LinkedHashMap<>(heap().rawPage(safe, from, count));
+        logRaw("heap-raw-view", safe, m.get("file"), from, t0, principal);
+        m.put("success", true);
+        return ResponseEntity.ok(m);
+    }
+
+    @GetMapping("/api/thread-dump/heap/{filename:.+}/raw/find")
+    public ResponseEntity<Map<String, Object>> heapRawFind(@PathVariable String filename,
+                                                           @RequestParam(name = "from", defaultValue = "1") long from,
+                                                           @RequestParam(name = "q") String q) {
+        Map<String, Object> m = new LinkedHashMap<>(heap().rawFind(heap().validateFilename(filename), from, q));
+        m.put("success", true);
+        return ResponseEntity.ok(m);
     }
 
     /** 힙 결과 화면 카드 — 요약 + 이 힙 덤프에 연결된 스레드 덤프. 실패해도 200(available=false)으로 답한다. */

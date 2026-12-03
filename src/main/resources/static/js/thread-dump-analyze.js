@@ -47,6 +47,25 @@
     }
     function isModalOpen(ov) { return !!ov && ov.classList.contains('open') && !ov.classList.contains('closing'); }
 
+    /**
+     * 늦게 뜨는 스피너(2026-12-03) — 150ms 안에 끝나면 아예 보이지 않고(깜빡임 방지), 뜨면 최소 300ms 는 머문다.
+     * 돌려준 함수를 부르면 내린다. 결과 로딩·원문 읽기·리포트 만들기가 같이 쓴다.
+     */
+    var BUSY_DELAY_MS = 150, BUSY_MIN_MS = 300;
+    function delayedBusy(el) {
+        if (!el) return function () {};
+        var shownAt = 0, done = false;
+        var t = setTimeout(function () { if (!done) { el.hidden = false; shownAt = Date.now(); } }, BUSY_DELAY_MS);
+        return function () {
+            if (done) return;
+            done = true;
+            clearTimeout(t);
+            var wait = shownAt ? Math.max(0, BUSY_MIN_MS - (Date.now() - shownAt)) : 0;
+            if (wait) setTimeout(function () { el.hidden = true; }, wait); else el.hidden = true;
+        };
+    }
+    function calmMotion() { return !!(window.Common && Common.reduceMotion && Common.reduceMotion()); }
+
     function toast(msg, type) {
         var wrap = byId('cdToastWrap');
         if (!wrap) { alert(msg); return; }
@@ -299,7 +318,9 @@
     function shortClass(cls) { if (!cls) return '?'; var i = cls.lastIndexOf('.'); return i < 0 ? cls : cls.substring(i + 1); }
 
     function loadAndRender() {
+        var unbusy = delayedBusy(byId('thdLoading'));
         Common.fetchJSON(api('/result')).then(function (r) {
+            unbusy();
             if (!r || !r.meta || !Array.isArray(r.tracks)) {
                 showError('저장된 결과를 읽지 못했습니다. 다시 분석하세요.', 'RESULT_CORRUPT');
                 return;
@@ -310,7 +331,7 @@
             var steps = [
                 ['종합 배너', renderBanner], ['KPI', renderKpi], ['차트', renderCharts], ['소견', renderFindings], ['파싱 진단', renderDiagnostics],
                 ['교착', renderDeadlocks], ['락 경합', renderLocks], ['정체 스레드', renderStuck], ['CPU', renderCpu],
-                ['스레드 표', renderThreads], ['스택 묶음', renderGroups], ['풀', renderPools], ['원문', renderRaw],
+                ['스레드 표', renderThreads], ['스택 묶음', renderGroups], ['풀', renderPools], ['원문 이동 목록', renderRawSnapOptions],
                 ['구성 파일', renderMembers], ['힙 점유', renderHeapMemory]
             ];
             // 한 영역의 렌더 오류가 화면 전체를 비우지 않게 따로 감싼다
@@ -320,6 +341,7 @@
             var hash = (window.location.hash || '').replace('#', '');
             if (TABS.indexOf(hash) > 0) thdTab(hash);
         }).catch(function (e) {
+            unbusy();
             failed('결과 조회 실패', e);
             if (HEAP_MODE) { var c = null; try { c = JSON.parse(e.body || '{}').code; } catch (x) { ignored('오류 코드 파싱', x); } showError(errMsg(e, '스레드 정보를 만들지 못했습니다.'), c); return; }
             if (e && e.status === 404) showError('분석 결과가 없습니다. 다시 분석하세요.', 'NO_RESULT');
@@ -328,9 +350,12 @@
     }
 
     // ── 탭 ────────────────────────────────────────────────────
-    var TABS = ['summary', 'locks', 'threads', 'ai', 'report'];
+    var TABS = ['summary', 'locks', 'threads', 'raw', 'ai', 'report'];
+    var _tab = 'summary';
     function thdTab(name) {
         if (TABS.indexOf(name) < 0) name = 'summary';
+        var prev = _tab;
+        _tab = name;
         TABS.forEach(function (t) {
             var panel = byId('thdPanel-' + t);
             if (panel) panel.hidden = t !== name;
@@ -341,6 +366,8 @@
             b.setAttribute('aria-selected', on ? 'true' : 'false');
         });
         if (name === 'report') initReport();
+        if (name === 'raw') initRaw();
+        if (name === 'summary' && prev !== 'summary') replayCharts();   // 숨은 탭에서 그려진 차트도 보일 때 자라나게
         try { if (window.history && history.replaceState) history.replaceState(null, '', name === 'summary' ? window.location.pathname : '#' + name); }
         catch (e) { ignored('탭 해시 갱신', e); }
     }
@@ -420,38 +447,92 @@
     }
 
     var _charts = [];
+    var _stateChart = null, _trendChart = null;
+    var _chartSnap = 0;          // 상태 분포 차트가 보여 주는 스냅샷(추이 막대를 누르면 바뀐다 — 다른 표의 기준 스냅샷 _focus 는 그대로)
+
+    /** 막대가 바닥에서 자라나며 나타난다(막대마다 조금씩 늦게). 동작 줄이기면 끈다. */
+    function chartAnimation() {
+        if (calmMotion()) return false;
+        return {
+            duration: 650, easing: 'easeOutQuart',
+            delay: function (ctx) { return ctx.type === 'data' && ctx.mode === 'default' ? ctx.dataIndex * 45 + ctx.datasetIndex * 25 : 0; }
+        };
+    }
+    /** 다른 탭에 있다가 요약으로 돌아오면 처음부터 다시 자라나게 한다(숨은 캔버스는 크기 0 으로 그려졌을 수 있다). */
+    function replayCharts() {
+        if (calmMotion()) { _charts.forEach(function (c) { try { c.resize(); } catch (e) { ignored('차트 크기 맞춤', e); } }); return; }
+        _charts.forEach(function (c) { try { c.resize(); c.reset(); c.update(); } catch (e) { ignored('차트 다시 그리기', e); } });
+    }
+    function stateNote(i) {
+        var snap = R.snapshots[i] || {};
+        return '스냅샷 ' + (i + 1) + '번' + (snap.tsText ? ' · ' + snap.tsText : '') + (i !== _focus ? ' (추이에서 고름)' : '');
+    }
+    function stateData(i) {
+        var snap = R.snapshots[i] || {};
+        var keys = STATE_ORDER.filter(function (s) { return snap.states && snap.states[s]; });
+        return { keys: keys, labels: keys.map(function (s) { return STATE_KO[s]; }), values: keys.map(function (s) { return snap.states[s]; }),
+                 colors: keys.map(function (s) { return STATE_COLOR[s]; }) };
+    }
+    /** 추이 막대를 누르면 상태 분포를 그 스냅샷으로 — 데이터만 바꿔 update 하므로 막대가 새 값으로 움직인다. */
+    function showChartSnap(i) {
+        if (!_stateChart || i == null || i < 0 || i >= R.snapshots.length) return;
+        _chartSnap = i;
+        var d = stateData(i);
+        _stateChart.data.labels = d.labels;
+        _stateChart.data.datasets[0].data = d.values;
+        _stateChart.data.datasets[0].backgroundColor = d.colors;
+        _stateChart.update(calmMotion() ? 'none' : undefined);
+        byId('thdStateNote').textContent = stateNote(i);
+        if (_trendChart) _trendChart.update('none');   // 고른 스냅샷 열만 진하게
+    }
     function renderCharts() {
         placeAiCard(R.snapshots.length > 1);
         if (!window.Chart) return;
         _charts.forEach(function (c) { try { c.destroy(); } catch (e) { ignored('차트 정리', e); } });
         _charts = [];
-        var snap = R.snapshots[_focus];
-        if (!snap) return;
-        var keys = STATE_ORDER.filter(function (s) { return snap.states && snap.states[s]; });
-        byId('thdStateNote').textContent = '스냅샷 ' + (_focus + 1) + '번' + (snap.tsText ? ' · ' + snap.tsText : '');
-        _charts.push(new Chart(byId('thdStateChart'), {
+        _stateChart = _trendChart = null;
+        _chartSnap = _focus;
+        if (!R.snapshots[_focus]) return;
+        var d = stateData(_focus);
+        byId('thdStateNote').textContent = stateNote(_focus);
+        _stateChart = new Chart(byId('thdStateChart'), {
             type: 'bar',
-            data: { labels: keys.map(function (s) { return STATE_KO[s]; }),
-                datasets: [{ data: keys.map(function (s) { return snap.states[s]; }), backgroundColor: keys.map(function (s) { return STATE_COLOR[s]; }), borderRadius: 4, maxBarThickness: 34 }] },
-            options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: false,
-                plugins: { legend: { display: false } },
+            data: { labels: d.labels, datasets: [{ data: d.values, backgroundColor: d.colors, borderRadius: 4, maxBarThickness: 34 }] },
+            options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: chartAnimation(),
+                plugins: { legend: { display: false },
+                    tooltip: { callbacks: { label: function (ctx) {
+                        var all = ctx.dataset.data.reduce(function (a, b) { return a + b; }, 0) || 1;
+                        return ' ' + fmtNum(ctx.parsed.x) + '개 (' + Math.round(ctx.parsed.x * 1000 / all) / 10 + '%)';
+                    } } } },
                 scales: { x: { beginAtZero: true, ticks: { precision: 0 } }, y: { ticks: { font: { size: 11 } } } } }
-        }));
+        });
+        _charts.push(_stateChart);
         var many = R.snapshots.length > 1;
         byId('thdTrendChart').style.display = many ? '' : 'none';
         byId('thdTrendEmpty').style.display = many ? 'none' : '';
         if (!many) return;
+        byId('thdTrendNote').textContent = '스냅샷마다 상태별 스레드 수 · 막대를 누르면 상태 분포가 그 스냅샷으로 바뀝니다';
         var used = STATE_ORDER.filter(function (s) { return R.snapshots.some(function (x) { return x.states && x.states[s]; }); });
-        _charts.push(new Chart(byId('thdTrendChart'), {
+        // 고른 스냅샷 열은 진하게, 나머지는 옅게(색 끝에 알파 2자리)
+        var shade = function (color) { return function (ctx) { return ctx.dataIndex === _chartSnap ? color : color + '80'; }; };
+        _trendChart = new Chart(byId('thdTrendChart'), {
             type: 'bar',
             data: { labels: R.snapshots.map(function (x) { return '#' + (x.idx + 1) + (x.tsText ? ' ' + x.tsText.slice(-8) : ''); }),
                 datasets: used.map(function (s) {
-                    return { label: STATE_KO[s], data: R.snapshots.map(function (x) { return (x.states && x.states[s]) || 0; }), backgroundColor: STATE_COLOR[s], stack: 'st' };
+                    return { label: STATE_KO[s], data: R.snapshots.map(function (x) { return (x.states && x.states[s]) || 0; }), backgroundColor: shade(STATE_COLOR[s]), stack: 'st' };
                 }) },
-            options: { responsive: true, maintainAspectRatio: false, animation: false,
-                plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } },
+            options: { responsive: true, maintainAspectRatio: false, animation: chartAnimation(),
+                interaction: { mode: 'index', intersect: false },
+                onClick: function (ev, els) { if (els && els.length) showChartSnap(els[0].index); },
+                onHover: function (ev, els) { var c = ev.native && ev.native.target; if (c) c.style.cursor = els && els.length ? 'pointer' : ''; },
+                plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } },
+                    tooltip: { callbacks: {
+                        title: function (items) { var x = R.snapshots[items[0].dataIndex] || {}; return '스냅샷 ' + (items[0].dataIndex + 1) + '번' + (x.tsText ? ' · ' + x.tsText : ''); },
+                        footer: function (items) { return '합계 ' + fmtNum(items.reduce(function (a, it) { return a + it.parsed.y; }, 0)) + '개'; }
+                    } } },
                 scales: { x: { stacked: true, ticks: { font: { size: 10 }, maxRotation: 0, autoSkip: true } }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } } }
-        }));
+        });
+        _charts.push(_trendChart);
     }
 
     function renderFindings() {
@@ -869,16 +950,11 @@
         }).join('') : '<tr><td colspan="6" class="gcl-empty">이름에 번호가 붙은 스레드 묶음이 없습니다.</td></tr>';
     }
 
-    function renderRaw() {
-        var raw = R.rawSample || {};
-        var lines = (raw.firstDumpHead && raw.firstDumpHead.length) ? raw.firstDumpHead : (raw.head || []);
-        var note = raw.firstDumpLine && raw.firstDumpLine > 1 ? '(첫 덤프는 ' + raw.firstDumpLine + '번째 줄에서 시작합니다)\n' : '';
-        byId('thdRaw').textContent = note + lines.join('\n');
-    }
 
     // ── 리포트 탭 ─────────────────────────────────────────────
     var _reportMode = null;
     var _reportTimer = null;
+    var _reportUnbusy = null;   // 만드는 중 스피너를 내리는 함수(PDF 인라인은 load 가 안 올 수 있어 HTML 로 바꿀 때도 내린다)
     function reportUrl(mode) {
         return Common.appPath('/thread-dump/' + (HEAP_MODE ? 'heap/' : 'analyze/') + encodeURIComponent(THD_FILENAME) + (mode === 'pdf' ? '/print-pdf?mode=inline' : '/print-html'));
     }
@@ -887,6 +963,10 @@
         if (!frame) return;
         if (_reportTimer) { clearTimeout(_reportTimer); _reportTimer = null; }
         _reportMode = mode;
+        if (_reportUnbusy) _reportUnbusy();
+        var unbusy = _reportUnbusy = delayedBusy(byId('thdReportBusy'));
+        var onDone = function () { frame.removeEventListener('load', onDone); unbusy(); };
+        frame.addEventListener('load', onDone);
         frame.src = reportUrl(mode);
         byId('thdReportHtmlBtn').classList.toggle('active', mode === 'html');
         byId('thdReportPdfBtn').classList.toggle('active', mode === 'pdf');
@@ -905,6 +985,232 @@
         var frame = byId('thdReportFrame');
         if (!frame || frame.getAttribute('src')) return;      // 이미 로드됨 (함정 6 — !frame.src 로 판정하지 않는다)
         thdReportMode('html', false);
+    }
+
+    // ── 원문 탭(2026-12-03) ────────────────────────────────────
+    // GET …/raw?file=&from=&count= 로 쪽 단위로 읽는다(줄 번호 = 분석 기준). 화면에는 최대 RAW_KEEP 줄만 두고,
+    // 아래로 읽어 넘치면 위를, 위로 읽어 넘치면 아래를 떼어 큰 파일에서도 DOM 이 커지지 않게 한다.
+    var RAW_PAGE = 500, RAW_KEEP = 4000, RAW_CONTEXT = 40;
+    var _raw = { inited: false, file: null, files: [], start: 1, end: 0, eof: false, busy: false, target: null,
+                 query: '', findFrom: 1, size: null };
+    var rawApi = function (path, params) {
+        var q = Object.keys(params).filter(function (k) { return params[k] != null && params[k] !== ''; })
+            .map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+        return api(path) + (q ? '?' + q : '');
+    };
+    function rawStatus(msg, cls) {
+        var el = byId('thdRawStatus');
+        if (!el) return;
+        el.textContent = msg || '';
+        el.className = 'thd-raw-status' + (cls ? ' ' + cls : '');
+    }
+    function rawSummary() {
+        if (_raw.end < _raw.start) return '표시할 줄이 없습니다.';
+        return fmtNum(_raw.start) + '–' + fmtNum(_raw.end) + '번째 줄' + (_raw.eof ? ' (끝)' : '')
+            + (_raw.size != null ? ' · 파일 ' + fmtBytes(_raw.size) : '');
+    }
+    var STATE_RE = /java\.lang\.Thread\.State: ([A-Z_]+)/;
+    function rawLineHtml(n, text, cut) {
+        var cls = 'thd-raw-ln';
+        var t = text.replace(/^\s+/, '');
+        if (t.charAt(0) === '"') cls += ' hd';
+        if (text.indexOf('Full thread dump ') >= 0) cls += ' snap';
+        if (cut) cls += ' cut';
+        if (n === _raw.target) cls += ' target';
+        var h = esc(text);
+        if (_raw.query && text.toLowerCase().indexOf(_raw.query.toLowerCase()) >= 0) {
+            var qe = esc(_raw.query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            h = h.replace(new RegExp(qe, 'gi'), function (m) { return '<mark>' + m + '</mark>'; });
+        } else {
+            var m = STATE_RE.exec(text);
+            if (m) h = h.replace('State: ' + m[1], 'State: <span class="st-' + m[1] + '">' + m[1] + '</span>');
+        }
+        return '<div class="' + cls + '" data-n="' + n + '"><span class="n">' + n + '</span><span class="t">' + h + '</span></div>';
+    }
+    function rawChunkHtml(d) {
+        var cut = {};
+        (d.cut || []).forEach(function (c) { cut[c] = true; });
+        return (d.lines || []).map(function (line, i) { return rawLineHtml(d.from + i, line, cut[d.from + i]); }).join('');
+    }
+    function rawFetch(from, count) {
+        _raw.busy = true;
+        var unbusy = delayedBusy(byId('thdRawBusy'));
+        return Common.fetchJSON(rawApi('/raw', { file: HEAP_MODE ? null : _raw.file, from: from, count: count }))
+            .then(function (d) {
+                unbusy(); _raw.busy = false;
+                _raw.size = d.size;
+                if (!HEAP_MODE && Array.isArray(d.files)) syncRawFiles(d.files, d.file);
+                if (!_raw.file) _raw.file = d.file;
+                var nameEl = byId('thdRawFileName');
+                if (nameEl) nameEl.textContent = d.file || '';
+                return d;
+            })
+            .catch(function (e) {
+                unbusy(); _raw.busy = false;
+                failed('원문 읽기', e);
+                rawStatus(errMsg(e, '원문을 읽지 못했습니다.'), 'bad');
+                throw e;
+            });
+    }
+    function syncRawFiles(files, current) {
+        _raw.files = files;
+        var sel = byId('thdRawFile');
+        if (!sel) return;
+        sel.hidden = files.length < 2;
+        if (files.length < 2) return;
+        if (sel.options.length !== files.length) {
+            sel.innerHTML = files.map(function (f, i) { return '<option value="' + esc(f) + '">' + (i + 1) + '. ' + esc(f) + '</option>'; }).join('');
+        }
+        sel.value = current;
+    }
+    function rawButtons() {
+        byId('thdRawPrev').hidden = _raw.start <= 1;
+        byId('thdRawNext').hidden = _raw.eof;
+        var box = byId('thdRawLines');
+        var eofEl = box.querySelector('.thd-raw-eof');
+        if (_raw.eof && !eofEl) box.insertAdjacentHTML('beforeend', '<div class="thd-raw-eof">— 파일 끝 —</div>');
+        else if (!_raw.eof && eofEl) eofEl.remove();
+    }
+    /** {@code line} 근처를 새로 읽어 그 줄을 보이게 한다. target 이면 그 줄을 노랗게 표시한다. */
+    function rawLoadAt(line, target) {
+        line = Math.max(1, Math.floor(line || 1));
+        var from = Math.max(1, line - RAW_CONTEXT);
+        _raw.target = target ? line : null;
+        return rawFetch(from, RAW_PAGE).then(function (d) {
+            if (!d.lines.length && d.from > 1) {
+                rawStatus('파일이 ' + fmtNum(d.from - 1) + '줄보다 짧습니다. 줄 번호를 확인하세요.', 'warn');
+                return;
+            }
+            _raw.start = d.from;
+            _raw.end = d.from + d.lines.length - 1;
+            _raw.eof = d.eof;
+            byId('thdRawLines').innerHTML = rawChunkHtml(d);
+            rawButtons();
+            var view = byId('thdRawView');
+            var el = view.querySelector('.thd-raw-ln[data-n="' + line + '"]');
+            view.scrollTop = el && line > 1 ? Math.max(0, el.offsetTop - 60) : 0;
+            rawStatus(rawSummary() + (d.limitHit ? ' · 크기 상한까지만 읽었습니다' : ''), d.limitHit ? 'warn' : '');
+        }).catch(function (e) { ignored('원문 이동', e); });
+    }
+    /** 앞(-1)·뒤(1)로 한 쪽 더. 넘치면 반대쪽을 떼고 스크롤 위치를 지킨다. */
+    function thdRawMore(dir) {
+        if (_raw.busy) return Promise.resolve();
+        var view = byId('thdRawView'), box = byId('thdRawLines');
+        if (dir > 0) {
+            if (_raw.eof) return Promise.resolve();
+            return rawFetch(_raw.end + 1, RAW_PAGE).then(function (d) {
+                var eofEl = box.querySelector('.thd-raw-eof'); if (eofEl) eofEl.remove();
+                box.insertAdjacentHTML('beforeend', rawChunkHtml(d));
+                _raw.end = d.from + d.lines.length - 1;
+                _raw.eof = d.eof;
+                var over = (_raw.end - _raw.start + 1) - RAW_KEEP;
+                if (over > 0) {
+                    var cut = box.querySelector('.thd-raw-ln[data-n="' + (_raw.start + over) + '"]');
+                    var before = cut ? cut.offsetTop : 0;
+                    for (var i = 0; i < over && box.firstElementChild; i++) box.removeChild(box.firstElementChild);
+                    _raw.start += over;
+                    view.scrollTop -= before - (cut ? cut.offsetTop : 0);
+                }
+                rawButtons();
+                rawStatus(rawSummary());
+            }).catch(function (e) { ignored('원문 뒤쪽', e); });
+        }
+        if (_raw.start <= 1) return Promise.resolve();
+        var from = Math.max(1, _raw.start - RAW_PAGE);
+        return rawFetch(from, _raw.start - from).then(function (d) {
+            var anchor = box.firstElementChild, top0 = anchor ? anchor.offsetTop : 0;
+            box.insertAdjacentHTML('afterbegin', rawChunkHtml(d));
+            _raw.start = d.from;
+            view.scrollTop += (anchor ? anchor.offsetTop : 0) - top0;
+            var over = (_raw.end - _raw.start + 1) - RAW_KEEP;
+            if (over > 0) {
+                var lines = box.querySelectorAll('.thd-raw-ln');
+                for (var i = lines.length - 1; i >= lines.length - over; i--) lines[i].remove();
+                _raw.end -= over;
+                _raw.eof = false;
+            }
+            rawButtons();
+            rawStatus(rawSummary());
+        }).catch(function (e) { ignored('원문 앞쪽', e); });
+    }
+    function initRaw() {
+        if (_raw.inited) return;
+        _raw.inited = true;
+        var view = byId('thdRawView');
+        // 끝에 가까워지면 다음 쪽을 이어 읽는다(앞쪽은 버튼 — 위로 당기면 화면이 튀기 쉽다)
+        view.addEventListener('scroll', function () {
+            if (!_raw.busy && !_raw.eof && view.scrollTop + view.clientHeight > view.scrollHeight - 240) thdRawMore(1);
+        });
+        rawLoadAt(1, false);
+    }
+    /** 스냅샷 이동 목록 — 결과를 받을 때 채운다. 이어 붙인 분석이면 스냅샷마다 나온 파일로 바꿔 연다. */
+    function renderRawSnapOptions() {
+        var sel = byId('thdRawSnap');
+        if (!sel) return;
+        var snaps = R.snapshots || [];
+        sel.innerHTML = '<option value="">스냅샷으로 이동…</option>' + snaps.map(function (x) {
+            return '<option value="' + x.idx + '">' + (x.idx + 1) + '번' + (x.tsText ? ' · ' + esc(x.tsText) : '') + ' · ' + fmtNum(x.firstLine) + '줄'
+                + (x.file ? ' · ' + esc(x.file) : '') + '</option>';
+        }).join('');
+        sel.disabled = !snaps.length;
+    }
+    function thdRawGoSnap(v) {
+        var sel = byId('thdRawSnap');
+        if (v === '' || v == null) return;
+        var x = (R.snapshots || [])[+v];
+        if (sel) sel.value = '';
+        if (!x) return;
+        if (!HEAP_MODE && x.file && x.file !== _raw.file) { _raw.file = x.file; _raw.query = ''; }
+        rawLoadAt(x.firstLine || 1, true);
+    }
+    function thdRawPickFile(f) {
+        if (!f || f === _raw.file) return;
+        _raw.file = f;
+        _raw.findFrom = 1;
+        rawLoadAt(1, false);
+    }
+    function thdRawGoLine() {
+        var n = parseInt(byId('thdRawLine').value, 10);
+        if (!(n >= 1)) { rawStatus('1 이상의 줄 번호를 넣으세요.', 'warn'); return; }
+        rawLoadAt(n, true);
+    }
+    /** 다음 찾기 — 지금 표시한 줄(또는 직전 찾은 줄) 다음부터. 서버가 시간 상한에 걸리면 거기서 이어 찾는다. */
+    function thdRawFind() {
+        var q = (byId('thdRawQuery').value || '').trim();
+        if (!q) { rawStatus('찾을 말을 넣으세요.', 'warn'); return; }
+        if (q !== _raw.query) { _raw.query = q; _raw.findFrom = _raw.target ? _raw.target + 1 : _raw.start; }
+        var btn = byId('thdRawFindBtn');
+        btn.disabled = true;
+        _raw.busy = true;
+        var unbusy = delayedBusy(byId('thdRawBusy'));
+        Common.fetchJSON(rawApi('/raw/find', { file: HEAP_MODE ? null : _raw.file, from: _raw.findFrom, q: q }))
+            .then(function (d) {
+                unbusy(); _raw.busy = false; btn.disabled = false;
+                if (d.line != null) {
+                    _raw.findFrom = d.line + 1;
+                    btn.textContent = '다음 찾기';
+                    rawLoadAt(d.line, true).then(function () { rawStatus(fmtNum(d.line) + '번째 줄에서 찾았습니다 · ' + rawSummary()); });
+                } else if (d.timedOut) {
+                    _raw.findFrom = d.scannedTo + 1;
+                    btn.textContent = '계속 찾기';
+                    rawStatus(fmtNum(d.scannedTo) + '번째 줄까지 찾지 못했습니다. 큰 파일이라 여기서 멈췄습니다 — \'계속 찾기\' 로 이어서 찾습니다.', 'warn');
+                } else {
+                    _raw.findFrom = 1;
+                    btn.textContent = '다음 찾기';
+                    rawStatus('파일 끝까지 \'' + q + '\' 이(가) 없습니다. 다시 누르면 처음부터 찾습니다.', 'warn');
+                }
+            })
+            .catch(function (e) {
+                unbusy(); _raw.busy = false; btn.disabled = false;
+                failed('원문 찾기', e);
+                rawStatus(errMsg(e, '찾지 못했습니다.'), 'bad');
+            });
+    }
+    function thdRawDownload() {
+        var f = _raw.file || THD_FILENAME;
+        var url = '/api/thread-dump/download/' + encodeURIComponent(f);
+        if (window.Common && Common.downloadFile) Common.downloadFile(url, { fallbackName: f });
+        else window.location.href = url;
     }
 
     // ── AI 분석 ───────────────────────────────────────────────
@@ -1333,6 +1639,12 @@
     window.thdToggleState = thdToggleState;
     window.thdToggleGroup = thdToggleGroup;
     window.thdReportMode = thdReportMode;
+    window.thdRawMore = thdRawMore;
+    window.thdRawGoSnap = thdRawGoSnap;
+    window.thdRawPickFile = thdRawPickFile;
+    window.thdRawGoLine = thdRawGoLine;
+    window.thdRawFind = thdRawFind;
+    window.thdRawDownload = thdRawDownload;
     window.thdRunAi = thdRunAi;
     window.thdCloseAi = thdCloseAi;
     window.thdConfirmAi = thdConfirmAi;

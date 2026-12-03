@@ -283,6 +283,68 @@ public final class ThreadDumpEngine {
         return new SnapshotScan(n, first, last);
     }
 
+    // ── 원문 보기 (2026-12-03) ──────────────────────────────────
+    // 분석과 같은 LineReader 로 읽는다(CLAUDE.md 함정 95) — 줄 번호(CR·CRLF·LF 를 각각 한 줄로) 와 정리 규칙(ANSI·제어문자 제거, 긴 줄 자르기)이
+    // 분석이 낸 스냅샷 firstLine/lastLine 과 정확히 맞아야 "스냅샷으로 이동" 이 그 줄에 떨어진다.
+
+    /**
+     * 원문 한 쪽. {@code from} 은 1부터 센 첫 줄 번호, {@code cut} 은 이 쪽에서 {@code maxLineChars} 를 넘어 잘린 줄 번호.
+     * {@code eof} 면 더 읽을 줄이 없다(크기 상한에 닿아 끝난 경우 {@code limitHit}).
+     */
+    public record RawPage(long from, List<String> lines, List<Long> cut, boolean eof, boolean limitHit) {}
+
+    /** 원문에서 줄 찾기 결과. {@code line} 이 null 이면 못 찾았고, {@code timedOut} 이면 {@code scannedTo} 다음 줄부터 이어 찾으면 된다. */
+    public record RawFind(Long line, long scannedTo, boolean timedOut, boolean eof) {}
+
+    /** gz 는 매직 바이트로 판별해 푼다(이름과 무관 — 분석과 같은 규칙). */
+    private static LineReader openRaw(InputStream in, long maxBytes, int maxLineChars) throws IOException {
+        PushbackInputStream pb = new PushbackInputStream(new BufferedInputStream(in, 1 << 16), 2);
+        int b1 = pb.read(), b2 = pb.read();
+        if (b2 >= 0) pb.unread(b2);
+        if (b1 >= 0) pb.unread(b1);
+        InputStream body = (b1 == 0x1f && b2 == 0x8b) ? new GZIPInputStream(pb, 1 << 16) : pb;
+        return new LineReader(body, maxBytes, maxLineChars);
+    }
+
+    /** {@code from} 번째 줄부터 최대 {@code count} 줄. 스트림은 호출자가 닫는다. */
+    public static RawPage rawPage(InputStream in, long from, int count, long maxBytes, int maxLineChars) throws IOException {
+        long start = Math.max(1, from);
+        LineReader r = openRaw(in, maxBytes, maxLineChars);
+        for (long n = 1; n < start; n++) {
+            if (r.readLine() == null) return new RawPage(start, List.of(), List.of(), true, r.limitHit());
+        }
+        List<String> lines = new ArrayList<>(Math.max(0, count));
+        List<Long> cut = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            long before = r.truncatedLines();
+            String line = r.readLine();
+            if (line == null) return new RawPage(start, lines, cut, true, r.limitHit());
+            if (r.truncatedLines() > before) cut.add(start + i);
+            lines.add(line);
+        }
+        // 이 쪽을 꽉 채웠다 — 다음 줄이 있는지만 본다(마지막 쪽에서 '더 보기' 가 빈 쪽을 부르지 않게)
+        boolean eof = r.readLine() == null;
+        return new RawPage(start, lines, cut, eof, eof && r.limitHit());
+    }
+
+    /**
+     * {@code from} 번째 줄부터 {@code query} 가 든 첫 줄을 찾는다(대소문자 무시). {@code deadlineNanos}(System.nanoTime 기준)를
+     * 넘기면 거기까지 본 줄 번호를 돌려준다 — 큰 파일에서 요청 하나가 끝없이 붙잡지 않게.
+     */
+    public static RawFind rawFind(InputStream in, long from, String query, long maxBytes, int maxLineChars, long deadlineNanos) throws IOException {
+        long start = Math.max(1, from);
+        String q = query.toLowerCase(java.util.Locale.ROOT);
+        LineReader r = openRaw(in, maxBytes, maxLineChars);
+        long n = 0;
+        String line;
+        while ((line = r.readLine()) != null) {
+            n++;
+            if (n >= start && line.toLowerCase(java.util.Locale.ROOT).contains(q)) return new RawFind(n, n, false, false);
+            if ((n & 0x3FF) == 0 && System.nanoTime() - deadlineNanos > 0) return new RawFind(null, n, true, false);
+        }
+        return new RawFind(null, n, false, true);
+    }
+
     // ── 스트림 헬퍼 ─────────────────────────────────────────────
 
     static final class CountingInputStream extends InputStream {

@@ -141,6 +141,51 @@ public class HeapThreadService {
         }
     }
 
+    /**
+     * 원문 보기(2026-12-03) — 힙 덤프에는 스레드 덤프 파일이 없으므로, 분석에 넣은 것과 같은 변환 텍스트(jstack 형식)를 보여 준다.
+     * 줄 번호는 화면의 스냅샷 firstLine 과 같은 기준이다(같은 텍스트를 같은 줄 리더로 읽는다).
+     */
+    public Map<String, Object> rawPage(String heapFilename, long from, int count) {
+        ExportSource src = exportSource(heapFilename);
+        byte[] b = src.text().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try {
+            var p = com.heapdump.analyzer.parser.threaddump.ThreadDumpEngine.rawPage(new java.io.ByteArrayInputStream(b), from,
+                    Math.max(1, Math.min(ThreadDumpAnalyzerService.RAW_PAGE_MAX, count)), config.getThreadDumpMaxFileBytes(), config.getThreadDumpMaxLineChars());
+            Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("file", src.baseName() + "_threads.txt");
+            m.put("files", List.of());
+            m.put("size", (long) b.length);
+            m.put("from", p.from());
+            m.put("lines", p.lines());
+            m.put("cut", p.cut());
+            m.put("eof", p.eof());
+            m.put("limitHit", p.limitHit());
+            m.put("derived", true);
+            return m;
+        } catch (IOException e) {
+            throw new ThreadDumpException("IO_ERROR", "변환한 스레드 정보를 읽지 못했습니다 (" + e.getMessage() + ")");
+        }
+    }
+
+    /** 원문 찾기 — 변환 텍스트는 메모리에 있어 시간 상한이 사실상 필요 없지만 같은 계약으로 답한다. */
+    public Map<String, Object> rawFind(String heapFilename, long from, String query) {
+        String q = query == null ? "" : query.strip();
+        if (q.isEmpty() || q.length() > 200) throw new IllegalArgumentException("찾을 말은 1~200자여야 합니다.");
+        byte[] b = exportSource(heapFilename).text().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try {
+            var r = com.heapdump.analyzer.parser.threaddump.ThreadDumpEngine.rawFind(new java.io.ByteArrayInputStream(b), from, q,
+                    config.getThreadDumpMaxFileBytes(), config.getThreadDumpMaxLineChars(), System.nanoTime() + 8_000_000_000L);
+            Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("line", r.line());
+            m.put("scannedTo", r.scannedTo());
+            m.put("timedOut", r.timedOut());
+            m.put("eof", r.eof());
+            return m;
+        } catch (IOException e) {
+            throw new ThreadDumpException("IO_ERROR", "변환한 스레드 정보를 읽지 못했습니다 (" + e.getMessage() + ")");
+        }
+    }
+
     public Loaded load(String heapFilename) {
         String safe = validateFilename(heapFilename);
         AnalysisHistoryEntity e = analyzedEntity(safe);

@@ -775,6 +775,70 @@ public class ThreadDumpAnalyzerService {
         return repository.save(e);
     }
 
+    // ── 원문 보기(2026-12-03) ────────────────────────────────────
+    // 결과 화면 '원문' 탭. 분석과 같은 줄 리더로 읽어 줄 번호가 스냅샷 firstLine 과 맞는다. 묶음이면 구성 파일 중 하나를 고른다.
+    // ⚠ 묶음 대표의 원문 요청으로 아무 파일이나 읽히면 안 된다 — 고를 수 있는 파일은 그 기록의 구성 목록(memberFilesOf)뿐이다(CLAUDE.md 함정 95).
+
+    /** 한 번에 내리는 줄 수 상한. */
+    public static final int RAW_PAGE_MAX = 2000;
+    /** 원문 찾기 한 번의 시간 상한 — 넘으면 거기까지 본 줄을 알려 주고 화면이 이어 찾는다. */
+    static final long RAW_FIND_BUDGET_MS = 8000;
+
+    /** 원문을 볼 수 있는 파일 목록(묶음이면 분석 순서). 기록이 없으면 그 파일 하나. */
+    public List<String> rawFilesOf(String safeFilename) {
+        return find(safeFilename).map(this::memberFilesOf).filter(l -> !l.isEmpty()).orElse(List.of(safeFilename));
+    }
+
+    private File rawFile(String safeFilename, String member, List<String> files) {
+        String pick = member == null || member.isBlank() ? files.get(0) : validateFilename(member);
+        if (!files.contains(pick)) throw new IllegalArgumentException("이 분석의 구성 파일이 아닙니다: " + pick);
+        File f = fileOf(pick);
+        if (!f.isFile()) throw new ThreadDumpException("FILE_MISSING", "원본 파일이 없습니다: " + pick);
+        return f;
+    }
+
+    /** {@code from} 번째 줄부터 {@code count} 줄({@link #RAW_PAGE_MAX} 이하). */
+    public Map<String, Object> rawPage(String safeFilename, String member, long from, int count) {
+        List<String> files = rawFilesOf(safeFilename);
+        File f = rawFile(safeFilename, member, files);
+        int n = Math.max(1, Math.min(RAW_PAGE_MAX, count));
+        try (InputStream in = new FileInputStream(f)) {
+            ThreadDumpEngine.RawPage p = ThreadDumpEngine.rawPage(in, from, n, maxFileBytes(), config.getThreadDumpMaxLineChars());
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("file", f.getName());
+            m.put("files", files);
+            m.put("size", f.length());
+            m.put("from", p.from());
+            m.put("lines", p.lines());
+            m.put("cut", p.cut());
+            m.put("eof", p.eof());
+            m.put("limitHit", p.limitHit());
+            return m;
+        } catch (IOException e) {
+            throw new ThreadDumpException("IO_ERROR", "원본 파일을 읽지 못했습니다 (" + e.getMessage() + ")");
+        }
+    }
+
+    /** {@code from} 번째 줄부터 {@code query} 가 든 첫 줄(대소문자 무시). 시간 상한을 넘기면 {@code timedOut} + 본 데까지의 줄. */
+    public Map<String, Object> rawFind(String safeFilename, String member, long from, String query) {
+        String q = query == null ? "" : query.strip();
+        if (q.isEmpty() || q.length() > 200) throw new IllegalArgumentException("찾을 말은 1~200자여야 합니다.");
+        File f = rawFile(safeFilename, member, rawFilesOf(safeFilename));
+        try (InputStream in = new FileInputStream(f)) {
+            ThreadDumpEngine.RawFind r = ThreadDumpEngine.rawFind(in, from, q, maxFileBytes(), config.getThreadDumpMaxLineChars(),
+                    System.nanoTime() + RAW_FIND_BUDGET_MS * 1_000_000L);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("file", f.getName());
+            m.put("line", r.line());
+            m.put("scannedTo", r.scannedTo());
+            m.put("timedOut", r.timedOut());
+            m.put("eof", r.eof());
+            return m;
+        } catch (IOException e) {
+            throw new ThreadDumpException("IO_ERROR", "원본 파일을 읽지 못했습니다 (" + e.getMessage() + ")");
+        }
+    }
+
     // ── 이어 붙이기(2.7.1) ───────────────────────────────────────
 
     /** 분석할 파일 목록 — 묶음 대표면 저장된 구성(분석 순서), 아니면 자기 자신. */

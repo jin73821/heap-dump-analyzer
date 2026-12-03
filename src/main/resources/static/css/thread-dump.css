@@ -307,3 +307,55 @@
 .thd-export-msg.warn { background: #FFFBEB; border-color: #FDE68A; }
 .thd-export-msg.bad  { background: #FEF2F2; border-color: #FECACA; color: #991B1B; }
 .thd-export-msg code { font-size: 12px; }
+
+/* ── 결과 로딩·늦은 응답 스피너(2026-12-03) ─────────────────────────────
+   결과 JSON·리포트·원문을 받는 동안. 150ms 안에 끝나면 보이지 않게 JS 가 늦게 연다(깜빡임 방지). */
+.thd-loading { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 220px; margin-top: 12px;
+               border: 1px solid #E5E7EB; border-radius: 10px; background: #fff; font-size: 13px; color: #4B5563; }
+.thd-loading[hidden] { display: none; }
+.thd-loading .gcl-spinner { width: 20px; height: 20px; }
+.thd-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
+            background: rgba(255, 255, 255, .78); font-size: 12.5px; color: #374151; border-radius: 10px; z-index: 2; }
+.thd-busy[hidden] { display: none; }
+.thd-report-wrap { position: relative; }
+.thd-report-wrap .thd-busy { align-items: flex-start; padding-top: 140px; }   /* 리포트 틀이 높아 가운데면 화면 밖으로 밀린다 */
+
+/* ── 원문 탭(2026-12-03) — 줄 번호 + 원문. 밝은 바탕(코드 뷰어), 좌측 색 띠 없음 ── */
+.thd-raw-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.thd-raw-bar [hidden] { display: none !important; }
+.thd-raw-bar .cd-select { max-width: 340px; }
+.thd-raw-go { display: inline-flex; gap: 4px; align-items: center; margin: 0; }
+.thd-raw-go .cd-input { width: 110px; }
+.thd-raw-find .cd-input { width: 220px; }
+.thd-raw-bar #thdRawDownload { margin-left: auto; }
+.thd-raw-note { font-size: 11.5px; color: #6B7280; margin-bottom: 6px; }
+.thd-raw-status { font-size: 12px; color: #4B5563; min-height: 18px; margin-bottom: 4px; }
+.thd-raw-status.warn { color: #B45309; }
+.thd-raw-status.bad { color: #B91C1C; }
+.thd-raw-wrap { position: relative; }
+.thd-raw-view { height: min(72vh, 760px); min-height: 320px; overflow: auto; border: 1px solid #E5E7EB; border-radius: 8px; background: #FAFAFA;
+                font-family: var(--font-mono, monospace); font-size: 12px; line-height: 1.55; }
+.thd-raw-view:focus-visible { outline: 2px solid #93C5FD; outline-offset: 1px; }
+.thd-raw-lines { min-width: max-content; padding: 4px 0; }
+.thd-raw-ln { display: flex; white-space: pre; }
+.thd-raw-ln .n { flex: none; position: sticky; left: 0; width: 76px; padding: 0 10px 0 6px; text-align: right; color: #9CA3AF; background: #F3F4F6;
+                 user-select: none; font-variant-numeric: tabular-nums; border-right: 1px solid #E5E7EB; }
+.thd-raw-ln .t { padding: 0 12px; color: #1F2937; }
+.thd-raw-ln.hd .t { color: #111827; font-weight: 600; }                 /* "스레드 이름" #n … 줄 */
+.thd-raw-ln.snap .t { color: #1D4ED8; font-weight: 600; }               /* Full thread dump … 줄 */
+.thd-raw-ln.snap, .thd-raw-ln.snap .n { background: #EFF6FF; }
+.thd-raw-ln .st-BLOCKED { color: #B91C1C; font-weight: 600; }
+.thd-raw-ln .st-WAITING, .thd-raw-ln .st-TIMED_WAITING { color: #B45309; }
+.thd-raw-ln .st-RUNNABLE { color: #15803D; }
+.thd-raw-ln.cut .t::after { content: ' … (잘림)'; color: #9CA3AF; font-weight: 400; }
+.thd-raw-ln.target, .thd-raw-ln.target .n { background: #FEF9C3; }
+.thd-raw-ln mark { background: #FDE047; color: inherit; padding: 0; border-radius: 2px; }
+.thd-raw-more { display: block; width: 100%; padding: 6px; border: 0; background: #F3F4F6; color: #2563EB; font-size: 12px; cursor: pointer; font-family: inherit; }
+.thd-raw-more:hover { background: #E5E7EB; }
+.thd-raw-more[hidden] { display: none; }
+.thd-raw-eof { padding: 6px 12px; color: #9CA3AF; font-size: 11.5px; font-family: var(--font-sans, sans-serif); }
+@media (max-width: 760px) {
+    .thd-raw-find .cd-input { width: 150px; }
+    .thd-raw-bar #thdRawDownload { margin-left: 0; }
+    .thd-raw-ln .n { width: 56px; }
+}

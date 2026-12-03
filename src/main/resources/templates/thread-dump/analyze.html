@@ -10,7 +10,7 @@
     <link rel="stylesheet" th:href="@{/css/common.css?v=2026-09-20}">
     <link rel="stylesheet" th:href="@{/css/core-dump.css?v=2026-09-20}">
     <link rel="stylesheet" th:href="@{/css/gc-log.css?v=2026-11-25}">
-    <link rel="stylesheet" th:href="@{/css/thread-dump.css?v=2026-11-27b}">
+    <link rel="stylesheet" th:href="@{/css/thread-dump.css?v=2026-12-03}">
     <script th:src="@{/js/lib/chart.umd.min.js}"></script>
 </head>
 <body>
@@ -117,6 +117,11 @@
         </div>
     </div>
 
+    <!-- 결과를 받아 그리는 동안(2026-12-03) — 150ms 안에 끝나면 보이지 않는다(thread-dump-analyze.js loadAndRender) -->
+    <div class="thd-loading" id="thdLoading" role="status" aria-live="polite" hidden>
+        <span class="gcl-spinner"></span><span id="thdLoadingText">분석 결과를 불러오는 중입니다…</span>
+    </div>
+
     <!-- 결과 본문 — JS 가 /api/thread-dump/{fn}/result 로 받아 그린다 -->
     <div id="thdResult" style="display:none">
 
@@ -126,6 +131,7 @@
             <button type="button" class="thd-tab active" role="tab" data-tab="summary" aria-selected="true" onclick="thdTab('summary')">요약</button>
             <button type="button" class="thd-tab" role="tab" data-tab="locks" aria-selected="false" onclick="thdTab('locks')">락·정체<span class="cnt" id="thdTabLocksCnt"></span></button>
             <button type="button" class="thd-tab" role="tab" data-tab="threads" aria-selected="false" onclick="thdTab('threads')">스레드<span class="cnt" id="thdTabThreadsCnt"></span></button>
+            <button type="button" class="thd-tab" role="tab" data-tab="raw" aria-selected="false" onclick="thdTab('raw')">원문</button>
             <button type="button" class="thd-tab" role="tab" data-tab="ai" aria-selected="false" onclick="thdTab('ai')">AI 분석<span class="thd-tab-sev" id="thdTabAiSev"></span></button>
             <button type="button" class="thd-tab" role="tab" data-tab="report" aria-selected="false" onclick="thdTab('report')">리포트</button>
         </div>
@@ -290,14 +296,39 @@
                     <tbody id="thdPoolBody"></tbody>
                 </table></div>
             </div>
-
-            <div class="content-card">
-                <div class="content-card-title">원문 앞부분</div>
-                <pre class="gcl-pre" id="thdRaw"></pre>
-            </div>
         </div>
 
         <!-- ── AI 분석 ── -->
+        <!-- ── 원문(2026-12-03) — 분석과 같은 줄 번호로 파일 원문을 쪽 단위로 읽는다(GET …/raw, …/raw/find). 처음 열 때 불러온다 ── -->
+        <div class="thd-panel" id="thdPanel-raw" role="tabpanel" hidden>
+            <div class="content-card">
+                <div class="content-card-title">원문 <span class="title-count" id="thdRawFileName"></span></div>
+                <div class="thd-raw-bar">
+                    <select id="thdRawFile" class="cd-select" aria-label="구성 파일" hidden onchange="thdRawPickFile(this.value)"></select>
+                    <select id="thdRawSnap" class="cd-select" aria-label="스냅샷으로 이동" onchange="thdRawGoSnap(this.value)"></select>
+                    <form class="thd-raw-go" onsubmit="thdRawGoLine(); return false;">
+                        <input type="number" id="thdRawLine" class="cd-input" min="1" placeholder="줄 번호" aria-label="이동할 줄 번호">
+                        <button type="submit" class="btn btn-sm btn-ghost">이동</button>
+                    </form>
+                    <form class="thd-raw-go thd-raw-find" onsubmit="thdRawFind(); return false;">
+                        <input type="text" id="thdRawQuery" class="cd-input" maxlength="200" placeholder="스레드 이름·클래스 찾기" aria-label="원문에서 찾기" autocomplete="off">
+                        <button type="submit" class="btn btn-sm btn-ghost" id="thdRawFindBtn">다음 찾기</button>
+                    </form>
+                    <button type="button" class="btn btn-sm btn-ghost" id="thdRawDownload" th:unless="${hm}" onclick="thdRawDownload()">&#8595; 원본 다운로드</button>
+                </div>
+                <div class="thd-raw-note" id="thdRawNote" th:text="${hm} ? '힙 덤프에서 스레드 덤프 형식으로 변환한 텍스트입니다(분석에 넣은 것과 같습니다).' : '줄 번호는 분석 기준과 같습니다. 색 코드·제어 문자는 지우고, 너무 긴 줄은 잘라 보여 줍니다.'">줄 번호는 분석 기준과 같습니다.</div>
+                <div class="thd-raw-status" id="thdRawStatus" role="status" aria-live="polite"></div>
+                <div class="thd-raw-wrap">
+                    <div class="thd-raw-view" id="thdRawView" tabindex="0" aria-label="원문">
+                        <button type="button" class="thd-raw-more" id="thdRawPrev" hidden onclick="thdRawMore(-1)">앞쪽 더 보기</button>
+                        <div class="thd-raw-lines" id="thdRawLines"></div>
+                        <button type="button" class="thd-raw-more" id="thdRawNext" hidden onclick="thdRawMore(1)">뒤쪽 더 보기</button>
+                    </div>
+                    <div class="thd-busy" id="thdRawBusy" hidden><span class="gcl-spinner"></span><span>원문을 읽는 중…</span></div>
+                </div>
+            </div>
+        </div>
+
         <div class="thd-panel" id="thdPanel-ai" role="tabpanel" hidden>
             <div class="content-card">
                 <div class="content-card-title">
@@ -326,7 +357,11 @@
                     <a class="btn btn-primary btn-sm" id="thdPdfDownload" download
                        th:href="${hm} ? @{/thread-dump/heap/{fn}/print-pdf(fn=${filename}, mode='download')} : @{/thread-dump/analyze/{fn}/print-pdf(fn=${filename}, mode='download')}">&#8595; PDF 다운로드</a>
                 </div>
-                <iframe class="thd-report-frame" id="thdReportFrame" referrerpolicy="no-referrer" title="분석 리포트 미리보기"></iframe>
+                <div class="thd-report-wrap">
+                    <iframe class="thd-report-frame" id="thdReportFrame" referrerpolicy="no-referrer" title="분석 리포트 미리보기"></iframe>
+                    <!-- 리포트를 만드는 동안(큰 결과는 수 초) — 150ms 뒤에만 보인다 -->
+                    <div class="thd-busy" id="thdReportBusy" hidden><span class="gcl-spinner"></span><span>리포트를 만드는 중…</span></div>
+                </div>
             </div>
         </div>
     </div>
@@ -479,7 +514,7 @@
     var THD_MODE = /*[[${hm} ? 'heap' : 'dump']]*/ 'dump';
 </script>
 <script th:src="@{/js/table-grid.js?v=2026-09-20}"></script>
-<script th:src="@{/js/thread-dump-analyze.js?v=2026-11-27p}"></script>
+<script th:src="@{/js/thread-dump-analyze.js?v=2026-12-03}"></script>
 
 </body>
 </html>
