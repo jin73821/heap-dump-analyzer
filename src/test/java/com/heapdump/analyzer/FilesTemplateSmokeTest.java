@@ -132,6 +132,32 @@ class FilesTemplateSmokeTest {
     }
 
     @Test
+    @DisplayName("★ 이어 붙인 스레드 덤프 묶음도 Files 목록에서 서랍으로 보인다(2026-12-03) — 구성 파일은 사라지지 않는다")
+    void threadDumpGroupRendersAsDrawer() throws Exception {
+        AnalysisHistoryItem rep = gc("rep.txt", null, 3);
+        AnalysisHistoryItem m1 = gc("part2.txt", "rep.txt", null);
+        AnalysisHistoryItem m2 = gc("part3.txt", "rep.txt", null);
+        AnalysisHistoryItem solo = gc("solo.txt", null, null);
+        for (AnalysisHistoryItem i : List.of(rep, m1, m2, solo)) i.setFileType("threaddump");
+        Map<String, Object> m = emptyModel();
+        m.put("analysisHistory", List.of(rep, m1, m2, solo));
+        String h = render("files", m);
+
+        assertTrue(h.contains("data-name=\"part2.txt\"") && h.contains("data-name=\"part3.txt\""), "구성 파일 행이 통째로 빠졌다");
+        assertTrue(h.contains("data-parent-group=\"rep.txt\""), "구성 파일이 대표를 모른다 — 서랍이 만들어지지 않는다");
+        assertEquals(1, h.split("onclick=\"filesToggleGroup", -1).length - 1, "대표 행에만 펼침 토글이 붙어야 한다");
+        assertTrue(h.contains("3개 이어붙임"), "묶음 배지가 없다");
+        assertTrue(h.contains("&rarr; rep.txt") || h.contains("→ rep.txt"), "구성 파일에 대표 표시가 없다(고아 행이면 이것뿐이다)");
+        // 서버가 스레드 덤프 기록의 묶음 정보를 Files 목록에 싣는다
+        String ctl = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/com/heapdump/analyzer/controller/HeapDumpViewController.java"));
+        int td = ctl.indexOf("private List<AnalysisHistoryItem> buildThreadDumpHistory(");
+        String body = ctl.substring(td, ctl.indexOf("result.add(item);", td));
+        assertTrue(body.contains("item.setPartOf(e.getPartOf());") && body.contains("item.setMemberCount(e.getMemberCount());"),
+                "스레드 덤프 기록의 part_of·member_count 를 Files 목록에 싣지 않는다");
+    }
+
+    @Test
     @DisplayName("서랍 배선: 부모당 하위 행 배열 · 고아 행 복구 · 접을 때 선택 해제")
     void drawerWiringContracts() {
         String h = render("files", gcGroupModel());

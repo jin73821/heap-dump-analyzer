@@ -507,6 +507,9 @@ public class HeapDumpViewController {
                 item.setStatus(e.getStatus());
                 item.setFileDeleted(deleted);
                 item.setServerName(e.getServerName());
+                // 이어 붙인 묶음(2026-12-03) — GC 로그와 같이 대표 행 + 접힌 구성 파일(서랍). 구성 파일을 목록에서 빼지 않는다(파일 관리 화면).
+                item.setPartOf(e.getPartOf());
+                item.setMemberCount(e.getMemberCount());
                 if (e.getAnalysisTimeMs() != null) item.setAnalysisTime(e.getAnalysisTimeMs());
                 if (!deleted) {
                     item.setSizeBytes(f.length());

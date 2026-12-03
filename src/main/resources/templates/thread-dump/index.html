@@ -10,7 +10,7 @@
     <link rel="stylesheet" th:href="@{/css/common.css?v=2026-09-20}">
     <link rel="stylesheet" th:href="@{/css/core-dump.css?v=2026-09-20}">
     <link rel="stylesheet" th:href="@{/css/gc-log.css?v=2026-11-25}">
-    <link rel="stylesheet" th:href="@{/css/thread-dump.css?v=2026-11-27b}">
+    <link rel="stylesheet" th:href="@{/css/thread-dump.css?v=2026-12-03}">
 </head>
 <body>
 
@@ -96,6 +96,12 @@
                     <option value="ANALYZING">분석 중</option>
                     <option value="NOT_ANALYZED">미분석</option>
                 </select>
+                <!-- 이어 붙인 묶음의 구성 파일은 대표 행 아래 서랍에 접혀 있다(기본 접힘, GC 로그 목록과 같은 언어). 이 토글은 모든 서랍을 한 번에 여닫는다 -->
+                <label class="hi-members-toggle" th:if="${memberRows != null and !memberRows.isEmpty()}" title="이어 붙인 묶음의 구성 파일을 모두 펼쳐 보기">
+                    <input type="checkbox" id="thdShowMembers" onchange="thdOnShowMembersChange()">
+                    <span>모든 묶음 펼치기</span>
+                    <span class="hi-members-cnt" th:text="'(' + ${claimed.size()} + ')'">(3)</span>
+                </label>
                 <span class="spacer">행 표시
                     <select id="thdPageSize" class="cd-select" onchange="thdGrid.onPageSizeChange()">
                         <option value="20" selected>20</option><option value="50">50</option><option value="100">100</option>
@@ -125,8 +131,12 @@
                         </tr>
                     </thead>
                     <tbody id="thdTbody">
-                        <!-- 정렬값은 data-* 로 서버가 채운다. 심각도 순위는 th:with 에 삼항을 쓰지 않으려고(함정 59) 스크립트가 data-severity 로 계산한다 -->
-                        <tr th:each="item : ${history}"
+                        <!-- 정렬값은 data-* 로 서버가 채운다. 심각도 순위는 th:with 에 삼항을 쓰지 않으려고(함정 59) 스크립트가 data-severity 로 계산한다.
+                             서랍(2026-12-03): 대표 행만 최상위로 뽑고 구성 파일은 바로 뒤에 접어 둔다. 최상위 판정은 part_of 가 아니라
+                             컨트롤러의 claimed(어느 묶음이 실제로 그리는가) — 서랍에 못 들어간 구성 파일도 사라지지 않는다.
+                             ⚠ th:block 은 렌더 결과에 태그를 남기지 않아 표 구조가 그대로다. -->
+                        <th:block th:each="item : ${history}" th:if="${claimed == null or !claimed.contains(item.filename)}">
+                        <tr
                             th:data-filename="${item.filename}"
                             th:data-name="${item.filename}"
                             th:data-server="${item.serverName}"
@@ -146,6 +156,12 @@
                             </td>
                             <td class="thd-col-file">
                                 <div class="hi-fname-cell">
+                                    <!-- 서랍 손잡이 — 구성 파일 행이 실제로 있을 때만. ⚠ .hi-row-chevron 을 쓰지 말 것(코어덤프 목록과 CSS 공유) -->
+                                    <button type="button" class="hi-group-toggle" aria-expanded="false"
+                                            th:if="${memberRows != null and memberRows.containsKey(item.filename)}"
+                                            th:data-members="${#lists.size(memberRows.get(item.filename))}"
+                                            th:attr="aria-label='구성 파일 ' + ${#lists.size(memberRows.get(item.filename))} + '개 펼치기'"
+                                            onclick="thdToggleGroup(event, this)">&#9656;</button>
                                     <a class="hi-filename" th:href="@{/thread-dump/analyze/{fn}(fn=${item.filename})}" th:text="${item.filename}" th:title="${item.filename}">threaddump.txt</a>
                                     <span th:if="${item.compressed}" class="hi-badge-gz">GZ</span>
                                     <span th:if="${item.fileDeleted}" class="hi-badge-gz" title="원본 파일이 삭제됨">파일 없음</span>
@@ -206,6 +222,55 @@
                                 </div>
                             </td>
                         </tr>
+
+                        <!-- 구성 파일(서랍 안) — 대표와 열 수(10)·숨김 클래스가 같은 완전한 행이어야 표가 어긋나지 않는다.
+                             ⚠ 선택 체크박스를 두지 않는다: 이어 붙이기 선택은 대표 단위다(구성 파일을 다시 고르면 기존 묶음이 조용히 깨진다).
+                             구성 파일에는 결과가 없다(결과는 대표에 붙는다) — 이름은 링크가 아니다. -->
+                        <tr th:each="mem : ${memberRows?.get(item.filename)}" class="hi-subrow thd-subrow" style="display:none"
+                            th:data-filename="${mem.filename}"
+                            th:data-name="${mem.filename}"
+                            th:data-status="${mem.status}"
+                            th:data-partof="${item.filename}">
+                            <td class="thd-col-sel"></td>
+                            <td class="thd-col-file">
+                                <div class="hi-fname-cell">
+                                    <span class="hi-subrow-indent" aria-hidden="true">└</span>
+                                    <span class="hi-filename" th:text="${mem.filename}" th:title="${mem.filename}">part2.txt</span>
+                                    <span th:if="${mem.compressed}" class="hi-badge-gz">GZ</span>
+                                    <span th:if="${mem.fileDeleted}" class="hi-badge-gz" title="원본 파일이 삭제됨">파일 없음</span>
+                                </div>
+                                <div class="hi-fname-sub mono thd-subrow-sub" th:text="${mem.formattedSize}">12 KB</div>
+                            </td>
+                            <td class="thd-hide-sm thd-hide-md thd-nowrap">
+                                <span th:if="${mem.serverName != null}" class="hi-mono" th:text="${mem.serverName}"></span>
+                                <span th:unless="${mem.serverName != null}" class="hi-muted">–</span>
+                            </td>
+                            <td><span class="hi-muted thd-nowrap">구성 파일</span></td>
+                            <td class="thd-sub-dash"><span class="hi-muted">–</span></td>
+                            <td class="thd-hide-sm thd-hide-md thd-num"><span class="hi-muted">–</span></td>
+                            <td class="thd-hide-sm thd-hide-md thd-num"><span class="hi-muted">–</span></td>
+                            <td class="thd-num thd-sub-dash"><span class="hi-muted">–</span></td>
+                            <td class="thd-hide-sm thd-nowrap">
+                                <span class="hi-time" th:if="${mem.createdAt != null}" th:text="${#temporals.format(mem.createdAt, 'yyyy-MM-dd HH:mm')}"></span>
+                                <span th:if="${mem.uploadedBy != null}" class="hi-muted thd-hide-md" th:text="' · ' + ${mem.uploadedBy}"></span>
+                            </td>
+                            <td class="thd-nowrap thd-col-actions">
+                                <div class="thd-row-actions">
+                                    <button type="button" class="thd-icon-btn" th:if="${!mem.fileDeleted}" title="원본 다운로드"
+                                            th:attr="aria-label=${mem.filename} + ' 다운로드'" th:data-filename="${mem.filename}"
+                                            onclick="thdDownload(this.dataset.filename)">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"></path><path d="M7 10l5 5 5-5"></path><path d="M5 21h14"></path></svg>
+                                    </button>
+                                    <!-- 구성 파일을 지우면 서버가 대표의 구성 목록에서도 뺀다(detachFromGroup — 대표의 결과는 그대로) -->
+                                    <button type="button" class="thd-icon-btn danger" title="삭제"
+                                            th:attr="aria-label=${mem.filename} + ' 삭제'" th:data-filename="${mem.filename}" th:data-deleted="${mem.fileDeleted}"
+                                            onclick="thdOpenDelete(this.dataset.filename, this.dataset.deleted)">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"></path></svg>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                        </th:block>
                     </tbody>
                 </table>
                 <div id="thdNoMatch" class="gcl-empty" style="display:none">조건에 맞는 스레드 덤프가 없습니다.</div>
@@ -277,7 +342,7 @@
 </script>
 <script th:src="@{/js/table-grid.js?v=2026-09-20}"></script>
 <script th:src="@{/js/analyze-confirm.js?v=2026-11-27p}"></script>
-<script th:src="@{/js/thread-dump-index.js?v=2026-11-27p}"></script>
+<script th:src="@{/js/thread-dump-index.js?v=2026-12-03}"></script>
 
 </body>
 </html>

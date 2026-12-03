@@ -63,6 +63,11 @@
     #thdTable td.thd-col-file { flex: 1 1 100%; }
     #thdTable td.thd-col-dl::before { content: '교착 '; color: #6B7280; font-weight: 400; }
     #thdTable td.thd-col-actions { margin-left: auto; }
+    /* 서랍(2026-12-03) — 구성 파일 카드는 대표 카드 아래로 들여 붙여 한 묶음으로 보이게. 빈 선택 칸·'–' 칸은 감춘다 */
+    #thdTable tr.thd-subrow { margin: -4px 0 8px 18px; padding: 6px 10px; gap: 4px 10px; background: #F8FAFC; border-color: #E2E8F0; }
+    #thdTable tr.thd-subrow td.thd-col-sel, #thdTable tr.thd-subrow td.thd-sub-dash { display: none; }
+    #thdTable tr.thd-subrow .hi-fname-cell { padding-left: 0; }       /* 카드 자체를 들였다 — ID 로 아래 표용 들임(뒤에 선언)을 이긴다 */
+    #thdTable tr.thd-subrow .thd-subrow-sub { padding-left: 18px; }
     .thd-controls .cd-input { width: 100%; }
 }
 
@@ -274,6 +279,10 @@
 .thd-group-badge { display: inline-block; margin-left: 6px; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: #F5F3FF; color: #6D28D9; border: 1px solid #DDD6FE; white-space: nowrap; vertical-align: 1px; }
 .thd-member-note { font-size: 11px; color: #6B7280; margin-top: 2px; }
 .thd-member-note a { color: #6D28D9; }
+/* 목록 서랍(2026-12-03) — 골격(.hi-group-toggle·.hi-subrow·.hi-members-toggle)은 gc-log.css 의 GC 로그 이력 표 규칙을 그대로 쓴다.
+   구성 파일 행은 └ 가 대표 파일명(▸ 20px + 여백 2px + 칸 간격 6px 뒤) 근처에서 시작하게 들인다. 좁은 화면 카드형(≤760px)은 위 @media 에서 카드 자체를 들인다. */
+.hi-table tbody tr.thd-subrow .hi-fname-cell { padding-left: 26px; }
+.hi-table tbody tr.thd-subrow .thd-subrow-sub { padding-left: 44px; }
 .thd-combine-bar { display: none; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 10px; border: 1px solid #DDD6FE; background: #F5F3FF; border-radius: 8px; font-size: 13px; color: #4C1D95; }
 .thd-combine-bar.show { display: flex; }
 .thd-combine-bar .spacer { margin-left: auto; }

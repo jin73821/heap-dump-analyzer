@@ -62,11 +62,46 @@ public class ThreadDumpViewController {
             logger.warn("[ThreadDump] action=list-sync-failed — {}", e.toString());
             files = List.of();
         }
+        List<ThreadDumpAnalysisEntity> history = service.history();
         model.addAttribute("files", files);
-        model.addAttribute("history", service.history());
+        model.addAttribute("history", history);
+        // 서랍(대표 행 + 접힌 구성 파일, 2026-12-03 — GC 로그 목록과 같은 구조). 템플릿이 대표만 최상위로 뽑고 구성 파일을 그 뒤에 붙인다.
+        // ⚠ 늘 non-null — th:each 가 null 을 만나면 안 되고, th:if 안 삼항은 값이 조용히 null 이 된다(함정 59).
+        // ⚠ 최상위 여부를 part_of 로 판정하지 말 것 — 대표의 member_files 에서 빠진 구성 파일이 어느 쪽에서도 그려지지 않아
+        //   목록에서 조용히 사라진다. '어느 묶음이 실제로 그리는가(claimed)' 로 판정한다.
+        Map<String, List<ThreadDumpAnalysisEntity>> members = membersByParent(history);
+        java.util.Set<String> claimed = new java.util.LinkedHashSet<>();
+        members.values().forEach(list -> list.forEach(m -> claimed.add(m.getFilename())));
+        model.addAttribute("memberRows", members);
+        model.addAttribute("claimed", claimed);
         model.addAttribute("isAdmin", AuthUtil.isAdmin(auth));
         model.addAttribute("maxBytes", service.maxFileBytes());
         return "thread-dump/index";
+    }
+
+    /**
+     * 대표 파일명 → 구성 파일 행(분석 순서 = 대표의 {@code member_files}). 넘긴 목록에 있는 행만 담는다.
+     * 대표 자신이 남의 구성 파일이면(정상이면 없다) 그리지 않는다 — 그 행은 다른 묶음이 그리거나 최상위로 남는다.
+     */
+    public static Map<String, List<ThreadDumpAnalysisEntity>> membersByParent(List<ThreadDumpAnalysisEntity> history) {
+        Map<String, ThreadDumpAnalysisEntity> byName = new java.util.LinkedHashMap<>();
+        for (ThreadDumpAnalysisEntity e : history) byName.put(e.getFilename(), e);
+        Map<String, List<ThreadDumpAnalysisEntity>> out = new java.util.LinkedHashMap<>();
+        java.util.Set<String> taken = new java.util.HashSet<>();
+        for (ThreadDumpAnalysisEntity rep : history) {
+            if (rep.getPartOf() != null || !rep.isCombined()) continue;
+            List<ThreadDumpAnalysisEntity> list = new java.util.ArrayList<>();
+            for (String name : ThreadDumpAnalyzerService.parseMembers(rep.getMemberFiles())) {
+                if (name.equals(rep.getFilename())) continue;           // 대표 자신은 구성 목록 맨 앞에 들어 있다
+                ThreadDumpAnalysisEntity m = byName.get(name);
+                // 한 파일은 한 서랍에만 — 기록이 꼬여 두 대표가 같은 파일을 가리켜도 두 번 그리지 않는다.
+                // 구성 파일이 묶음 대표이기도 하면(꼬인 기록) 서랍에 넣지 않는다 — 그 행은 자기 서랍과 함께 최상위로 남는다.
+                if (m == null || m.isCombined() || !taken.add(name)) continue;
+                list.add(m);
+            }
+            if (!list.isEmpty()) out.put(rep.getFilename(), list);
+        }
+        return out;
     }
 
     @GetMapping("/analyze/{filename:.+}")

@@ -724,9 +724,9 @@
                     <td class="td-seq col-seq" data-label="#"></td>
                     <td class="col-fname" data-label="파일명">
                         <div class="fname-line">
-                        <!-- 이어 붙인 GC 로그 묶음의 대표 — ▸ 로 구성 파일을 펼친다(기본 접힘, /gc-log 목록과 같은 언어) -->
+                        <!-- 이어 붙인 GC 로그·스레드 덤프 묶음의 대표 — ▸ 로 구성 파일을 펼친다(기본 접힘, /gc-log·/thread-dump 목록과 같은 언어) -->
                         <button type="button" class="hi-group-toggle" aria-expanded="false"
-                                th:if="${h.fileType == 'gclog' and h.memberCount != null and h.memberCount > 1}"
+                                th:if="${(h.fileType == 'gclog' or h.fileType == 'threaddump') and h.memberCount != null and h.memberCount > 1}"
                                 th:attr="aria-label='구성 파일 ' + ${h.memberCount} + '개 펼치기'"
                                 onclick="filesToggleGroup(event, this)">&#9656;</button>
                         <span class="fname" th:classappend="${h.status == 'ERROR'} ? 'fname-err'" th:text="${h.filename}">dump.hprof</span>
@@ -738,9 +738,9 @@
                         <span th:if="${h.fileType == 'others'}" class="others-badge">OTHERS</span>
                         <span th:if="${h.fileType == 'gclog'}" class="gclog-badge">GC LOG</span>
                         <span th:if="${h.fileType == 'threaddump'}" class="threaddump-badge">THREAD</span>
-                        <span th:if="${h.fileType == 'gclog' and h.memberCount != null and h.memberCount > 1}"
+                        <span th:if="${(h.fileType == 'gclog' or h.fileType == 'threaddump') and h.memberCount != null and h.memberCount > 1}"
                               class="gclog-parts-badge" th:text="${h.memberCount} + '개 이어붙임'">5개 이어붙임</span>
-                        <span th:if="${h.fileType == 'gclog' and h.partOf != null}" class="gclog-partof-badge"
+                        <span th:if="${(h.fileType == 'gclog' or h.fileType == 'threaddump') and h.partOf != null}" class="gclog-partof-badge"
                               th:title="${h.partOf} + ' 의 구성 파일'" th:text="'→ ' + ${h.partOf}">→ gc.log</span>
                         <span th:if="${h.fileDeleted}" class="fi-del-badge">deleted</span>
                         </div>
@@ -1745,9 +1745,9 @@ document.getElementById('unpairModal').addEventListener('click', function(e) {
 // ── 검색 + 페이지네이션 + 정렬 ────────────────────────────────
 // 부모 파일명 → 하위 행 배열. 두 종류가 들어온다:
 //   · exec 서브행(코어덤프 페어) — 부모가 보이면 늘 같이 보인다
-//   · GC 로그 묶음의 구성 파일(2026-09-21) — data-parent-group 을 달고, 접힌 상태가 기본이다
+//   · GC 로그·스레드 덤프(2026-12-03) 묶음의 구성 파일(2026-09-21) — data-parent-group 을 달고, 접힌 상태가 기본이다
 var _subrowMap = {};
-var _openGroups = {};        // 펼쳐 둔 GC 묶음 대표 파일명
+var _openGroups = {};        // 펼쳐 둔 묶음(GC 로그·스레드 덤프) 대표 파일명
 var GROUP_OPEN_KEY = 'filesOpenGroups';
 var _showDeleted = false;
 

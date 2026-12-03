@@ -5,7 +5,8 @@
  *
  * 2.7.1 이어 붙이기 — 행 체크박스로 2개 이상 고르면 '이어 붙여 분석'(미리보기 → POST /api/thread-dump/combine).
  * 여러 파일을 올린 직후(이 화면·대시보드)에는 sessionStorage 'thdSuggest' 에 이름을 남기고, 목록이 열리면
- * POST /api/thread-dump/group-suggestion 으로 같은 JVM 으로 보이는 묶음을 받아 제안한다(자동으로 묶지 않는다). */
+ * POST /api/thread-dump/group-suggestion 으로 같은 JVM 으로 보이는 묶음을 받아 제안한다(자동으로 묶지 않는다).
+ * 2026-12-03 목록 서랍 — 이어 붙인 묶음은 대표 행 + ▸ 로 펼치는 구성 파일 행(GC 로그 목록과 같은 구조). */
 (function () {
     'use strict';
 
@@ -199,20 +200,120 @@
     var SEV_RANK = { Critical: 5, High: 4, Medium: 3, Low: 2, Info: 1 };
     var grid = null;
 
+    // ── 서랍: 대표 행 + 접힌 구성 파일 (2026-12-03, GC 로그 목록과 같은 구조) ──────────
+    // 구성 파일 행(.thd-subrow)은 grid.allRows 에 넣지 않는다 — 정렬·필터·페이지·건수는 대표 단위이고,
+    // 렌더가 끝나면(onAfterRender) 화면에 붙은 대표 바로 뒤에 그 구성 파일 행을 붙인다(detach 모드라 매 렌더 새로 붙인다).
+    // 상태 필터는 대표 상태로 거른다. 검색어가 구성 파일명에만 맞으면 그 묶음을 펼쳐 보여 준다(기억하지 않는다).
+    var SHOW_ALL_KEY = 'threadDumpShowMembers';   // 모든 묶음 펼치기
+    var OPEN_KEY = 'threadDumpOpenGroups';        // 개별로 펼쳐 둔 대표 파일명
+    var _memberMap = {};                          // 대표 파일명 → 구성 파일 행 배열(분석 순서)
+    var _open = {};
+    var _showAll = false;
+
+    function loadOpenGroups() {
+        _open = {};
+        try {
+            var arr = JSON.parse(localStorage.getItem(OPEN_KEY) || '[]');
+            if (Array.isArray(arr)) arr.forEach(function (n) { if (n) _open[n] = true; });
+        } catch (e) { ignored('서랍 펼침 상태 읽기', e); }
+        try { _showAll = localStorage.getItem(SHOW_ALL_KEY) === 'true'; } catch (e) { ignored('모든 묶음 펼치기 읽기', e); }
+    }
+    function saveOpenGroups() {
+        try { localStorage.setItem(OPEN_KEY, JSON.stringify(Object.keys(_open).filter(function (k) { return _open[k]; }))); }
+        catch (e) { ignored('서랍 펼침 상태 저장', e); }
+    }
+    /** 다음 화면에서 이 묶음들을 펼쳐 보이게 한다 — 업로드 직후 이어 붙인 묶음이 목록에서 바로 보이게. */
+    function rememberOpen(reps) {
+        loadOpenGroups();
+        (reps || []).forEach(function (n) { if (n) _open[n] = true; });
+        saveOpenGroups();
+    }
+    function isOpen(rep) { return _showAll || !!_open[rep.getAttribute('data-filename')] || !!rep._hitByMember; }
+
+    /** 대표 행의 ▸ 표시와 뒤따르는 구성 파일 행의 노출을 맞춘다. ⚠ grid.render 를 부르지 말 것 — 페이지가 처음으로 돌아간다. */
+    function applyGroupState(rep, open) {
+        var btn = rep.querySelector('.hi-group-toggle');
+        if (btn) {
+            btn.setAttribute('aria-expanded', String(open));
+            btn.setAttribute('aria-label', '구성 파일 ' + (btn.getAttribute('data-members') || '') + '개 ' + (open ? '접기' : '펼치기'));
+        }
+        (_memberMap[rep.getAttribute('data-filename')] || []).forEach(function (k) { k.style.display = open ? '' : 'none'; });
+    }
+    /** 렌더 뒤 — 지금 페이지의 대표 행마다 구성 파일 행을 바로 뒤에 붙인다(닫혀 있어도 붙여 두어 토글이 재배치 없이 동작). */
+    function attachDrawers() {
+        var tbody = byId('thdTbody');
+        if (!tbody) return;
+        Array.prototype.slice.call(tbody.children).forEach(function (rep) {
+            var kids = _memberMap[rep.getAttribute('data-filename')];
+            if (!kids || !kids.length) return;
+            var at = rep.nextSibling;
+            kids.forEach(function (k) { tbody.insertBefore(k, at); });
+            applyGroupState(rep, isOpen(rep));
+        });
+    }
+    function thdToggleGroup(e, btn) {
+        if (e) e.stopPropagation();
+        var rep = btn.closest('tr');
+        if (!rep) return;
+        var open = btn.getAttribute('aria-expanded') !== 'true';
+        var fn = rep.getAttribute('data-filename');
+        if (open) _open[fn] = true; else delete _open[fn];
+        rep._hitByMember = false;   // 직접 접으면 검색으로 연 것도 접힌다
+        saveOpenGroups();
+        applyGroupState(rep, open);
+    }
+    function thdOnShowMembersChange() {
+        var chk = byId('thdShowMembers');
+        _showAll = !!(chk && chk.checked);
+        try { localStorage.setItem(SHOW_ALL_KEY, String(_showAll)); } catch (e) { ignored('모든 묶음 펼치기 저장', e); }
+        var tbody = byId('thdTbody');
+        if (!tbody) return;
+        Array.prototype.slice.call(tbody.children).forEach(function (tr) {
+            if (_memberMap[tr.getAttribute('data-filename')]) applyGroupState(tr, isOpen(tr));
+        });
+    }
+
     function initTable() {
         var tbody = byId('thdTbody');
         if (!tbody || !window.TableGrid) return;
-        var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr'));
+        var all = Array.prototype.slice.call(tbody.querySelectorAll('tr'));
+        var rows = [];
+        _memberMap = {};
+        all.forEach(function (tr) {
+            if (tr.classList.contains('thd-subrow')) {
+                var p = tr.getAttribute('data-partof');
+                (_memberMap[p] = _memberMap[p] || []).push(tr);
+            } else rows.push(tr);
+        });
+        // ⚠ 대표가 표에 없는 구성 파일 행은 최상위로 되돌린다 — 어느 쪽에서도 안 그려지면 파일이 조용히 사라진다
+        Object.keys(_memberMap).forEach(function (p) {
+            var has = rows.some(function (r) { return r.getAttribute('data-filename') === p; });
+            if (has) return;
+            _memberMap[p].forEach(function (r) { r.style.display = ''; rows.push(r); });
+            delete _memberMap[p];
+        });
+        loadOpenGroups();
+        var showAllChk = byId('thdShowMembers');
+        if (showAllChk) showAllChk.checked = _showAll;
         rows.forEach(function (tr) {
             tr.setAttribute('data-sev', String(SEV_RANK[tr.getAttribute('data-severity')] || 0));
             tr.setAttribute('data-search', ((tr.getAttribute('data-name') || '') + ' ' + (tr.getAttribute('data-server') || '')).toLowerCase());
+            // 접힌 서랍 안의 파일명으로도 검색이 걸리게 구성 파일명 소문자 키를 따로 둔다
+            tr._memberQuery = (_memberMap[tr.getAttribute('data-filename')] || [])
+                .map(function (k) { return (k.getAttribute('data-name') || '').toLowerCase(); }).join('\n');
         });
         var search = byId('thdSearch'), status = byId('thdStatusFilter');
         function applyFilter() {
             var q = (search.value || '').trim().toLowerCase(), st = status.value;
             var shown = grid.allRows.filter(function (tr) {
+                tr._hitByMember = false;
                 if (st !== 'all' && tr.getAttribute('data-status') !== st) return false;
-                if (q && tr.getAttribute('data-search').indexOf(q) === -1) return false;
+                if (q) {
+                    var own = tr.getAttribute('data-search').indexOf(q) !== -1;
+                    var inMembers = (tr._memberQuery || '').indexOf(q) !== -1;
+                    if (!own && !inMembers) return false;
+                    tr._hitByMember = !own && inMembers;
+                }
                 return true;
             });
             grid.setFiltered(shown);
@@ -223,7 +324,8 @@
             tbodyId: 'thdTbody', headerSelector: '#thdTable th.sortable', pageSizeKey: 'threadDumpListPageSize',
             applyFilter: applyFilter, defaultSort: { key: 'created', dir: 'desc', type: 'str' }, sortAttrPrefix: 'data-',
             pageSizes: [20, 50, 100], defaultPageSize: 20, pageSizeSelectId: 'thdPageSize', noMatchId: 'thdNoMatch',
-            paginationBarId: 'thdPg', pgInfoId: 'thdPgInfo', pgListId: 'thdPgList', detach: true
+            paginationBarId: 'thdPg', pgInfoId: 'thdPgInfo', pgListId: 'thdPgList', detach: true,
+            onAfterRender: attachDrawers
         });
         window.thdGrid = grid;
         grid.init(rows);
@@ -364,7 +466,10 @@
         if (!_combineNames) return;
         var btn = byId('thdCombineConfirmBtn'); btn.disabled = true;
         Common.fetchJSON('/api/thread-dump/combine', { method: 'POST', body: JSON.stringify({ filenames: _combineNames }) })
-            .then(function (d) { window.location.href = Common.appPath('/thread-dump/analyze/' + encodeURIComponent(d.representative)); })
+            .then(function (d) {
+                rememberOpen([d.representative]);   // 목록으로 돌아오면 방금 만든 묶음의 서랍이 열려 있다
+                window.location.href = Common.appPath('/thread-dump/analyze/' + encodeURIComponent(d.representative));
+            })
             .catch(function (e) {
                 failed('이어 붙이기 실패', e);
                 btn.disabled = false;
@@ -410,8 +515,12 @@
         var reps = [];
         var next = function (i) {
             if (i >= picks.length) {
+                rememberOpen(reps);   // 방금 이어 붙인 묶음은 목록에서 서랍을 열어 둔다
                 if (reps.length === 1) window.location.href = Common.appPath('/thread-dump/analyze/' + encodeURIComponent(reps[0]));
-                else { if (Common.flashToast) Common.flashToast(reps.length + '개 묶음의 분석을 시작했습니다.', 'success'); window.location.href = Common.appPath('/thread-dump'); }
+                else {
+                    if (Common.flashToast) Common.flashToast(reps.length + '개 묶음의 분석을 시작했습니다.', 'success');
+                    window.location.href = Common.appPath('/thread-dump');
+                }
                 return;
             }
             Common.fetchJSON('/api/thread-dump/combine', { method: 'POST', body: JSON.stringify({ filenames: picks[i].files }) })
@@ -439,6 +548,8 @@
         } catch (e) { ignored('file 파라미터 처리', e); }
     });
 
+    window.thdToggleGroup = thdToggleGroup;
+    window.thdOnShowMembersChange = thdOnShowMembersChange;
     window.thdDownload = thdDownload;
     window.thdOpenDelete = thdOpenDelete;
     window.thdCloseDelete = thdCloseDelete;

@@ -387,6 +387,125 @@ class ThreadDumpTemplateSmokeTest {
         assertFalse(html.substring(goneRow, html.indexOf("</tr>", goneRow)).contains("thd-sel"), "파일 없는 기록은 고를 수 없다");
     }
 
+    // ── 목록 서랍(2026-12-03) — GC 로그 목록과 같은 '대표 행 + 접힌 구성 파일' ─────────────
+
+    private static ThreadDumpAnalysisEntity rep(String name, String... members) {
+        ThreadDumpAnalysisEntity e = entity(name, "SUCCESS");
+        List<String> order = new ArrayList<>();
+        order.add(name);
+        order.addAll(List.of(members));
+        e.setMemberFiles("[" + String.join(",", order.stream().map(s -> "\"" + s + "\"").toList()) + "]");
+        e.setMemberCount(order.size());
+        return e;
+    }
+
+    private static ThreadDumpAnalysisEntity member(String name, String partOf) {
+        ThreadDumpAnalysisEntity e = entity(name, "NOT_ANALYZED");
+        e.setPartOf(partOf);
+        return e;
+    }
+
+    /** 컨트롤러와 같은 방식으로 서랍 모델을 만든다. */
+    private static Map<String, Object> drawerModel(List<ThreadDumpAnalysisEntity> history) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("_csrf", new CsrfStub());
+        m.put("history", history);
+        m.put("files", List.of());
+        m.put("isAdmin", true);
+        m.put("maxBytes", 1L);
+        Map<String, List<ThreadDumpAnalysisEntity>> rows = com.heapdump.analyzer.controller.ThreadDumpViewController.membersByParent(history);
+        java.util.Set<String> claimed = new java.util.LinkedHashSet<>();
+        rows.values().forEach(l -> l.forEach(x -> claimed.add(x.getFilename())));
+        m.put("memberRows", rows);
+        m.put("claimed", claimed);
+        return m;
+    }
+
+    @Test
+    @DisplayName("서랍 모델 — 구성 순서는 member_files, 없는 파일·묶음 대표·중복은 서랍에 넣지 않는다")
+    void drawerModelRules() {
+        // 기록 순서(최신 먼저)와 무관하게 분석 순서(member_files)대로
+        ThreadDumpAnalysisEntity r = rep("rep.txt", "b.txt", "a.txt", "missing.txt");
+        ThreadDumpAnalysisEntity a = member("a.txt", "rep.txt"), b = member("b.txt", "rep.txt");
+        // 꼬인 기록: 다른 대표가 같은 파일을 또 가리킨다 / 구성 목록에 다른 묶음의 대표가 들어 있다
+        ThreadDumpAnalysisEntity r2 = rep("rep2.txt", "a.txt", "rep3.txt");
+        ThreadDumpAnalysisEntity r3 = rep("rep3.txt", "c.txt");
+        ThreadDumpAnalysisEntity c = member("c.txt", "rep3.txt");
+        Map<String, List<ThreadDumpAnalysisEntity>> rows = com.heapdump.analyzer.controller.ThreadDumpViewController
+                .membersByParent(List.of(a, r, b, r2, r3, c));
+        assertEquals(List.of("b.txt", "a.txt"), rows.get("rep.txt").stream().map(ThreadDumpAnalysisEntity::getFilename).toList());
+        assertNull(rows.get("rep2.txt"), "이미 다른 서랍에 든 파일·묶음 대표를 또 넣었다(한 파일은 한 서랍에만)");
+        assertEquals(List.of("c.txt"), rows.get("rep3.txt").stream().map(ThreadDumpAnalysisEntity::getFilename).toList());
+        // 묶음이 아닌 기록·남의 구성 파일인 대표는 서랍을 갖지 않는다
+        ThreadDumpAnalysisEntity weird = rep("weird.txt", "x.txt");
+        weird.setPartOf("rep.txt");
+        assertTrue(com.heapdump.analyzer.controller.ThreadDumpViewController
+                .membersByParent(List.of(weird, member("x.txt", "weird.txt"), entity("solo.txt", "SUCCESS"))).isEmpty());
+    }
+
+    @Test
+    @DisplayName("★ 목록 서랍 렌더 — 대표 행 ▸ + 바로 뒤 접힌 구성 파일 행, 서랍 밖 구성 파일은 사라지지 않는다")
+    void indexDrawerRenders() {
+        ThreadDumpAnalysisEntity r = rep("rep.txt", "part2.txt", "part3.txt");
+        ThreadDumpAnalysisEntity p2 = member("part2.txt", "rep.txt"), p3 = member("part3.txt", "rep.txt");
+        // 대표의 구성 목록에서 빠진 구성 파일(고아) — 최상위로 남아 '묶음 구성 파일' 안내를 단다
+        ThreadDumpAnalysisEntity orphan = member("orphan.txt", "rep.txt");
+        String html = render("thread-dump/index", drawerModel(List.of(p3, r, orphan, p2, entity("solo.txt", "SUCCESS"))));
+
+        // 대표 행: 손잡이(접힘) + 구성 파일 수
+        String repHtml = html.substring(html.indexOf("data-filename=\"rep.txt\""), html.indexOf("</tr>", html.indexOf("data-filename=\"rep.txt\"")));
+        assertTrue(repHtml.contains("class=\"hi-group-toggle\"") && repHtml.contains("aria-expanded=\"false\""), "대표 행에 서랍 손잡이가 없다");
+        assertTrue(repHtml.contains("data-members=\"2\"") && repHtml.contains("구성 파일 2개 펼치기"));
+        assertEquals(1, count(html, "onclick=\"thdToggleGroup(event, this)\""), "손잡이는 서랍이 있는 대표에만");
+        // 구성 파일 행: 대표 바로 뒤, 분석 순서대로, 접힌 상태, 대표를 가리킨다
+        int sub2 = html.indexOf("data-name=\"part2.txt\""), sub3 = html.indexOf("data-name=\"part3.txt\"");
+        assertTrue(sub2 > html.indexOf("data-filename=\"rep.txt\"") && sub3 > sub2, "구성 파일 행이 대표 뒤에 분석 순서대로 오지 않는다");
+        int sub2Tr = html.lastIndexOf("<tr", sub2);
+        assertTrue(html.substring(sub2Tr, sub2).replaceAll("\\s+", " ").contains("<tr class=\"hi-subrow thd-subrow\" style=\"display:none\""), "구성 파일 행이 접힌 서랍 행이 아니다");
+        String subHtml = html.substring(sub2Tr, html.indexOf("</tr>", sub2));
+        assertTrue(subHtml.contains("data-partof=\"rep.txt\""));
+        assertFalse(subHtml.contains("thd-sel"), "구성 파일 행에 선택 체크박스가 있다 — 이어 붙이기 선택은 대표 단위");
+        assertFalse(subHtml.contains("/thread-dump/analyze/"), "구성 파일에는 결과가 없다 — 결과 링크를 달지 않는다");
+        assertTrue(subHtml.contains("thdDownload(") && subHtml.contains("thdOpenDelete("), "구성 파일 행에 다운로드·삭제가 없다");
+        assertEquals(10, count(subHtml, "<td"), "구성 파일 행의 칸 수가 대표 행(10)과 다르다 — 표가 어긋난다");
+        // 서랍에 든 구성 파일은 최상위 행으로 또 그리지 않는다 / 고아는 최상위 + 안내
+        assertEquals(1, count(html, "data-name=\"part2.txt\""), "구성 파일이 서랍과 최상위에 두 번 그려졌다");
+        assertTrue(html.contains("data-name=\"orphan.txt\""), "서랍에 못 든 구성 파일이 목록에서 사라졌다");
+        int orphanRow = html.indexOf("data-name=\"orphan.txt\"");
+        assertTrue(html.substring(orphanRow, html.indexOf("</tr>", orphanRow)).contains("묶음 구성 파일"), "고아 구성 파일이 어느 묶음 것인지 알 수 없다");
+        // 모든 묶음 펼치기 — 서랍에 든 구성 파일 수
+        assertTrue(html.contains("id=\"thdShowMembers\"") && html.contains("모든 묶음 펼치기") && html.contains("(2)"));
+    }
+
+    @Test
+    @DisplayName("목록 서랍 — 묶음이 없으면 '모든 묶음 펼치기' 를 그리지 않고, 서랍 모델이 없어도 렌더된다")
+    void indexDrawerAbsent() {
+        String html = render("thread-dump/index", drawerModel(List.of(entity("solo.txt", "SUCCESS"))));
+        assertFalse(html.contains("id=\"thdShowMembers\""));
+        assertFalse(html.contains("thd-subrow"));
+        Map<String, Object> m = drawerModel(List.of(rep("rep.txt", "p.txt"), member("p.txt", "rep.txt")));
+        m.remove("memberRows");
+        m.remove("claimed");
+        String plain = render("thread-dump/index", m);   // 모델이 빠져도 예외 없이 평면 목록
+        assertTrue(plain.contains("data-name=\"p.txt\"") && !plain.contains("thd-subrow"));
+    }
+
+    @Test
+    @DisplayName("목록 서랍 스크립트 — 구성 파일 행은 grid 밖, 렌더 뒤 대표 뒤에 붙이고, 펼침은 기억한다")
+    void indexDrawerScript() throws IOException {
+        String js = resource("/static/js/thread-dump-index.js");
+        assertTrue(js.contains("if (tr.classList.contains('thd-subrow'))"), "구성 파일 행을 grid 대상(정렬·페이지·건수)에서 빼지 않는다");
+        assertTrue(js.contains("onAfterRender: attachDrawers"), "detach 렌더 뒤 구성 파일 행을 대표 뒤에 붙이지 않는다");
+        assertTrue(js.contains("_memberMap[p].forEach(function (r) { r.style.display = ''; rows.push(r); });"), "대표 없는 구성 파일 행을 최상위로 되돌리지 않는다(조용히 사라진다)");
+        assertTrue(js.contains("tr._hitByMember = !own && inMembers;"), "구성 파일명으로 검색하면 묶음을 펼쳐 보여 주지 않는다");
+        assertTrue(js.contains("var OPEN_KEY = 'threadDumpOpenGroups';") && js.contains("var SHOW_ALL_KEY = 'threadDumpShowMembers';"));
+        assertTrue(js.contains("window.thdToggleGroup = thdToggleGroup;") && js.contains("window.thdOnShowMembersChange = thdOnShowMembersChange;"));
+        assertTrue(js.contains("rememberOpen([d.representative]);") && js.contains("rememberOpen(reps);"),
+                "이어 붙인 직후(목록 이어 붙이기·업로드 제안) 목록에서 그 묶음의 서랍을 열어 두지 않는다");
+        String tpl = resource("/templates/thread-dump/index.html");
+        assertTrue(tpl.contains("/js/thread-dump-index.js?v=2026-12-03") && tpl.contains("/css/thread-dump.css?v=2026-12-03"), "캐시 키를 올리지 않았다");
+    }
+
     @Test
     @DisplayName("리포트(2.7.1) — 힙 덤프 추출 결과: 제목·출처·힙 점유 표, PDF 렌더")
     void printHeapDerived() throws IOException {
