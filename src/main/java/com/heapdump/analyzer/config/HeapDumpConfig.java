@@ -47,9 +47,13 @@ public class HeapDumpConfig {
     @Value("${sse.emitter.timeout.minutes:35}")
     private int sseEmitterTimeoutMinutes;
 
-    /** 대시보드 히스토리 최대 표시 수 */
+    /**
+     * 대시보드 Recent Files 표시 개수(2026-12-05 런타임 설정화 — 그전에는 키만 있고 대시보드가 5 를 하드코딩했다).
+     * 허용값 5|10|15|20 ({@code HeapDumpAnalyzerService.RECENT_FILES_ALLOWED}). 런타임 변경은
+     * {@code HeapDumpAnalyzerService.setDashboardHistoryMaxDisplay()} 경유(settings.json·application.properties 왕복).
+     */
     @Value("${dashboard.history.max-display:5}")
-    private int dashboardHistoryMaxDisplay;
+    private volatile int dashboardHistoryMaxDisplay;
 
     /** 디스크 경고 사용률 임계값 (%) */
     @Value("${disk.warning.usage-percent:90}")
@@ -708,6 +712,7 @@ public class HeapDumpConfig {
     public int     getMatTimeoutMinutes()        { return matTimeoutMinutes; }
     public int     getSseEmitterTimeoutMinutes() { return sseEmitterTimeoutMinutes; }
     public int     getDashboardHistoryMaxDisplay(){ return dashboardHistoryMaxDisplay; }
+    public void    setDashboardHistoryMaxDisplay(int v) { this.dashboardHistoryMaxDisplay = v; }
     public int     getDiskWarningUsagePercent()  { return diskWarningUsagePercent; }
     public long    getDiskWarningFreeSpaceMb()   { return diskWarningFreeSpaceMb; }
     public int     getTopObjectsMaxDisplay()     { return topObjectsMaxDisplay; }

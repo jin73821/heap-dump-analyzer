@@ -53,7 +53,8 @@ public class SecurityConfig {
                  */
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers("/error").permitAll()
-                .requestMatchers("/login", "/css/**", "/js/**", "/favicon.ico", "/favicon.svg").permitAll()
+                // /fonts/** — 번들 글꼴. 인증 판정이 요청마다 JDBC 세션을 읽어 글꼴 도착이 늦어지고 로그인 화면에선 302 로 실패했다(함정 96)
+                .requestMatchers("/login", "/css/**", "/js/**", "/fonts/**", "/favicon.ico", "/favicon.svg").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/account-requests").permitAll()
                 // SSO 연동 진입점 (mode=sso 아닐 때는 컨트롤러가 /login redirect)
                 .requestMatchers("/sso/login", "/sso/callback").permitAll()

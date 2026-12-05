@@ -153,7 +153,10 @@
         .dashboard-intro { display:flex; align-items:center; gap:12px; padding:12px 16px; margin-bottom:12px;
                            background:linear-gradient(135deg,#EFF6FF,#F5F3FF); border:1px solid #DBEAFE;
                            border-radius:10px; font-size:13px; color:#1E3A8A; line-height:1.5; }
+        /* 안내·경고 아이콘(2026-12-05 새로 그림) — 예전 아이콘은 i·! 의 점을 길이 0.01 선으로 그리면서
+           stroke-linecap 이 없어 점이 거의 보이지 않았다. 점은 <circle> 로, 획 끝은 round 로 그린다. */
         .dashboard-intro svg { width:18px; height:18px; flex-shrink:0; color:#2563EB; }
+        .disk-warn-banner svg { width:18px; height:18px; flex-shrink:0; color:#D97706; }
         .dashboard-intro b { color:#1D4ED8; font-weight:700; }
         .dashboard-top { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
         .dashboard-left { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -399,6 +402,8 @@
         .queue-dot { width: 8px; height: 8px; border-radius: 50%; background: #7C3AED;
                      animation: queueDotPulse 1.5s infinite; flex-shrink: 0; }
         @keyframes queueDotPulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+        /* 대기 작업 없음 — 첫 화면부터 서버가 붙인다(새로고침 때 보라 점 깜빡임 → 초록으로 바뀌던 것 방지) */
+        .queue-dot.idle { background: #10B981; animation: none; }
         .queue-refresh-btn {
             background: none; border: 1px solid #E5E7EB; border-radius: 6px;
             padding: 4px 10px; font-size: 11px; cursor: pointer; color: #6B7280;
@@ -674,7 +679,7 @@
 
         <div class="mobile-sidebar-header">
             <div class="ms-title">Heap Dump Analyzer</div>
-            <div class="ms-sub">v2.7.10 · MAT CLI Edition</div>
+            <div class="ms-sub">v2.7.11 · MAT CLI Edition</div>
         </div>
 
         <div class="sidebar-section">
@@ -701,8 +706,8 @@
             <!-- Recent Files — 힙 덤프 저장소 + GC 로그 저장소(2026-09-14, RecentFileItem). 상태·버튼 경로는 항목의 kind 가 정한다:
                  GC 로그는 /gc-log/analyze · /api/gc-log/download · DELETE /api/gc-log (힙 경로는 GC 로그 저장소 파일을 못 찾는다) -->
             <div class="s-title">Recent Files
-                <span th:if="${recentCount &gt; 5}" th:text="'(' + ${#lists.size(recentFiles)} + ' / ' + ${recentCount} + ')'">(5 / 12)</span>
-                <span th:unless="${recentCount &gt; 5}" th:text="'(' + ${recentCount} + ')'">(0)</span>
+                <span th:if="${recentCount &gt; #lists.size(recentFiles)}" th:text="'(' + ${#lists.size(recentFiles)} + ' / ' + ${recentCount} + ')'">(5 / 12)</span>
+                <span th:unless="${recentCount &gt; #lists.size(recentFiles)}" th:text="'(' + ${recentCount} + ')'">(0)</span>
                 <!-- 전체 보기(2026-11-11) — /files 는 힙·코어·GC 로그를 모두 보여준다 -->
                 <a href="/files" class="s-title-link" title="전체 파일 목록으로 이동">전체 보기
                     <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></a>
@@ -750,9 +755,10 @@
                        th:href="${item.gcLog} ? @{/gc-log/analyze/{f}(f=${file.name})} : @{/analyze/result/{f}(f=${file.name})}" class="fb e" title="View Error">
                         <svg viewBox="0 0 12 12"><circle cx="5" cy="5" r="4"/><path d="M8 8l3 3"/></svg>
                     </a>
-                    <!-- GC 로그 분석 중 — 결과 페이지가 진행을 폴링한다. (힙 분석 중 표시는 큐 폴링 applyInProgress 가 동적으로 붙인다) -->
+                    <!-- 분석 중 — GC 로그는 결과 페이지가, 힙은 /analyze/{f} 진행 페이지가 진행을 보여 준다.
+                         힙은 서버가 큐 상태(getInProgressFilenames)로 먼저 그리고, 이후 변화는 큐 폴링 applyInProgress 가 따라간다 -->
                     <a th:if="${item.analyzing}"
-                       th:href="@{/gc-log/analyze/{f}(f=${file.name})}" class="fb analyzing" title="분석 중 — 진행 상황 보기">
+                       th:href="${item.gcLog} ? @{/gc-log/analyze/{f}(f=${file.name})} : @{/analyze/{f}(f=${file.name})}" class="fb analyzing" title="분석 중 — 진행 상황 보기">
                         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
                     </a>
                     <!-- Analyze: 미분석 — 분석 시작 확인 모달(/js/analyze-confirm.js). Others 는 같은 모달에 경고 블록이 붙고, GC 로그는 결과 페이지(?start=1)로 간다 -->
@@ -792,17 +798,21 @@
 
         <!-- Dashboard Intro -->
         <div class="dashboard-intro">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"/>
-                <line x1="12" y1="16" x2="12" y2="12"/>
-                <line x1="12" y1="8" x2="12.01" y2="8"/>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" fill="currentColor"/>
+                <circle cx="12" cy="7.6" r="1.4" fill="#fff"/>
+                <path d="M12 11.2v5.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
             </svg>
             <span><b>Eclipse MAT 기반 분석기.</b> 원격 서버에서 덤프를 자동 수집하고, 누수 의심 대상을 요약하며, AI 로 근본 원인을 찾아냅니다.</span>
         </div>
 
         <!-- Disk Usage Warning Banner (90%+) -->
         <div th:if="${diskUsedPercent != null and diskUsedPercent >= 90}" class="disk-warn-banner">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px;flex-shrink:0"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3.6L21.6 20.4H2.4Z" fill="currentColor" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+                <path d="M12 9.6v4.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+                <circle cx="12" cy="17.3" r="1.35" fill="#fff"/>
+            </svg>
             <span>디스크 사용률이 <b th:text="${diskUsedPercent + '%'}">90%</b>입니다. 불필요한 파일을 삭제하여 디스크 공간을 확보해 주세요.</span>
         </div>
 
@@ -856,10 +866,12 @@
                     <span class="progress-pct" th:text="${fileCount > 0 ? (analyzedCount * 100 / fileCount) : 0} + '%'">0%</span>
                 </div>
                 <!-- Queue Status Panel -->
-                <div class="queue-panel" id="queuePanel">
+                <!-- 첫 화면은 서버가 그린다(populateQueueModel) — 숨겨 두었다가 응답 뒤에 띄우면 새로고침마다 깜빡인다.
+                     ⚠ 아래 마크업은 renderQueuePanel 이 만드는 것과 같아야 한다(바뀌면 둘 다 고칠 것). -->
+                <div class="queue-panel visible" id="queuePanel">
                     <div class="queue-panel-hdr">
                         <div class="queue-panel-ttl">
-                            <span class="queue-dot" id="queueDot"></span>
+                            <span class="queue-dot" id="queueDot" th:classappend="${queueIdle} ? 'idle'"></span>
                             Analysis Queue
                         </div>
                         <button class="queue-refresh-btn" id="queueRefreshBtn" onclick="refreshQueueStatus()">
@@ -870,10 +882,8 @@
                             Refresh
                         </button>
                     </div>
-                    <div class="queue-body" id="queueBody">
-                        <!-- JS로 동적 렌더링 -->
-                    </div>
-                    <div class="queue-updated" id="queueUpdated"></div>
+                    <div class="queue-body" id="queueBody" th:attr="data-state=${queueIdle} ? 'idle' : 'busy'"><th:block th:if="${queueIdle}"><div class="queue-idle"><div class="queue-idle-icon"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#10B981"/><polyline points="4.5,8.2 7,10.7 11.5,5.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="queue-idle-text">대기 중인 분석 작업이 없습니다</div></div></th:block><div th:if="${queueCurrent != null}" class="queue-stat-row"><div class="queue-stat-icon qsi-blue"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div><div class="queue-stat-info"><div class="queue-stat-label">ANALYZING</div><div class="queue-stat-val running"><a class="queue-file-link" th:href="@{/analyze/{f}(f=${queueCurrent})}" th:text="${queueCurrent}">file</a></div></div><span class="queue-elapsed-chip" id="queueElapsedChip">&#9201; --:--</span></div><div th:if="${queueWaiting > 0}" class="queue-stat-row"><div class="queue-stat-icon qsi-purple"><svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg></div><div class="queue-stat-info"><div class="queue-stat-label">QUEUED</div><div class="queue-stat-val" th:text="${queueWaiting + '개 대기 중'}">0개 대기 중</div></div></div></div>
+                    <div class="queue-updated" id="queueUpdated" th:text="${'Updated ' + #dates.format(#dates.createNow(), 'HH:mm:ss')}"></div>
                 </div>
             </div>
         </div>
@@ -1459,10 +1469,13 @@ var _queueActive = false;
 var _queueFetchErrors = 0;
 var _QUEUE_MAX_ERRORS = 3;
 
-function refreshQueueStatus() {
-    var btn = document.getElementById('queueRefreshBtn');
-    btn.classList.add('spinning');
-    setTimeout(function() { btn.classList.remove('spinning'); }, 600);
+function refreshQueueStatus(silent) {
+    // 페이지 로드 때의 첫 조회는 silent — 버튼이 저절로 도는 것도 새로고침 깜빡임으로 보였다
+    if (!silent) {
+        var btn = document.getElementById('queueRefreshBtn');
+        btn.classList.add('spinning');
+        setTimeout(function() { btn.classList.remove('spinning'); }, 600);
+    }
     // 수동 새로고침 시 에러 카운터 리셋 — 이전 실패 이후 상태 재확인 기회 부여
     _queueFetchErrors = 0;
 
@@ -1491,9 +1504,11 @@ function renderQueueFetchError() {
     var dot = document.getElementById('queueDot');
     var updated = document.getElementById('queueUpdated');
     panel.classList.add('visible');
+    dot.classList.remove('idle');
     dot.style.background = '#EF4444';
     dot.style.animation = 'none';
     stopQueueElapsed();
+    body.setAttribute('data-state', 'error');
     body.innerHTML = '<div class="queue-idle">' +
         '<div class="queue-idle-icon" style="font-size:16px;color:#EF4444">&#9888;</div>' +
         '<div class="queue-idle-text" style="color:#DC2626">큐 상태를 확인할 수 없습니다</div></div>';
@@ -1503,7 +1518,10 @@ function renderQueueFetchError() {
 }
 
 // ── 분석 진행 중 애니메이션 버튼 (Recent Files) — 큐 폴링 응답의 inProgressFiles 재사용 ──
-var _trackedInProgress = new Set();
+// 서버가 분석 중으로 그린 힙 항목으로 시작 — 첫 조회 전에 끝난 분석도 완료로 잡아 목록을 갱신한다
+var _trackedInProgress = new Set(Array.prototype.map.call(
+    document.querySelectorAll('.file-item[data-kind="heap"] .fb.analyzing'),
+    function(a) { return a.closest('.file-item').getAttribute('data-name'); }));
 var _ANALYZING_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
 function applyInProgress(files) {
     var current = new Set(files || []);
@@ -1536,6 +1554,8 @@ function applyInProgress(files) {
                 a.innerHTML = _ANALYZING_SVG;
                 btns.insertBefore(a, btns.firstChild);
             }
+        } else if (existing && primaries.length === 0) {
+            // 서버가 분석 중으로 그린 항목 — 지우면 버튼이 하나도 없는 순간이 생긴다. 완료 감지(위)가 부른 부분 갱신이 새 버튼으로 바꾼다
         } else {
             if (existing) existing.remove();
             primaries.forEach(function(b) { b.style.display = ''; });
@@ -1596,13 +1616,19 @@ function renderQueuePanel(d) {
 
     panel.classList.add('visible');
 
+    // 점 색은 클래스로만 — 오류 표시가 남긴 인라인 값을 지운다
+    dot.style.background = '';
+    dot.style.animation = '';
+
     if (qSize === 0 && !current) {
-        // 큐 비활성 — idle 상태 표시, 폴링 중지
-        body.innerHTML = '<div class="queue-idle">' +
-            '<div class="queue-idle-icon"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#10B981"/><polyline points="4.5,8.2 7,10.7 11.5,5.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>' +
-            '<div class="queue-idle-text">대기 중인 분석 작업이 없습니다</div></div>';
-        dot.style.background = '#10B981';
-        dot.style.animation = 'none';
+        // 큐 비활성 — idle 상태 표시, 폴링 중지. 서버가 이미 같은 내용을 그렸으면(data-state=idle) 다시 그리지 않는다
+        if (body.getAttribute('data-state') !== 'idle') {
+            body.innerHTML = '<div class="queue-idle">' +
+                '<div class="queue-idle-icon"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#10B981"/><polyline points="4.5,8.2 7,10.7 11.5,5.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>' +
+                '<div class="queue-idle-text">대기 중인 분석 작업이 없습니다</div></div>';
+            body.setAttribute('data-state', 'idle');
+        }
+        dot.classList.add('idle');
         var now = new Date();
         updated.textContent = 'Updated ' + String(now.getHours()).padStart(2,'0') + ':' +
             String(now.getMinutes()).padStart(2,'0') + ':' + String(now.getSeconds()).padStart(2,'0');
@@ -1611,8 +1637,7 @@ function renderQueuePanel(d) {
         return;
     }
 
-    dot.style.background = '#7C3AED';
-    dot.style.animation = '';
+    dot.classList.remove('idle');
     startQueuePolling();
 
     var html = '';
@@ -1645,6 +1670,7 @@ function renderQueuePanel(d) {
     }
 
     body.innerHTML = html;
+    body.setAttribute('data-state', 'busy');
 
     var now = new Date();
     var hh = String(now.getHours()).padStart(2, '0');
@@ -1689,8 +1715,8 @@ function stopQueuePolling() {
     }
 }
 
-// 페이지 로드 시 큐 상태 확인
-refreshQueueStatus();
+// 페이지 로드 시 큐 상태 확인 — 첫 화면은 서버가 그렸으므로 버튼은 돌리지 않는다
+refreshQueueStatus(true);
 
 /* ── Recent Files 툴팁 — 사이드바 밖까지 보이도록 body 직속 싱글턴에 항목의 .fname-tooltip 내용을 복사해 띄운다 ──
    목록은 부분 갱신이 innerHTML 을 바꾸지만 #dashRecentFiles 는 유지되므로 거기에 위임한다.

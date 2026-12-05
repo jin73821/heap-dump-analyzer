@@ -1,5 +1,70 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2026-12-05] v2.7.11 (추가 2) — Recent Files '분석 중' 버튼 첫 화면 · 대시보드 Recent Files 표시 개수 설정
+
+**요청:** ① 앞 작업의 남은 점(힙 분석 중일 때 Recent Files 버튼이 첫 조회 뒤에 바뀜)을 개선한다. ② General Settings 에서 대시보드 Recent Files 표시 개수를 설정할 수 있게 한다.
+
+**대상:** `controller/HeapDumpViewController.java`(힙 `ANALYZING` 상태·`recentLimit`), `config/HeapDumpConfig.java`(`dashboardHistoryMaxDisplay` volatile + setter), `service/HeapDumpAnalyzerService.java`(`RECENT_FILES_ALLOWED`·getter/setter·settings.json 저장/복원·properties 동기화), `controller/HeapSystemApiController.java`(`POST /api/settings/dashboard-recent-files`, `GET /api/settings` 값), `templates/index.html`(분석 중 링크 힙/GC 분기·추적 시작값·버튼 유지·제목 (n / 전체)), `templates/settings.html`(General 'Dashboard Recent Files 개수'), `application.properties`(주석), 테스트 `service/RecentFilesSettingTest`(신규 5)·`DashboardQueueFirstPaintTest`(+3), 문서 `docs/guide/BACKEND_NOTES.md`·`FRONTEND.md`(함정 97 보강)·`TEST_INVENTORY.md`·`CLAUDE.md`.
+
+### 변경
+- **분석 중 버튼을 서버가 먼저 그린다.** 분석 중이거나 큐에서 기다리는 힙 파일은 첫 화면부터 '분석 중' 버튼(`/analyze/{파일}` 진행 화면)으로 나온다. 예전에는 Analyze 버튼을 그렸다가 큐 조회 뒤 바꿔 끼웠다. 대시보드 자동 갱신(부분 갱신) 때도 같은 상태로 그려져 버튼이 다시 바뀌지 않는다.
+  - 서버가 '분석 중'으로 그린 파일은 처음부터 완료 감시 대상이다. 끝나면 목록을 부분 갱신해 결과 보기 버튼으로 바뀐다.
+- **Settings > General 'Dashboard Recent Files 개수'(5·10·15·20개, 기본 5).** 그동안 쓰이지 않던 `dashboard.history.max-display` 키를 실제로 쓰게 했다(대시보드가 5 를 하드코딩하고 있었다). settings.json·application.properties 와 왕복한다. 대시보드의 다음 자동 갱신 또는 새로고침 때 적용된다. 관리자만 바꿀 수 있고 변경은 `[Settings] action=dashboard-recent-files count= by=` 로 남는다.
+
+### 검증
+- `mvn test` **1431건 통과**(라이브 4 skip, 신규 8): 허용값·설정 화면 선택지·5곳 동기화·하드코딩 금지·settings.json 복원(허용값 밖/숫자 아님 무시)·getter 범위 · 힙 분석 중 버튼 서버 렌더·제목 (n / 전체)·스크립트 추적 시작값.
+- 실제 `index` 템플릿 렌더 + 큐 응답 0.4초 지연으로 헤드리스 Chrome 프레임 기록: 이전은 183ms 'Analyze' 버튼 → 613ms '분석 중' 으로 바뀜, 수정은 첫 프레임(107ms)부터 '분석 중'(→ `/analyze/run.hprof`).
+- 재빌드·재기동 정상. 새 API 는 로그인 없이 401.
+- ⚠ **미검증:** 로그인한 실제 화면에서 설정 변경 → 대시보드 반영(관리자 자격증명 없음). 저장·복원은 단위 테스트로만 확인했다.
+
+## [2026-12-05] v2.7.11 (추가) — 대시보드 Analysis Queue 새로고침 깜빡임 · 안내/경고 아이콘 새로 그림
+
+**요청:** 대시보드에서 새로고침하면 Analysis Queue 가 깜빡인다. dashboard-intro·disk-warn-banner 의 아이콘이 이상하니 SVG 를 새로 만들어 반영한다.
+
+**대상:** `controller/HeapDumpViewController.java`(`populateQueueModel`), `templates/index.html`(큐 패널 서버 렌더·`.queue-dot.idle`·`refreshQueueStatus(silent)`·`data-state`, 아이콘 2종·`.disk-warn-banner svg`), 테스트 `DashboardQueueFirstPaintTest`(신규 4건)·`DashboardDetectSummaryTest`(렌더 헬퍼 package-private), 문서 `docs/guide/FRONTEND.md`(함정 97)·`TEST_INVENTORY.md`·`CLAUDE.md`.
+
+### 원인
+- 큐 패널이 숨김(`display:none`)으로 시작해 `/api/queue/status` 응답 뒤에 나타났다. 그 사이 점은 기본값(보라·깜빡임)이었다가 초록으로 바뀌었고, 페이지 로드 때의 첫 조회가 Refresh 버튼까지 돌렸다.
+- 아이콘: `i`·`!` 의 점을 길이 0.01 선(`x2="12.01"`)으로 그리면서 `stroke-linecap="round"` 가 없어 점이 거의 보이지 않았다. 정보 아이콘은 원 안에 짧은 막대만, 경고 아이콘은 점 빠진 느낌표로 보였다.
+
+### 변경
+- **큐 패널 첫 화면을 서버가 그린다.** 대기 없음이면 초록 점·안내 문구, 분석 중이면 ANALYZING(파일 링크·경과 `--:--`)·QUEUED 행을 스크립트와 같은 마크업으로 그린다. 스크립트는 서버가 그린 idle 을 다시 그리지 않고, 첫 조회에서 버튼을 돌리지 않는다.
+- **아이콘 2종을 새로 그렸다.** 정보: 파란 원 안에 흰 `i`. 경고: 둥근 모서리 주황(#D97706) 삼각형 안에 흰 `!`. 점은 `<circle>` 로, 획 끝은 둥글게. 페이지 안에 직접 넣어 추가 요청·늦게 뜨는 일이 없다.
+
+### 검증
+- `mvn test` **1423건 통과**(라이브 4 skip, 신규 4).
+- 실제 `index` 템플릿을 렌더해(이전 커밋본·수정본) 헤드리스 Chrome 에서 큐 응답을 0.4초 늦춰 프레임별 상태를 기록했다.
+  - 이전: 0~440ms 패널 없음(빈 자리) → 637ms 패널 등장, 버튼 회전 → 835ms 회전 끝.
+  - 수정: 첫 프레임(100ms)부터 패널·초록 점·안내 문구, 이후 변화 없음.
+- 아이콘 3배 확대 스크린샷으로 이전/이후를 비교해 점이 또렷이 보이는 것을 확인했다.
+- 재빌드·재기동 정상.
+- ⚠ **미검증:** 로그인한 실제 대시보드(관리자 자격증명 없음). 분석이 진행 중일 때 Recent Files 의 '분석 중' 버튼은 여전히 첫 조회 뒤에 바뀐다(이번 범위 밖).
+
+## [2026-12-05] v2.7.11 — 새로고침·페이지 이동 때 글꼴이 흔들리던 현상 수정
+
+**요청:** 모든 페이지에서 새로고침하거나 다른 화면으로 이동하면 짧은 시간 동안 글꼴이 흔들린다. 점검하고 개선안을 작성한다.
+
+**대상:** `pom.xml`(2.7.10 → **2.7.11**), `templates/{fragments/banner,index,progress}.html`(버전 표기), `config/StaticResourceCacheConfig.java`(신규 — 글꼴 캐시 + CSS/JS `no-cache` 기본값), `config/SecurityConfig.java`(permitAll 에 `/fonts/**`), 테스트 `config/StaticResourceCacheConfigTest`(신규 5건), 문서 `docs/guide/FRONTEND.md`(함정 96)·`TEST_INVENTORY.md`·`CLAUDE.md`(함정 색인·건수).
+
+### 원인
+- 캐시 헤더 설정이 없어 Spring Security 기본 헤더가 CSS·JS·글꼴에까지 `no-cache, no-store` 를 붙였다. 페이지를 열 때마다 글꼴 파일(D2Coding 각 1.5MB 포함)을 새로 받았다.
+- `@font-face` 가 `font-display: swap` 이라 받는 동안 대체 글꼴로 먼저 그리고, 도착하면 바꿔 그렸다. 고정폭 글자(`--font-mono`: 숫자·표·파일명)의 폭이 바뀌어 화면이 움찔했다.
+- `/fonts/**` 가 인증 대상이라 글꼴 요청마다 JDBC 세션을 읽어 도착이 늦어졌고, 로그인 화면에서는 302 로 실패했다.
+
+### 변경
+- **글꼴(`/fonts/**`)은 1년 `public, immutable` 캐시.** 처음 한 번만 받고, 그 뒤 이동·새로고침은 캐시에서 바로 그린다. 글꼴 내용을 바꿀 때는 파일명을 바꾼다(함정 96).
+- **CSS/JS 는 `no-cache` 재검증.** 바뀌지 않았으면 304 로 끝난다. 기본값은 코드(`StaticResourceCacheConfig`)에 있다 — 처음엔 `application.properties` 에 넣었으나 그 파일은 `.gitignore` 대상이라 저장소·k8s 패키지에 실리지 않아 커밋 전에 옮겼다(properties 로 직접 정하면 그 값이 우선). `?v=` 키가 관리되지 않고 있어 긴 캐시는 주지 않았다(배포 후 옛 화면이 남는 것 방지). `no-store` 가 빠져 뒤로 가기 캐시도 쓸 수 있다.
+- **`/fonts/**` permitAll.** HTML 화면은 지금처럼 `no-store` 를 유지한다.
+
+### 검증
+- `mvn test` **1419건 통과**(라이브 4 skip, 신규 3).
+- 재빌드·재기동 정상(v2.7.11). 실측 헤더: 글꼴 `max-age=31536000, public, immutable`(로그인 없이 200) · `common.css`/`common.js` `no-cache`, `If-Modified-Since` 재요청 304 · `/login`·`/` 는 그대로 `no-store`.
+- 헤드리스 Chrome A/B(실제 서버의 CSS·글꼴을 중계하는 프록시 + 영문·한글·굵은 한글 고정폭 픽스처, 첫 프레임 폭과 글꼴 도착 후 폭 비교):
+  - 이전 헤더(no-store): 첫 방문·이동·새로고침·재이동 **4번 모두 폭이 바뀜**(384.3 → 468.0px 등), 글꼴 3개를 매번 200 으로 다시 받음.
+  - 새 헤더: 첫 방문만 바뀌고 **이동·새로고침·재이동은 첫 프레임부터 최종 폭**, 글꼴 3개 모두 캐시에서 읽음.
+- 계획했던 2단계(D2Coding `unicode-range`·`font-display: optional`)는 캐시만으로 한글 고정폭 글자까지 흔들림이 사라져 적용하지 않았다.
+- ⚠ **미검증:** 로그인한 실제 화면(관리자 자격증명 없음)과 사내 프록시(`/dump`) 경유 화면. 강력 새로고침(Ctrl+F5)과 브라우저 캐시를 지운 첫 방문에서는 한 번 바뀌는 것이 정상이다.
+
 ## [2026-12-03] v2.7.10 — 스레드 덤프 결과: 움직이는 차트 · 늦어질 때 스피너 · 원문 보기
 
 **요청:** 스레드 덤프 결과를 표시할 때 그래프가 동적으로 그려지고, 로딩이 길어지면 스피너를 보여 주며, 스레드 덤프 원문도 볼 수 있게 한다.

@@ -10,6 +10,7 @@ import com.heapdump.analyzer.service.LlmRateLimitService;
 import com.heapdump.analyzer.service.PasswordPolicyConfigService;
 import com.heapdump.analyzer.service.TwoFactorConfigService;
 import com.heapdump.analyzer.util.AesEncryptor;
+import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.FilenameValidator;
 import com.heapdump.analyzer.util.FormatUtils;
 import org.slf4j.Logger;
@@ -666,6 +667,20 @@ public class HeapSystemApiController {
     }
 
     /**
+     * 대시보드 Recent Files 표시 개수 — 5|10|15|20. 대시보드 부분 갱신(설정 주기) 또는 새로고침 때 적용된다.
+     * ADMIN 전용·CSRF 보호는 {@code /api/settings/**} 접두 규칙이 그대로 덮는다.
+     */
+    @PostMapping("/api/settings/dashboard-recent-files")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> setDashboardRecentFiles(@RequestParam int count, java.security.Principal principal) {
+        return applyValidatedSetting(() -> analyzerService.setDashboardHistoryMaxDisplay(count), resp -> {
+            resp.put("dashboardHistoryMaxDisplay", count);
+            resp.put("message", "대시보드 Recent Files 표시 개수가 " + count + "개로 변경되었습니다.");
+            logger.info("[Settings] action=dashboard-recent-files count={} by={}", count, AuthUtil.who(principal));
+        });
+    }
+
+    /**
      * 화면 자동 갱신 주기(초) — 대시보드·현황판 부분 갱신, 배너 System Status, 알림 벨. 10|30|60.
      * 열려 있는 페이지는 다시 열 때 적용된다(값은 페이지 렌더 시 window.UI_REFRESH_SECONDS 로 내려간다).
      */
@@ -705,6 +720,7 @@ public class HeapSystemApiController {
         settings.put("sessionTimeoutHours",    analyzerService.getSessionTimeoutHours());
         settings.put("dashboardDetectDays",    analyzerService.getDashboardDetectDays());
         settings.put("uiRefreshIntervalSec",   analyzerService.getUiRefreshIntervalSec());
+        settings.put("dashboardHistoryMaxDisplay", analyzerService.getDashboardHistoryMaxDisplay());
         settings.put("dominatorRefsPrecomputeBudgetSeconds", config.getDominatorRefsPrecomputeBudgetSeconds());
 
         long maxUploadBytes = analyzerService.getMaxUploadSizeBytes();

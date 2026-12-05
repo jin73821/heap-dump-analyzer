@@ -388,6 +388,21 @@
                 </div>
                 <div class="setting-row">
                     <div>
+                        <div class="setting-label">Dashboard Recent Files 개수</div>
+                        <div class="setting-desc">대시보드 왼쪽 Recent Files 목록에 보여 줄 파일 수(힙 덤프 + GC 로그, 최근 순). 대시보드의 다음 자동 갱신 또는 새로고침 때 적용됩니다.</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px">
+                        <select id="dashboardRecentFilesSelect" style="padding:5px 8px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;min-width:100px"
+                                onchange="saveDashboardRecentFiles(this.value)">
+                            <option value="5">5개</option>
+                            <option value="10">10개</option>
+                            <option value="15">15개</option>
+                            <option value="20">20개</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="setting-row">
+                    <div>
                         <div class="setting-label">화면 자동 갱신 주기</div>
                         <div class="setting-desc">대시보드 · 현황판 · 배너 System Status · 알림 벨(배지·말풍선)의 자동 갱신 주기. 열려 있는 페이지는 다시 열 때 적용됩니다. (Analysis Queue 는 별도)</div>
                     </div>
@@ -935,6 +950,11 @@ function loadAllData(showToast) {
             selectOption('uiRefreshIntervalSelect', String(d.uiRefreshIntervalSec));
         }
 
+        var rfSel = document.getElementById('dashboardRecentFilesSelect');
+        if (rfSel && d.dashboardHistoryMaxDisplay != null) {
+            selectOption('dashboardRecentFilesSelect', String(d.dashboardHistoryMaxDisplay));
+        }
+
         var ddSel = document.getElementById('dashboardDetectDaysSelect');
         if (ddSel && d.dashboardDetectDays != null) {
             selectOption('dashboardDetectDaysSelect', String(d.dashboardDetectDays));
@@ -1363,6 +1383,12 @@ function saveSessionTimeout(hours) {
 function saveDashboardDetectDays(days) {
     Common.fetchJSON('/api/settings/dashboard-detect-days?days=' + days, {method: 'POST'})
         .then(function(d) { toast(d.message || '대시보드 탐지 기간 변경 완료', 'success'); })
+        .catch(function(e) { toast('변경 실패: ' + e.message, 'error'); });
+}
+
+function saveDashboardRecentFiles(count) {
+    Common.fetchJSON('/api/settings/dashboard-recent-files?count=' + count, {method: 'POST'})
+        .then(function(d) { toast(d.message || 'Recent Files 표시 개수 변경 완료', 'success'); })
         .catch(function(e) { toast('변경 실패: ' + e.message, 'error'); });
 }
 

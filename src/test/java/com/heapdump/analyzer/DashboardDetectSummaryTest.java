@@ -43,7 +43,7 @@ class DashboardDetectSummaryTest {
         public String getParameterName() { return "_csrf"; }
     }
 
-    private static String render(String template, Map<String, Object> model) {
+    static String render(String template, Map<String, Object> model) {
         ClassLoaderTemplateResolver resolver = new ClassLoaderTemplateResolver();
         resolver.setPrefix("templates/");
         resolver.setSuffix(".html");
@@ -64,7 +64,7 @@ class DashboardDetectSummaryTest {
     }
 
     /** 탐지 현황 패널이 실제로 렌더되는 모델 (파일 1건 + 심각도 카운트). */
-    private static Map<String, Object> dashboardModel() {
+    static Map<String, Object> dashboardModel() {
         Map<String, Object> file = new LinkedHashMap<>();
         file.put("name", "dump.hprof");
         file.put("extension", "HPROF");

@@ -100,7 +100,23 @@ public class HeapDumpViewController {
     @GetMapping("/")
     public String index(Model model) {
         populateDashboardModel(model);
+        populateQueueModel(model);
         return "index";
+    }
+
+    /**
+     * Analysis Queue 패널의 첫 화면 상태(2026-12-05). 예전에는 패널을 숨겨 두었다가 {@code /api/queue/status}
+     * 응답 뒤에 띄워서, 새로고침할 때마다 빈 자리 → 패널(보라 점 깜빡임 → 초록)로 바뀌며 깜빡였다.
+     * 같은 값을 서버가 먼저 그려 두면 JS 폴링은 같은 내용을 이어받기만 한다. 값 의미는 {@code getQueueStatus} 와 같다.
+     * 부분 갱신 조각({@code /api/dashboard/fragments})에는 넣지 않는다 — 패널은 별도 5초 폴링이 갱신한다.
+     */
+    private void populateQueueModel(Model model) {
+        String current = analyzerService.getCurrentAnalysisFilename();
+        int size = analyzerService.getQueueSize();
+        int waiting = Math.max(0, current != null ? size - 1 : size);
+        model.addAttribute("queueCurrent", current);
+        model.addAttribute("queueWaiting", waiting);
+        model.addAttribute("queueIdle", current == null && size == 0);
     }
 
     /**
@@ -212,14 +228,21 @@ public class HeapDumpViewController {
         // Recent Files — 힙 저장소 + GC 로그 저장소를 한 목록으로(2026-09-14). 상태는 각 저장소의 분석 이력을 본다.
         @SuppressWarnings("unchecked")
         Set<String> othersSet = (Set<String>) model.getAttribute("othersFiles");
+        // 힙 분석 중(큐 대기 포함)은 서버가 먼저 ANALYZING 으로 그린다(2026-12-05) — 예전에는 일반 버튼을 그렸다가
+        // 큐 폴링(applyInProgress)이 바꿔 끼워 새로고침·부분 갱신 때마다 버튼이 바뀌었다. 재분석 중인 SUCCESS 도 분석 중이 우선.
+        Set<String> heapInProgress = new java.util.HashSet<>(analyzerService.getInProgressFilenames());
         List<RecentFileItem> heapItems = new ArrayList<>(files.size());
         for (HeapDumpFile f : files) {
-            String st = analyzedFiles.contains(f.getName()) ? "SUCCESS" : errorFiles.contains(f.getName()) ? "ERROR" : "NOT_ANALYZED";
+            String st = heapInProgress.contains(f.getName()) ? "ANALYZING"
+                    : analyzedFiles.contains(f.getName()) ? "SUCCESS" : errorFiles.contains(f.getName()) ? "ERROR" : "NOT_ANALYZED";
             heapItems.add(new RecentFileItem(f, RecentFileItem.KIND_HEAP, st, othersSet != null && othersSet.contains(f.getName())));
         }
         List<RecentFileItem> recent = RecentFileItem.merge(heapItems, buildGcLogRecentItems());
-        model.addAttribute("recentFiles", recent.size() > 5 ? recent.subList(0, 5) : recent);
+        // 표시 개수 — Settings > General 'Dashboard Recent Files 개수'(dashboard.history.max-display, 5|10|15|20)
+        int recentLimit = analyzerService.getDashboardHistoryMaxDisplay();
+        model.addAttribute("recentFiles", recent.size() > recentLimit ? recent.subList(0, recentLimit) : recent);
         model.addAttribute("recentCount", recent.size());
+        model.addAttribute("recentLimit", recentLimit);
         // 탐지 현황 토글(코어덤프·GC 로그) — 실패해도 대시보드는 열린다(힙 탐지 현황은 위 aggregateDetections 그대로)
         try {
             model.addAttribute("detectKinds", alertBoardService != null ? alertBoardService.dashboardKinds() : null);

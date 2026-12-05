@@ -1742,6 +1742,25 @@ public class HeapDumpAnalyzerService {
         return false;
     }
 
+    /** 대시보드 Recent Files 표시 개수 허용값. 설정 화면의 선택지와 1:1 — 값을 늘리면 settings.html 의 option 도 함께. */
+    static final int[] RECENT_FILES_ALLOWED = {5, 10, 15, 20};
+    static boolean isRecentFilesAllowed(int n) {
+        for (int a : RECENT_FILES_ALLOWED) if (a == n) return true;
+        return false;
+    }
+
+    /** 대시보드에 그릴 개수 — application.properties 에 허용값 밖의 값이 손으로 들어와 있어도 1~20 안에서만 쓴다. */
+    public int getDashboardHistoryMaxDisplay() {
+        int n = config.getDashboardHistoryMaxDisplay();
+        return n < 1 ? 5 : Math.min(n, 20);
+    }
+    public void setDashboardHistoryMaxDisplay(int n) {
+        if (!isRecentFilesAllowed(n)) throw new IllegalArgumentException("Recent Files 표시 개수는 5·10·15·20 중 하나여야 합니다.");
+        config.setDashboardHistoryMaxDisplay(n);
+        logger.info("dashboard_history_max_display set to {}", n);
+        persistSettings();
+    }
+
     public int  getUiRefreshIntervalSec()      { return config.getUiRefreshIntervalSec(); }
     public void setUiRefreshIntervalSec(int sec) {
         if (!isUiRefreshAllowed(sec)) throw new IllegalArgumentException("화면 갱신 주기는 10·30·60초 중 하나여야 합니다.");
@@ -1995,6 +2014,22 @@ public class HeapDumpAnalyzerService {
             }
         }
 
+        if (saved.containsKey("dashboardHistoryMaxDisplay")) {
+            Object val = saved.get("dashboardHistoryMaxDisplay");
+            int n = -1;
+            if (val instanceof Number) n = ((Number) val).intValue();
+            else if (val != null) {
+                try { n = Integer.parseInt(String.valueOf(val).trim()); }
+                catch (NumberFormatException e) { logger.warn("[Settings] dashboardHistoryMaxDisplay 값이 숫자가 아님({}) — 현재값 유지", val); }
+            }
+            if (isRecentFilesAllowed(n)) {
+                config.setDashboardHistoryMaxDisplay(n);
+                logger.info("[Settings] Restored dashboardHistoryMaxDisplay={}", n);
+            } else if (n != -1) {
+                logger.warn("[Settings] dashboardHistoryMaxDisplay={} 는 허용값(5/10/15/20)이 아님 — 현재값 {} 유지", n, config.getDashboardHistoryMaxDisplay());
+            }
+        }
+
         if (saved.containsKey("uiRefreshIntervalSec")) {
             Object val = saved.get("uiRefreshIntervalSec");
             int sec = -1;
@@ -2064,6 +2099,7 @@ public class HeapDumpAnalyzerService {
             settings.put("sessionTimeoutHours", sessionTimeoutHours);
             settings.put("dashboardDetectDays", dashboardDetectDays);
             settings.put("uiRefreshIntervalSec", config.getUiRefreshIntervalSec());
+            settings.put("dashboardHistoryMaxDisplay", config.getDashboardHistoryMaxDisplay());
             // LLM/RAG/2FA/원격 설정 — 각 서비스에 위임
             llmConfig.collectSettings(settings);
             llmRateLimitService.collectSettings(settings);
@@ -2107,6 +2143,7 @@ public class HeapDumpAnalyzerService {
             updates.put("mat.dominator-refs.precompute.budget-seconds",
                     String.valueOf(config.getDominatorRefsPrecomputeBudgetSeconds()));
             updates.put("ui.refresh.interval-sec", String.valueOf(config.getUiRefreshIntervalSec()));
+            updates.put("dashboard.history.max-display", String.valueOf(config.getDashboardHistoryMaxDisplay()));
             String multipartSize = formatBytesAsSpringSize(maxUploadSizeBytes);
             updates.put("spring.servlet.multipart.max-file-size", multipartSize);
             updates.put("spring.servlet.multipart.max-request-size", multipartSize);
