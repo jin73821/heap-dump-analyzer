@@ -342,7 +342,7 @@ class RagSettingsTemplateSmokeTest {
     }
 
     @Test
-    @DisplayName("USER 도 탭 이동·내보내기는 되고 변경 버튼만 잠긴다")
+    @DisplayName("USER 도 탭 이동은 되고, 변경·내보내기 버튼은 잠긴다(내보내기는 2026-12-12 부터 ADMIN 전용 — 보안 조치 S1-002)")
     void tabButtonsSurviveReadOnlyIife() {
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("_csrf", new CsrfStub());
@@ -352,8 +352,12 @@ class RagSettingsTemplateSmokeTest {
 
         assertTrue(html.contains("btn.classList.contains('tab')"),
                 "탭 버튼이 비활성화되면 USER 는 3개 중 2개 탭에 못 들어간다");
-        assertTrue(html.contains("btn.classList.contains('ro-allowed')"), "GET 전용 액션 예외가 없다");
-        assertTrue(html.contains("class=\"btn-secondary ro-allowed\""), "내보내기 버튼에 예외 클래스가 없다");
+        assertTrue(html.contains("btn.classList.contains('ro-allowed')"), "읽기 전용 액션 예외 경로가 없다");
+        // 코퍼스 내보내기는 서버가 USER 에게 403 을 준다 — 버튼이 열려 있으면 눌러도 실패만 한다
+        assertFalse(html.contains("ro-allowed\" onclick=\"openExportModal"), "내보내기 버튼이 USER 에게 열려 있다");
+        assertTrue(html.contains("data-ro-title=\"관리자만 내보낼 수 있습니다\" onclick=\"openExportModal('learning')\""),
+                "잠긴 내보내기 버튼의 안내 문구가 없다");
+        assertTrue(html.contains("btn.getAttribute('data-ro-title')"), "잠금 IIFE 가 버튼별 안내 문구를 쓰지 않는다");
         assertTrue(html.trim().endsWith("</html>"), "문서 끝까지 렌더되지 않았다");
     }
 
@@ -409,9 +413,9 @@ class RagSettingsTemplateSmokeTest {
                 "건수/부가정보를 보여 줄 자리가 없다");
         // 건수는 서버에 다시 묻지 않고 화면의 목록에서 센다 — 표와 어긋나지 않는 것이 우선이다.
         assertTrue(html.contains("function updateExportSummary()"), "범위 변경 시 건수를 다시 계산하는 경로가 없다");
-        // 다운로드 버튼은 USER 도 눌러야 한다(GET 전용) — ro-allowed 가 빠지면 읽기 전용 계정이 못 받는다.
-        assertTrue(html.matches("(?s).*<button[^>]*id=\"expGoBtn\"[^>]*ro-allowed.*|(?s).*ro-allowed[^>]*id=\"expGoBtn\".*"),
-                "다운로드 버튼에 ro-allowed 가 없다 — 비-ADMIN 이 내보내기를 못 한다");
+        // 다운로드는 ADMIN 전용이다(보안 조치 S1-002 — 서버가 USER 에게 403). 읽기 전용 예외 클래스를 달면 안 된다.
+        assertFalse(html.matches("(?s).*<button[^>]*id=\"expGoBtn\"[^>]*ro-allowed.*|(?s).*ro-allowed[^>]*id=\"expGoBtn\".*"),
+                "다운로드 버튼이 USER 에게 열려 있다");
         assertTrue(html.contains("return true;") && html.contains("if (!ok) return;"),
                 "blobDownload 의 성공 여부를 호출부가 알 수 없다 — 실패해도 완료 토스트가 뜬다");
     }

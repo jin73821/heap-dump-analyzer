@@ -22,6 +22,13 @@
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
+# 운영 암호화 키는 security/encryption.key 에 있고 env.sh 가 그것을 HEAP_ANALYZER_ENCRYPTION_KEY 로 읽는다.
+# 앱과 같은 키로 암복호화해야 하므로 env.sh 를 거친다 — 거치지 않으면 내장 기본 키로 만들어져
+# 앱이 이전 키로만 풀어 쓰는 값이 된다(보안 조치 H6, 2026-12-12). 환경변수로 직접 준 키가 있으면 그것이 우선이다.
+if [ -z "${HEAP_ANALYZER_ENCRYPTION_KEY:-}" ] && [ -f "$SCRIPT_DIR/env.sh" ]; then
+    . "$SCRIPT_DIR/env.sh"
+fi
+
 if [ -z "$1" ]; then
     echo "사용법: bash heap_enc.sh \"암호화할 평문\""
     echo "예시:   bash heap_enc.sh \"my_password\""

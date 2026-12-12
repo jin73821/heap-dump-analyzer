@@ -200,9 +200,18 @@
 .thd-report-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .thd-report-bar .note { font-size: 12px; color: #6B7280; margin-right: auto; }
 .thd-report-frame { width: 100%; height: min(1100px, calc(100vh - 220px)); min-height: 520px; border: 1px solid #E5E7EB; border-radius: 10px; background: #F3F4F6; }
-.thd-seg { display: inline-flex; border: 1px solid #D1D5DB; border-radius: 8px; overflow: hidden; }
-.thd-seg button { appearance: none; border: 0; background: #fff; padding: 5px 12px; font: inherit; font-size: 12px; font-weight: 600; color: #4B5563; cursor: pointer; }
+/* 형식 토글·확대축소는 옆의 PDF 다운로드(.btn-sm 28px·모서리 6px)와 같은 높이·모서리 */
+.thd-seg, .thd-zoom { display: inline-flex; height: 28px; border: 1px solid #D1D5DB; border-radius: 6px; overflow: hidden; background: #fff; }
+.thd-seg button, .thd-zoom button { appearance: none; border: 0; background: #fff; height: 100%; padding: 0 12px; font: inherit; font-size: 12px;
+    font-weight: 600; line-height: 1; color: #4B5563; cursor: pointer; }
 .thd-seg button.active { background: #111827; color: #fff; }
+/* 확대·축소(2026-12-06) — [−] 100% [+]. 가운데 배율은 눌러서 100% 로 되돌린다 */
+.thd-zoom[hidden] { display: none; }
+.thd-zoom button { display: inline-flex; align-items: center; justify-content: center; width: 28px; padding: 0; }
+.thd-zoom button:hover:not(:disabled) { background: #F3F4F6; }
+.thd-zoom button:disabled { color: #D1D5DB; cursor: default; }
+.thd-zoom button:focus-visible, .thd-seg button:focus-visible { outline: 2px solid #93C5FD; outline-offset: -2px; }
+.thd-zoom .thd-zoom-val { width: auto; min-width: 48px; padding: 0 4px; font-variant-numeric: tabular-nums; color: #374151; }
 
 /* KPI 6장을 한 줄에(좁으면 3·2열로 접힌다) — gc-log 의 minmax(200px) 로는 6번째가 혼자 다음 줄로 떨어진다 */
 .thd-kpi-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
@@ -324,8 +333,20 @@
 .thd-raw-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 .thd-raw-bar [hidden] { display: none !important; }
 .thd-raw-bar .cd-select { max-width: 340px; }
-.thd-raw-go { display: inline-flex; gap: 4px; align-items: center; margin: 0; }
-.thd-raw-go .cd-input { width: 110px; }
+/* 셀렉트·입력·버튼을 한 높이(32px)·한 모서리(6px)·한 글자 크기로(2026-12-06) — 종전엔 입력·셀렉트 약 35px/8px/13px,
+   버튼 28px/6px/12px 이라 줄이 들쭉날쭉했다. 입력과 그 버튼(이동·다음 찾기)은 테두리를 맞대 한 덩어리로 붙인다. */
+.thd-raw-bar .cd-select, .thd-raw-bar .cd-input, .thd-raw-bar .btn { height: 32px; font-size: 12.5px; line-height: 18px; border-radius: 6px; }
+.thd-raw-bar .cd-input { padding: 0 10px; }
+.thd-raw-bar .cd-select { padding: 0 8px; }
+.thd-raw-bar .btn { padding: 0 12px; }
+.thd-raw-go { display: inline-flex; align-items: stretch; margin: 0; }
+.thd-raw-go .cd-input { width: 110px; border-radius: 6px 0 0 6px; }
+.thd-raw-go .cd-input:focus { position: relative; z-index: 1; }          /* 포커스 테두리가 붙은 버튼 밑에 깔리지 않게 */
+.thd-raw-go .btn { margin-left: -1px; border-radius: 0 6px 6px 0; background: #F9FAFB; }
+.thd-raw-go .btn:hover:not(:disabled) { background: #F3F4F6; }
+.thd-raw-go input[type=number] { -moz-appearance: textfield; appearance: textfield; }   /* 좁은 칸을 먹는 위아래 화살표 숨김(↑↓ 키는 그대로) */
+.thd-raw-go input[type=number]::-webkit-inner-spin-button,
+.thd-raw-go input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .thd-raw-find .cd-input { width: 220px; }
 .thd-raw-bar #thdRawDownload { margin-left: auto; }
 .thd-raw-note { font-size: 11.5px; color: #6B7280; margin-bottom: 6px; }

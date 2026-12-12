@@ -184,8 +184,9 @@ public class AiChatController {
         session.setMessageCount(0);
         sessionRepo.save(session);
 
-        logger.info("[AI-Chat] 세션 생성 — id={}, user={}, file='{}', analyzedAt={}",
-                session.getId(), username, filename, session.getAnalyzedAt());
+        // 제목은 자유 입력이라 남기지 않는다. filename 은 검증 전 값이라 logSafe
+        logger.info("[AI-Chat] action=create-session id={} file={} analyzedAt={} by={}",
+                session.getId(), AuthUtil.logSafe(session.getFilename()), session.getAnalyzedAt(), AuthUtil.who(principal));
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
@@ -229,6 +230,9 @@ public class AiChatController {
         if (title != null && !title.isEmpty()) {
             session.setTitle(title);
             sessionRepo.save(session);
+            // 제목 본문은 남기지 않는다(대화 내용이 들어가는 칸)
+            logger.info("[AI-Chat] action=rename-session id={} owner={} by={}",
+                    id, session.getUsername(), AuthUtil.who(authentication));
         }
         return ResponseEntity.ok(Map.of("success", true, "title", session.getTitle()));
     }
@@ -305,6 +309,9 @@ public class AiChatController {
         msg.setRole(role);
         msg.setContent(content);
         messageRepo.save(msg);
+        // 메시지 본문은 남기지 않는다
+        logger.info("[AI-Chat] action=save-message sessionId={} msgId={} role={} by={}",
+                sessionId, msg.getId(), AuthUtil.logSafe(role), AuthUtil.who(authentication));
 
         // 세션 업데이트: messageCount, title 자동 생성
         AiChatSession session = opt.get();
@@ -414,7 +421,8 @@ public class AiChatController {
                 }
                 userMsg.setContent(contentBuilder.toString());
                 AiChatMessage savedUser = messageRepo.save(userMsg);
-                logger.info("[AI-Chat-Stream] User 메시지 저장 완료 — sessionId={}, msgId={}", sessionId, savedUser.getId());
+                logger.info("[AI-Chat-Stream] User 메시지 저장 완료 — sessionId={}, msgId={}, by={}",
+                        sessionId, savedUser.getId(), AuthUtil.who(authentication));
 
                 AiChatSession session = opt.get();
                 session.setMessageCount(session.getMessageCount() + 1);

@@ -83,6 +83,7 @@ public class HeapDumpAnalyzerService {
     private final TwoFactorConfigService twoFactorConfig;
     private final PasswordPolicyConfigService passwordPolicyConfig;
     private final AccountLockPolicyConfigService accountLockPolicyConfig;
+    private final ClientIpConfigService clientIpConfig;
     /** AI 입·출력 민감정보 탐지 토글 3종 — 영속화만 여기서 트리거(함정 40). */
     private final com.heapdump.analyzer.service.llmguard.LlmGuardService llmGuard;
     private final RemoteDumpService remoteDumpService;
@@ -194,6 +195,7 @@ public class HeapDumpAnalyzerService {
                                    TwoFactorConfigService twoFactorConfig,
                                    PasswordPolicyConfigService passwordPolicyConfig,
                                    AccountLockPolicyConfigService accountLockPolicyConfig,
+                                   ClientIpConfigService clientIpConfig,
                                    com.heapdump.analyzer.service.llmguard.LlmGuardService llmGuard,
                                    RemoteDumpService remoteDumpService,
                                    AiInsightManager aiInsight,
@@ -216,6 +218,7 @@ public class HeapDumpAnalyzerService {
         this.twoFactorConfig = twoFactorConfig;
         this.passwordPolicyConfig = passwordPolicyConfig;
         this.accountLockPolicyConfig = accountLockPolicyConfig;
+        this.clientIpConfig = clientIpConfig;
         this.llmGuard = llmGuard;
         this.remoteDumpService = remoteDumpService;
         this.aiInsight = aiInsight;
@@ -1832,6 +1835,14 @@ public class HeapDumpAnalyzerService {
         persistSettings();
     }
 
+    // ── 클라이언트 IP 프록시 사용 facade (ClientIpConfigService 위임 + 영속화, v2.7.13) ──
+
+    /** 호출 전에 {@link ClientIpConfigService#validate} 를 통과해야 한다. */
+    public void setProxyIpPolicy(boolean enabled, String addresses) {
+        clientIpConfig.setPolicy(enabled, addresses);
+        persistSettings();
+    }
+
     // ── 런타임 설정 영속화 (settings.json) ─────────────────────────
 
     /**
@@ -1900,6 +1911,7 @@ public class HeapDumpAnalyzerService {
         applyStep(failed, "twoFactor",      () -> twoFactorConfig.applyFromSettings(saved));
         applyStep(failed, "passwordPolicy", () -> passwordPolicyConfig.applyFromSettings(saved));
         applyStep(failed, "accountLock",    () -> accountLockPolicyConfig.applyFromSettings(saved));
+        applyStep(failed, "clientIp",       () -> clientIpConfig.applyFromSettings(saved));
         applyStep(failed, "llmGuard",       () -> llmGuard.applyFromSettings(saved));
         applyStep(failed, "remote",         () -> remoteDumpService.applyFromSettings(saved));
 
@@ -1923,6 +1935,10 @@ public class HeapDumpAnalyzerService {
             // persistSettings() 가 syncApplicationProperties() 까지 수행하므로 중복 호출하지 않는다.
             if (llmConfig.isLlmApiKeyUnsealed()) {
                 logger.warn("[Settings] 평문 LLM API 키 감지 — settings.json/application.properties 재봉인 수행");
+                persistSettings();
+            } else if (com.heapdump.analyzer.util.AesEncryptor.previousKeyDecryptCount() > 0) {
+                // 이전 키(내장 기본 키 등)로 풀린 시크릿이 있다 — SecretValue.forStorage 가 현재 키로 다시 봉인한다(보안 조치 H6)
+                logger.warn("[Secret] 이전 암호화 키로 풀린 값 감지 — settings.json/application.properties 를 현재 키로 다시 봉인");
                 persistSettings();
             } else {
                 syncApplicationProperties();
@@ -2107,6 +2123,7 @@ public class HeapDumpAnalyzerService {
             twoFactorConfig.collectSettings(settings);
             passwordPolicyConfig.collectSettings(settings);
             accountLockPolicyConfig.collectSettings(settings);
+            clientIpConfig.collectSettings(settings);
             llmGuard.collectSettings(settings);
             remoteDumpService.collectSettings(settings);
             objectMapper.writerWithDefaultPrettyPrinter().writeValue(file, settings);
@@ -2155,6 +2172,7 @@ public class HeapDumpAnalyzerService {
             twoFactorConfig.collectApplicationProperties(updates);
             passwordPolicyConfig.collectApplicationProperties(updates);
             accountLockPolicyConfig.collectApplicationProperties(updates);
+            clientIpConfig.collectApplicationProperties(updates);
             llmGuard.collectApplicationProperties(updates);
             remoteDumpService.collectApplicationProperties(updates);
             List<String> newLines = new ArrayList<>();

@@ -91,6 +91,6 @@ class RemoteDumpStderrTest {
             assertTrue(cmd.contains(" -o LogLevel=ERROR "), "배너는 LogLevel INFO 이상에서만 출력된다: " + cmd);
             assertFalse(cmd.contains(" -q "), "-q 는 LogLevel=QUIET 라 접속 실패 원인까지 숨긴다: " + cmd);
         }
-        assertTrue(ssh.startsWith("ssh -o StrictHostKeyChecking=no") && ssh.endsWith(" -p 22 sscuser@10.0.0.5 \"echo OK\""), ssh);
+        assertTrue(ssh.startsWith("ssh -o StrictHostKeyChecking=no") && ssh.endsWith(" -p 22 sscuser@10.0.0.5 'echo OK'"), ssh);
     }
 }

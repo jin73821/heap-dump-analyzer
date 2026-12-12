@@ -119,8 +119,10 @@ public class HeapAiApiController {
 
     @PostMapping("/api/llm/enabled")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setLlmEnabled(@RequestParam boolean enabled) {
+    public ResponseEntity<Map<String, Object>> setLlmEnabled(@RequestParam boolean enabled,
+                                                             Authentication authentication) {
         analyzerService.setLlmEnabled(enabled);
+        logger.info("[LLM-Config] action=enabled value={} by={}", enabled, who(authentication));
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
         resp.put("enabled", enabled);
@@ -129,7 +131,8 @@ public class HeapAiApiController {
 
     @PostMapping("/api/llm/config")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setLlmConfig(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> setLlmConfig(@RequestBody Map<String, Object> body,
+                                                            Authentication authentication) {
         String provider = (String) body.getOrDefault("provider", llmConfig.getLlmProvider());
         String apiUrl = (String) body.get("apiUrl");
         String model = (String) body.get("model");
@@ -151,6 +154,10 @@ public class HeapAiApiController {
             boolean sslVerify = Boolean.parseBoolean(String.valueOf(body.get("sslVerify")));
             analyzerService.setLlmSslVerify(sslVerify);
         }
+        logger.info("[LLM-Config] action=update-config provider={} apiUrl={} model={} maxInputTokens={} maxOutputTokens={} sslVerify={} by={}",
+                AuthUtil.logSafe(llmConfig.getLlmProvider()), safeUrl(llmConfig.getLlmApiUrl()),
+                AuthUtil.logSafe(llmConfig.getLlmModel()), llmConfig.getLlmMaxInputTokens(),
+                llmConfig.getLlmMaxOutputTokens(), llmConfig.isLlmSslVerify(), who(authentication));
 
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
@@ -165,10 +172,14 @@ public class HeapAiApiController {
 
     @PostMapping("/api/llm/apikey")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setLlmApiKey(@RequestBody Map<String, String> body) {
+    public ResponseEntity<Map<String, Object>> setLlmApiKey(@RequestBody Map<String, String> body,
+                                                            Authentication authentication) {
         String key = body.get("apiKey");
         if (key == null) key = "";
         analyzerService.setLlmApiKey(key.trim());
+        // 키 값·마스킹 값 모두 남기지 않는다 — 설정됐는지(빈 값이면 삭제)만
+        logger.info("[LLM-Config] action=update-apikey changed=true apiKeySet={} by={}",
+                llmConfig.isLlmApiKeySet(), who(authentication));
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
         resp.put("apiKeySet", llmConfig.isLlmApiKeySet());
@@ -178,8 +189,10 @@ public class HeapAiApiController {
 
     @PostMapping("/api/llm/test-connection")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> testLlmConnection() {
+    public ResponseEntity<Map<String, Object>> testLlmConnection(Authentication authentication) {
         Map<String, Object> result = llmConfig.testLlmConnection();
+        logger.info("[LLM-Config] action=test-connection success={} errorCode={} by={}",
+                result.get("success"), AuthUtil.logSafe(result.get("errorCode")), who(authentication));
         return LlmRateLimitService.toResponse(result);
     }
 
@@ -187,7 +200,8 @@ public class HeapAiApiController {
 
     @PostMapping("/api/llm/analyze")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> analyzeLlm(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> analyzeLlm(@RequestBody Map<String, Object> body,
+                                                          Authentication authentication) {
         String prompt = (String) body.get("prompt");
         String filename = (String) body.get("filename");
         Boolean save = body.get("save") instanceof Boolean ? (Boolean) body.get("save") : true;
@@ -238,8 +252,8 @@ public class HeapAiApiController {
             logger.info("[AI-Insight] Thread context injected: {} char(s)", threadSection.length());
         }
 
-        logger.info("[AI-Insight][REQ] 분석 요청 수신 — file='{}', promptLen={} chars, save={}, provider={}",
-            filename, prompt.length(), save, llmConfig.getLlmProvider());
+        logger.info("[AI-Insight][REQ] 분석 요청 수신 — file='{}', promptLen={} chars, save={}, provider={}, by={}",
+            AuthUtil.logSafe(filename), prompt.length(), save, llmConfig.getLlmProvider(), who(authentication));
 
         long reqStart = System.currentTimeMillis();
         Map<String, Object> result = llmConfig.callLlmAnalysis(prompt);
@@ -255,11 +269,11 @@ public class HeapAiApiController {
             severity = (String) dm.get("severity");
         }
         if (success) {
-            logger.info("[AI-Insight][RESULT] 분석 성공 — file='{}', severity={}, totalElapsed={}ms, model={}",
-                filename, severity, totalElapsed, result.get("model"));
+            logger.info("[AI-Insight][RESULT] 분석 성공 — file='{}', severity={}, totalElapsed={}ms, model={}, by={}",
+                AuthUtil.logSafe(filename), severity, totalElapsed, result.get("model"), who(authentication));
         } else {
-            logger.warn("[AI-Insight][RESULT] 분석 실패 — file='{}', errorCode={}, totalElapsed={}ms, error={}",
-                filename, errorCode, totalElapsed, result.get("error"));
+            logger.warn("[AI-Insight][RESULT] 분석 실패 — file='{}', errorCode={}, totalElapsed={}ms, error={}, by={}",
+                AuthUtil.logSafe(filename), errorCode, totalElapsed, result.get("error"), who(authentication));
         }
 
         if (success && filename != null && !filename.isEmpty() && Boolean.TRUE.equals(save)) {
@@ -326,7 +340,8 @@ public class HeapAiApiController {
 
         try {
             aiInsight.saveAiInsight(filename, insightData);
-            logger.info("[AI-Insight][SAVE-RETRY] 수동 저장 성공 — file='{}'", filename);
+            logger.info("[AI-Insight][SAVE-RETRY] 수동 저장 성공 — file='{}', by={}",
+                AuthUtil.logSafe(filename), who(authentication));
             resp.put("success", true);
             resp.put("savedTo", "database");
             return ResponseEntity.ok(resp);
@@ -360,13 +375,15 @@ public class HeapAiApiController {
 
     @DeleteMapping("/api/llm/insight/{filename}")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> deleteAiInsight(@PathVariable String filename) {
-        logger.info("[AI-Insight][DELETE] 인사이트 삭제 요청 — file='{}'", filename);
+    public ResponseEntity<Map<String, Object>> deleteAiInsight(@PathVariable String filename,
+                                                               Authentication authentication) {
         boolean deleted = aiInsight.deleteAiInsight(filename);
         if (deleted) {
-            logger.info("[AI-Insight][DELETE] 삭제 완료 — file='{}'", filename);
+            logger.info("[AI-Insight] action=delete-insight file={} deleted=true by={}",
+                    AuthUtil.logSafe(filename), who(authentication));
         } else {
-            logger.warn("[AI-Insight][DELETE] 삭제 대상 없음 또는 실패 — file='{}'", filename);
+            logger.warn("[AI-Insight] action=delete-insight file={} deleted=false(대상 없음 또는 실패) by={}",
+                    AuthUtil.logSafe(filename), who(authentication));
         }
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", deleted);
@@ -381,7 +398,8 @@ public class HeapAiApiController {
      */
     @PostMapping("/api/llm/compare/analyze")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> analyzeCompareLlm(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> analyzeCompareLlm(@RequestBody Map<String, Object> body,
+                                                                 Authentication authentication) {
         String base   = (String) body.get("base");
         String target = (String) body.get("target");
         String prompt = (String) body.get("prompt");
@@ -410,8 +428,8 @@ public class HeapAiApiController {
         }
 
         String key = compareKey(base, target);
-        logger.info("[AI-Compare][REQ] base='{}', target='{}', key='{}', promptLen={}, save={}",
-            base, target, key, prompt.length(), save);
+        logger.info("[AI-Compare][REQ] base='{}', target='{}', key='{}', promptLen={}, save={}, by={}",
+            base, target, key, prompt.length(), save, who(authentication));
 
         long reqStart = System.currentTimeMillis();
         Map<String, Object> result = llmConfig.callLlmAnalysis(prompt);
@@ -426,11 +444,11 @@ public class HeapAiApiController {
             severity = (String) dm.get("severity");
         }
         if (success) {
-            logger.info("[AI-Compare][RESULT] 성공 — key='{}', severity={}, elapsed={}ms, model={}",
-                key, severity, totalElapsed, result.get("model"));
+            logger.info("[AI-Compare][RESULT] 성공 — key='{}', severity={}, elapsed={}ms, model={}, by={}",
+                key, severity, totalElapsed, result.get("model"), who(authentication));
         } else {
-            logger.warn("[AI-Compare][RESULT] 실패 — key='{}', errorCode={}, elapsed={}ms, error={}",
-                key, result.get("errorCode"), totalElapsed, result.get("error"));
+            logger.warn("[AI-Compare][RESULT] 실패 — key='{}', errorCode={}, elapsed={}ms, error={}, by={}",
+                key, result.get("errorCode"), totalElapsed, result.get("error"), who(authentication));
         }
 
         if (success && Boolean.TRUE.equals(save)) {
@@ -489,12 +507,14 @@ public class HeapAiApiController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> deleteCompareInsight(
             @RequestParam String base,
-            @RequestParam String target) {
+            @RequestParam String target,
+            Authentication authentication) {
         base   = FilenameValidator.validate(base);
         target = FilenameValidator.validate(target);
         String key = compareKey(base, target);
-        logger.info("[AI-Compare][DELETE] key='{}' (base='{}', target='{}')", key, base, target);
         boolean deleted = aiInsight.deleteAiInsight(key);
+        logger.info("[AI-Compare] action=delete-insight key={} base={} target={} deleted={} by={}",
+                key, base, target, deleted, who(authentication));
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", deleted);
         res.put("base", base);
@@ -539,8 +559,8 @@ public class HeapAiApiController {
         InputVerdict verdict = guard.checkInput(AuthUtil.who(authentication), messages, null, sensitiveAck);
         if (!verdict.passes()) return ResponseEntity.ok(verdict.toJsonError());
 
-        logger.info("[AI-Chat][REQ] 채팅 요청 — file='{}', messageCount={}, contextLen={}",
-            filename, messages.size(), context.length());
+        logger.info("[AI-Chat][REQ] 채팅 요청 — file='{}', messageCount={}, contextLen={}, by={}",
+            AuthUtil.logSafe(filename), messages.size(), context.length(), who(authentication));
 
         String systemPrompt = llmConfig.getLlmChatSystemPrompt();
         if (!context.trim().isEmpty()) {
@@ -594,7 +614,8 @@ public class HeapAiApiController {
             return emitter;
         }
 
-        logger.info("[AI-Chat-Stream][REQ] 스트리밍 채팅 요청 — file='{}', messageCount={}", filename, messages.size());
+        logger.info("[AI-Chat-Stream][REQ] 스트리밍 채팅 요청 — file='{}', messageCount={}, by={}",
+            AuthUtil.logSafe(filename), messages.size(), who(authentication));
 
         String systemPrompt = llmConfig.getLlmChatSystemPrompt();
         if (!context.trim().isEmpty()) {
@@ -661,9 +682,13 @@ public class HeapAiApiController {
 
     @PostMapping("/api/llm/chat-prompt")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> saveChatPrompt(@RequestBody Map<String, String> body) {
+    public ResponseEntity<Map<String, Object>> saveChatPrompt(@RequestBody Map<String, String> body,
+                                                              Authentication authentication) {
         String prompt = body.get("prompt");
         analyzerService.setLlmChatSystemPrompt(prompt);
+        // 프롬프트 본문은 길고 자유 입력이라 길이만 남긴다
+        logger.info("[LLM-Config] action=update-chat-prompt length={} by={}",
+                prompt == null ? 0 : prompt.length(), who(authentication));
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
         res.put("prompt", llmConfig.getLlmChatSystemPrompt());
@@ -672,9 +697,11 @@ public class HeapAiApiController {
 
     @PostMapping("/api/llm/chat-restore-mode")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setChatRestoreMode(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> setChatRestoreMode(@RequestBody Map<String, Object> body,
+                                                                  Authentication authentication) {
         boolean include = Boolean.TRUE.equals(body.get("includeHistory"));
         analyzerService.setLlmChatRestoreIncludeHistory(include);
+        logger.info("[LLM-Config] action=chat-restore-mode includeHistory={} by={}", include, who(authentication));
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
         res.put("includeHistory", llmConfig.isLlmChatRestoreIncludeHistory());
@@ -683,9 +710,11 @@ public class HeapAiApiController {
 
     @PostMapping("/api/llm/file-attach")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setFileAttachEnabled(@RequestParam boolean enabled) {
+    public ResponseEntity<Map<String, Object>> setFileAttachEnabled(@RequestParam boolean enabled,
+                                                                    Authentication authentication) {
         analyzerService.setLlmFileAttachEnabled(enabled);
-        logger.info("[LLM-Config] fileAttachEnabled={}, provider={}", enabled, llmConfig.getLlmProvider());
+        logger.info("[LLM-Config] action=file-attach enabled={} provider={} by={}",
+                enabled, AuthUtil.logSafe(llmConfig.getLlmProvider()), who(authentication));
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
         res.put("fileAttachEnabled", llmConfig.isLlmFileAttachEnabled());
@@ -838,7 +867,8 @@ public class HeapAiApiController {
 
     @PostMapping("/api/settings/rag/chunking")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setRagChunking(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> setRagChunking(@RequestBody Map<String, Object> body,
+                                                              Authentication authentication) {
         boolean enabled = !Boolean.FALSE.equals(body.get("enabled"));
         String strategy = (String) body.getOrDefault("strategy", "fixed");
         int size      = parseInt(body.get("size"), 800);
@@ -846,6 +876,10 @@ public class HeapAiApiController {
         int maxPerDoc = parseInt(body.get("maxChunksPerDoc"), 3);
         int maxTotal  = parseInt(body.get("maxTotalChars"), 6000);
         analyzerService.setRagChunkingConfig(enabled, strategy, size, overlap, maxPerDoc, maxTotal);
+        logger.info("[RAG] action=update-chunking enabled={} strategy={} size={} overlap={} maxChunksPerDoc={} maxTotalChars={} by={}",
+                ragConfig.isRagChunkingEnabled(), AuthUtil.logSafe(ragConfig.getRagChunkingStrategy()),
+                ragConfig.getRagChunkingSize(), ragConfig.getRagChunkingOverlap(),
+                ragConfig.getRagChunkingMaxChunksPerDoc(), ragConfig.getRagChunkingMaxTotalChars(), who(authentication));
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
         res.put("enabled", ragConfig.isRagChunkingEnabled());
@@ -910,6 +944,19 @@ public class HeapAiApiController {
     /** 감사 로그의 행위자. 컨벤션상 모든 mutation 로그에 {@code by=} 로 붙는다. */
     private static String who(Authentication auth) { return auth != null ? auth.getName() : "unknown"; }
 
+    /**
+     * 감사 로그용 URL — 사용자 정보({@code user:pass@})와 쿼리 문자열(일부 게이트웨이는 {@code ?key=} 로 키를 받는다)을
+     * 떼고 한 줄로 만든다(S1-005). 설정 화면에 붙여 넣은 값이라 비밀이 섞여 있을 수 있다.
+     */
+    static String safeUrl(String url) {
+        if (url == null) return "null";
+        String u = url.replaceFirst("^([A-Za-z][A-Za-z0-9+.-]*://)[^/@?#]*@", "$1");
+        int cut = u.indexOf('?');
+        if (cut < 0) cut = u.indexOf('#');
+        if (cut >= 0) u = u.substring(0, cut);
+        return AuthUtil.logSafe(u);
+    }
+
     /** 오류 응답 3필드({@code success}/{@code code}/{@code error}) — SecurityConfig 의 API 오류와 같은 모양. */
     private static Map<String, Object> ragError(String code, String message) {
         Map<String, Object> err = new LinkedHashMap<>();
@@ -921,7 +968,8 @@ public class HeapAiApiController {
 
     @PostMapping("/api/settings/rag")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setRagConfig(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> setRagConfig(@RequestBody Map<String, Object> body,
+                                                            Authentication authentication) {
         String url        = (String) body.getOrDefault("url", "");
         String authType   = (String) body.getOrDefault("authType", "none");
         String username   = (String) body.getOrDefault("username", "");
@@ -979,6 +1027,15 @@ public class HeapAiApiController {
             analyzerService.setRagChromaConfig(chUrl, chApiPath, chTenant, chDatabase, chCollection,
                     chAuthType, chToken, chSpace, chTimeout, chSsl);
         }
+        // 시크릿 4종은 값 없이 '바꾸려 보냈는지'(키 있음·null 아님 — 빈 값은 삭제)만 남긴다
+        logger.info("[RAG] action=update-config url={} authType={} index={} searchMode={} topK={} sslVerify={}"
+                        + " embeddingProvider={} chromaUrl={} passwordChanged={} apiKeyChanged={}"
+                        + " embeddingApiKeyChanged={} chromaTokenChanged={} by={}",
+                safeUrl(ragConfig.getRagElasticsearchUrl()), AuthUtil.logSafe(ragConfig.getRagAuthType()),
+                AuthUtil.logSafe(ragConfig.getRagIndex()), AuthUtil.logSafe(ragConfig.getRagSearchMode()),
+                ragConfig.getRagTopK(), ragConfig.isRagSslVerify(),
+                AuthUtil.logSafe(ragConfig.getRagEmbeddingProvider()), safeUrl(ragConfig.getRagChromaUrl()),
+                password != null, apiKey != null, embApiKey != null, chToken != null, who(authentication));
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
@@ -1038,24 +1095,35 @@ public class HeapAiApiController {
     @PostMapping("/api/settings/rag/chroma/test")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> testChromaConnection(
-            @RequestBody(required = false) Map<String, Object> body) {
+            @RequestBody(required = false) Map<String, Object> body,
+            Authentication authentication) {
         Map<String, Object> overrides = (body == null) ? new LinkedHashMap<>() : body;
         // 토큰이 빈 문자열이면 저장된 값으로 폴백 — 임베딩 테스트와 동일 규약
         Object t = overrides.get("chromaToken");
         if (t == null || String.valueOf(t).trim().isEmpty()) overrides.remove("chromaToken");
-        return ResponseEntity.ok(chromaSearchService.testConnection(overrides));
+        Map<String, Object> result = chromaSearchService.testConnection(overrides);
+        // 폼의 미저장 주소로도 나가는 요청이라 대상 URL 을 함께 남긴다(토큰은 남기지 않는다)
+        logger.info("[RAG] action=chroma-test url={} success={} by={}",
+                safeUrl(overrides.get("chromaUrl") != null ? String.valueOf(overrides.get("chromaUrl")) : ragConfig.getRagChromaUrl()),
+                result.get("success"), who(authentication));
+        return ResponseEntity.ok(result);
     }
 
     @PostMapping("/api/settings/rag/test")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> testRagConnection(@RequestBody(required = false) Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> testRagConnection(@RequestBody(required = false) Map<String, Object> body,
+                                                                 Authentication authentication) {
         Map<String, Object> result = ragService.testConnection(body);
+        logger.info("[RAG] action=es-test url={} success={} by={}",
+                safeUrl(body != null && body.get("url") != null ? String.valueOf(body.get("url")) : ragConfig.getRagElasticsearchUrl()),
+                result.get("success"), who(authentication));
         return ResponseEntity.ok(result);
     }
 
     @PostMapping("/api/settings/rag/search")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> ragSearchProbe(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> ragSearchProbe(@RequestBody Map<String, Object> body,
+                                                              Authentication authentication) {
         String query = (String) body.getOrDefault("query", "");
         if (query.trim().isEmpty()) {
             Map<String, Object> err = new LinkedHashMap<>();
@@ -1064,6 +1132,9 @@ public class HeapAiApiController {
             return ResponseEntity.badRequest().body(err);
         }
         Map<String, Object> result = ragService.search(query, null);
+        // 검색어는 자유 입력이라 길이만 남긴다
+        logger.info("[RAG] action=search-probe queryLength={} success={} by={}",
+                query.length(), result.get("success"), who(authentication));
         return ResponseEntity.ok(result);
     }
 
@@ -1073,12 +1144,16 @@ public class HeapAiApiController {
      */
     @PostMapping("/api/settings/rag/embedding/test")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> testEmbedding(@RequestBody(required = false) Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> testEmbedding(@RequestBody(required = false) Map<String, Object> body,
+                                                             Authentication authentication) {
         if (body != null && body.containsKey("apiKey")) {
             Object v = body.get("apiKey");
             if (v == null || String.valueOf(v).trim().isEmpty()) body.remove("apiKey");
         }
         Map<String, Object> result = embeddingService.testConnection(body);
+        logger.info("[RAG] action=embedding-test url={} success={} by={}",
+                safeUrl(body != null && body.get("apiUrl") != null ? String.valueOf(body.get("apiUrl")) : ragConfig.getRagEmbeddingApiUrl()),
+                result.get("success"), who(authentication));
         return ResponseEntity.ok(result);
     }
 

@@ -198,7 +198,8 @@
         window.SessionTimeout.registerActivityGuard(function() { return analysisLive; });
     }
     function startSSE() {
-        evtSource = new EventSource(SSE_URL);
+        // gdb 분석을 시작하는 GET 이라 CSRF 토큰을 쿼리로 싣는다(EventSource 는 헤더 불가 — 보안 조치 S1-003)
+        evtSource = new EventSource(Common.withCsrfParam(SSE_URL));
 
         evtSource.addEventListener('progress', function (e) {
             reconnectAttempt = 0;

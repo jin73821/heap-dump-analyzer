@@ -63,10 +63,37 @@ BOOT_SHUTDOWN_PATTERN="${BOOT_SHUTDOWN_PATTERN:-\[Shutdown\] Application is shut
 APP_PROC_PATTERN="${APP_PROC_PATTERN:-$APP_NAME-[0-9][^[:space:]]*\.jar}"
 
 # ---------- 로컬 override (선택) ----------
-# 비밀정보(HEAP_ANALYZER_ENCRYPTION_KEY 등)는 env.local.sh 에 두고 export 한다.
-# .gitignore 대상이며, 없으면 그냥 건너뛴다.
+# env.sh 의 변수를 덮어쓰는 값은 env.local.sh 에 둔다. .gitignore 대상이며, 없으면 그냥 건너뛴다.
 ENV_LOCAL="${ENV_LOCAL:-$APP_HOME/env.local.sh}"
 [ -f "$ENV_LOCAL" ] && . "$ENV_LOCAL"
+
+# ---------- 시크릿 암호화 키 (보안 조치 H6, 2026-12-12 v2.7.13) ----------
+# 키는 $APP_HOME/security/encryption.key 한 줄에 둔다(디렉토리 700·파일 600, .gitignore 대상).
+# 키를 바꿀 때는 옛 키를 encryption.key.old 에 두고 한 번 재기동하면 앱이 시크릿을 새 키로 다시 봉인한다.
+# 환경변수·env.local.sh 로 이미 준 키가 있으면 그것이 우선이다. 파일이 없으면 앱은 내장 기본 키로 돈다(기동 WARN).
+SECRET_DIR="${SECRET_DIR:-$APP_HOME/security}"
+ENCRYPTION_KEY_FILE="${ENCRYPTION_KEY_FILE:-$SECRET_DIR/encryption.key}"
+ENCRYPTION_KEY_OLD_FILE="${ENCRYPTION_KEY_OLD_FILE:-$SECRET_DIR/encryption.key.old}"
+
+# 키 파일 첫 줄(줄바꿈 제외)을 지정한 환경변수로 export — 값은 화면에 찍지 않는다
+load_key_file() {
+    local var="$1" file="$2" val
+    [ -n "${!var:-}" ] && return 0
+    [ -e "$file" ] || return 0
+    if [ ! -r "$file" ]; then
+        echo "[env] 경고: 키 파일을 읽을 수 없습니다(권한): $file — 앱을 실행하는 계정이 읽을 수 있어야 합니다" >&2
+        return 0
+    fi
+    val="$(head -n 1 "$file" | tr -d '\r\n')"
+    if [ -z "$val" ]; then
+        echo "[env] 경고: 키 파일이 비어 있습니다: $file" >&2
+        return 0
+    fi
+    printf -v "$var" '%s' "$val"
+    export "$var"
+}
+load_key_file HEAP_ANALYZER_ENCRYPTION_KEY "$ENCRYPTION_KEY_FILE"
+load_key_file HEAP_ANALYZER_ENCRYPTION_KEY_OLD "$ENCRYPTION_KEY_OLD_FILE"
 
 # ============================================================
 # 헬퍼 함수

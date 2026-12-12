@@ -9,7 +9,11 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * AES-256-CBC 기반 프로퍼티 암호화/복호화 유틸리티.
@@ -23,8 +27,14 @@ import java.util.Arrays;
  *   spring.datasource.password=ENC(hex문자열)
  *
  * 암호화 키 설정:
- *   환경변수 HEAP_ANALYZER_ENCRYPTION_KEY에 키를 설정.
- *   미설정 시 내장 기본 키를 사용하며 경고 로그를 출력합니다.
+ *   환경변수 HEAP_ANALYZER_ENCRYPTION_KEY에 키를 설정 (운영: security/encryption.key 한 줄 — env.sh 가 읽어 export 한다).
+ *   미설정 시 내장 기본 키를 사용하며 경고 로그를 출력합니다 — 기본 키는 소스에 있어 누구나 복호화할 수 있다(보안 조치 H6).
+ *
+ * 이전 키로 복호화 (2026-12-12, 보안 조치 H6):
+ *   현재 키로 풀리지 않는 값은 "이전 키" 로 한 번 더 시도한다. 이전 키는 HEAP_ANALYZER_ENCRYPTION_KEY_OLD(설정 시)와
+ *   내장 기본 키(현재 키가 기본 키가 아닐 때)다. 이전 키로 풀린 값은 {@link Decrypted#previousKey()} 가 true 이고,
+ *   SecretValue·SecretRekeyService 가 현재 키로 다시 봉인한다. 그래서 키를 처음 넣거나 바꾼 뒤 한 번 기동하면 저장된
+ *   시크릿(settings.json·application.properties·users.otp_secret)이 모두 새 키로 옮겨진다. 암호화는 언제나 현재 키로만 한다.
  *
  * IV(Initialization Vector):
  *   암호화 시 매번 SecureRandom으로 16바이트 랜덤 IV를 생성하여
@@ -57,21 +67,49 @@ public class AesEncryptor {
     // 레거시 고정 IV 암호문의 최대 HEX 길이 (AES 블록 2개 = 32바이트 = 64 HEX 문자)
     private static final int LEGACY_MAX_HEX_LENGTH = 64;
 
+    public static final String ENV_KEY = "HEAP_ANALYZER_ENCRYPTION_KEY";
+    public static final String ENV_KEY_OLD = "HEAP_ANALYZER_ENCRYPTION_KEY_OLD";
+
     private static final String KEY_SEED;
+    /** 복호화에만 쓰는 이전 키 — 암호화에는 절대 쓰지 않는다. */
+    private static final List<String> PREVIOUS_SEEDS;
+    private static final boolean DEFAULT_KEY_IN_USE;
+    private static final AtomicLong PREVIOUS_KEY_HITS = new AtomicLong();
 
     static {
-        String envKey = System.getenv("HEAP_ANALYZER_ENCRYPTION_KEY");
+        String envKey = System.getenv(ENV_KEY);
         if (envKey != null && !envKey.isEmpty()) {
             KEY_SEED = envKey;
+            DEFAULT_KEY_IN_USE = false;
         } else {
             KEY_SEED = DEFAULT_KEY_SEED;
+            DEFAULT_KEY_IN_USE = true;
             System.err.println("[AesEncryptor] WARNING: HEAP_ANALYZER_ENCRYPTION_KEY 환경변수가 설정되지 않았습니다. 기본 키를 사용합니다. 운영 환경에서는 반드시 환경변수를 설정하세요.");
         }
+        PREVIOUS_SEEDS = previousSeeds(KEY_SEED, System.getenv(ENV_KEY_OLD));
     }
 
-    private static SecretKeySpec getKey() throws Exception {
+    /** 현재 키를 뺀 이전 키 목록 — OLD 환경변수, 그다음 내장 기본 키. */
+    static List<String> previousSeeds(String current, String old) {
+        List<String> out = new ArrayList<>();
+        if (old != null && !old.isEmpty() && !old.equals(current)) out.add(old);
+        if (!DEFAULT_KEY_SEED.equals(current) && !out.contains(DEFAULT_KEY_SEED)) out.add(DEFAULT_KEY_SEED);
+        return Collections.unmodifiableList(out);
+    }
+
+    /** 소스에 있는 내장 기본 키로 암복호화하는 중인지 — 이 상태면 저장된 시크릿은 사실상 평문이다. */
+    public static boolean isUsingDefaultKey() {
+        return DEFAULT_KEY_IN_USE;
+    }
+
+    /** 기동 후 이전 키로 풀린 횟수 — 0 보다 크면 아직 새 키로 옮겨지지 않은 값이 있었다는 뜻이다. */
+    public static long previousKeyDecryptCount() {
+        return PREVIOUS_KEY_HITS.get();
+    }
+
+    private static SecretKeySpec getKey(String seed) throws Exception {
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
-        byte[] keyBytes = sha.digest(KEY_SEED.getBytes(StandardCharsets.UTF_8));
+        byte[] keyBytes = sha.digest(seed.getBytes(StandardCharsets.UTF_8));
         // AES-256: SHA-256 해시 전체 32바이트 사용
         return new SecretKeySpec(keyBytes, "AES");
     }
@@ -79,9 +117,9 @@ public class AesEncryptor {
     /**
      * 레거시 호환용 고정 IV 생성
      */
-    private static IvParameterSpec getLegacyIv() throws Exception {
+    private static IvParameterSpec getLegacyIv(String seed) throws Exception {
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
-        byte[] ivBytes = sha.digest((KEY_SEED + "IV").getBytes(StandardCharsets.UTF_8));
+        byte[] ivBytes = sha.digest((seed + "IV").getBytes(StandardCharsets.UTF_8));
         return new IvParameterSpec(Arrays.copyOf(ivBytes, IV_LENGTH));
     }
 
@@ -112,6 +150,11 @@ public class AesEncryptor {
      * 결과: "v2" + [IV 16바이트 = 32 HEX 문자][암호문 HEX]
      */
     public static String encrypt(String plainText) {
+        return encryptWith(plainText, KEY_SEED);
+    }
+
+    /** 지정한 키로 암호화 — 테스트·키 교체 검증용. 운영 코드는 {@link #encrypt} 만 쓴다. */
+    static String encryptWith(String plainText, String seed) {
         try {
             SecureRandom random = new SecureRandom();
             byte[] iv = new byte[IV_LENGTH];
@@ -119,7 +162,7 @@ public class AesEncryptor {
             IvParameterSpec ivSpec = new IvParameterSpec(iv);
 
             Cipher cipher = Cipher.getInstance(ALGORITHM);
-            cipher.init(Cipher.ENCRYPT_MODE, getKey(), ivSpec);
+            cipher.init(Cipher.ENCRYPT_MODE, getKey(seed), ivSpec);
             byte[] encrypted = cipher.doFinal(plainText.getBytes(StandardCharsets.UTF_8));
 
             // IV + 암호문을 합쳐서 반환
@@ -140,11 +183,21 @@ public class AesEncryptor {
      * @param issue     손상/실패 사유 (정상이면 null). <b>시크릿 원문은 포함하지 않는다</b>
      * @param format    실제로 채택된 해석
      * @param recovered 모호 구간에서 랜덤 IV 해석으로 자동 복구됐는지
+     * @param previousKey 현재 키가 아니라 이전 키(OLD 환경변수·내장 기본 키)로 풀렸는지 — 현재 키로 다시 봉인해야 한다
      */
-    public record Decrypted(String value, boolean healthy, String issue, Format format, boolean recovered) {
+    public record Decrypted(String value, boolean healthy, String issue, Format format, boolean recovered,
+                            boolean previousKey) {
         public enum Format { PLAIN, V2, RANDOM_IV, LEGACY, FAILED }
 
+        public Decrypted(String value, boolean healthy, String issue, Format format, boolean recovered) {
+            this(value, healthy, issue, format, recovered, false);
+        }
+
         public boolean isFailed() { return format == Format.FAILED; }
+
+        Decrypted withPreviousKey() {
+            return new Decrypted(value, healthy, issue, format, recovered, true);
+        }
     }
 
     /**
@@ -161,7 +214,7 @@ public class AesEncryptor {
      * 받고 싶으면 {@link #decryptIfEncryptedChecked} 를 쓸 것.
      */
     public static String decrypt(String cipherText) {
-        Decrypted d = decryptInternal(cipherText);
+        Decrypted d = decryptWithFallback(cipherText, KEY_SEED, PREVIOUS_SEEDS);
         if (d.isFailed()) {
             throw new RuntimeException("AES 복호화 실패: " + d.issue());
         }
@@ -180,38 +233,64 @@ public class AesEncryptor {
             return new Decrypted(null, true, null, Decrypted.Format.PLAIN, false);
         }
         if (value.startsWith("ENC(") && value.endsWith(")")) {
-            return decryptInternal(value.substring(4, value.length() - 1));
+            return decryptWithFallback(value.substring(4, value.length() - 1), KEY_SEED, PREVIOUS_SEEDS);
         }
         String issue = SecretSanity.describe(value);
         return new Decrypted(value, issue == null, issue, Decrypted.Format.PLAIN, false);
     }
 
+    // ── 키 선택 ─────────────────────────────────────────
+
+    /**
+     * 현재 키로 먼저 풀고, 실패하거나 손상이면 이전 키를 차례로 시도한다. 이전 키로 정상 복호화되면
+     * {@code previousKey=true} 로 표시해 돌려준다. 모두 실패하면 현재 키의 결과(실패 사유)를 돌려준다.
+     *
+     * <p>현재 키 시도의 진단 로그는 이전 키가 없을 때만 바로 남긴다 — 키를 처음 넣은 첫 기동에는 옛 값이 모두 현재 키로
+     * 실패하므로, 그때마다 "두 해석 모두 실패" 를 찍으면 정상 이행이 오류처럼 보인다. 끝내 실패하면 그때 로그를 남긴다.
+     */
+    static Decrypted decryptWithFallback(String cipherText, String seed, List<String> previous) {
+        boolean hasPrevious = previous != null && !previous.isEmpty();
+        Decrypted primary = decryptInternal(cipherText, seed, !hasPrevious);
+        if (!primary.isFailed() && primary.healthy()) return primary;
+        if (hasPrevious) {
+            for (String old : previous) {
+                Decrypted d = decryptInternal(cipherText, old, false);
+                if (!d.isFailed() && d.healthy()) {
+                    PREVIOUS_KEY_HITS.incrementAndGet();
+                    return d.withPreviousKey();
+                }
+            }
+            primary = decryptInternal(cipherText, seed, true);   // 끝내 실패 — 진단 로그를 남기려고 한 번 더
+        }
+        return primary;
+    }
+
     // ── 형식 판별 (내부 단일 경로) ──────────────────────
 
-    private static Decrypted decryptInternal(String cipherText) {
+    private static Decrypted decryptInternal(String cipherText, String seed, boolean log) {
         if (cipherText == null) {
             return new Decrypted(null, false, "암호문이 null", Decrypted.Format.FAILED, false);
         }
 
         // 1) v2 마커 — 형식이 확정이므로 단일 시도 (폴백 없음)
         if (cipherText.startsWith(V2_PREFIX)) {
-            return attempt(cipherText.substring(V2_PREFIX.length()), Decrypted.Format.V2);
+            return attempt(cipherText.substring(V2_PREFIX.length()), Decrypted.Format.V2, seed);
         }
 
         // 2) 마커 없는 정확히 64 HEX — 레거시(평문 16~31B)와 랜덤 IV(평문 ≤15B)가 겹치는 모호 구간
         if (cipherText.length() == LEGACY_MAX_HEX_LENGTH && isHex(cipherText)) {
-            return resolveAmbiguous(cipherText);
+            return resolveAmbiguous(cipherText, seed, log);
         }
 
         // 3) 나머지는 길이로 판별 + 반대 형식 폴백 (기존 동작)
         Decrypted first = cipherText.length() <= LEGACY_MAX_HEX_LENGTH
-                ? attempt(cipherText, Decrypted.Format.LEGACY)
-                : attempt(cipherText, Decrypted.Format.RANDOM_IV);
+                ? attempt(cipherText, Decrypted.Format.LEGACY, seed)
+                : attempt(cipherText, Decrypted.Format.RANDOM_IV, seed);
         if (!first.isFailed()) return first;
 
         Decrypted fallback = cipherText.length() <= LEGACY_MAX_HEX_LENGTH
-                ? attempt(cipherText, Decrypted.Format.RANDOM_IV)
-                : attempt(cipherText, Decrypted.Format.LEGACY);
+                ? attempt(cipherText, Decrypted.Format.RANDOM_IV, seed)
+                : attempt(cipherText, Decrypted.Format.LEGACY, seed);
         return fallback.isFailed() ? first : fallback;
     }
 
@@ -223,35 +302,35 @@ public class AesEncryptor {
      * <b>PKCS5 패딩이 항상 유효</b>하다. 즉 레거시 해석은 언제나 예외 없이 "성공"하고
      * 결과만 {@code 쓰레기 16바이트 + 원문} 이다. 예외 유무로는 절대 구분할 수 없다.
      */
-    private static Decrypted resolveAmbiguous(String hex) {
-        Decrypted legacy = attempt(hex, Decrypted.Format.LEGACY);
-        Decrypted random = attempt(hex, Decrypted.Format.RANDOM_IV);
+    private static Decrypted resolveAmbiguous(String hex, String seed, boolean log) {
+        Decrypted legacy = attempt(hex, Decrypted.Format.LEGACY, seed);
+        Decrypted random = attempt(hex, Decrypted.Format.RANDOM_IV, seed);
         boolean legacyOk = !legacy.isFailed() && legacy.healthy();
         boolean randomOk = !random.isFailed() && random.healthy();
 
         if (legacyOk && randomOk) {
             // 양쪽 다 정상으로 보이면 기존 동작(레거시)을 보존한다.
-            logger.warn("[AES] 모호한 64 HEX 암호문 — 레거시/랜덤 IV 양쪽 해석이 모두 정상. 레거시로 채택");
+            if (log) logger.warn("[AES] 모호한 64 HEX 암호문 — 레거시/랜덤 IV 양쪽 해석이 모두 정상. 레거시로 채택");
             return legacy;
         }
         if (legacyOk) return legacy;
         if (randomOk) {
-            logger.info("[AES] 모호한 64 HEX 자동 복구 — 랜덤 IV 해석 채택 (레거시 해석은 부적합: {})",
+            if (log) logger.info("[AES] 모호한 64 HEX 자동 복구 — 랜덤 IV 해석 채택 (레거시 해석은 부적합: {})",
                     legacy.issue());
             return new Decrypted(random.value(), true, null, Decrypted.Format.RANDOM_IV, true);
         }
 
-        logger.error("[AES] 64 HEX 암호문의 두 해석 모두 실패/손상 — legacy={}, randomIv={}",
+        if (log) logger.error("[AES] 64 HEX 암호문의 두 해석 모두 실패/손상 — legacy={}, randomIv={}",
                 legacy.issue(), random.issue());
         return legacy.isFailed() ? random : legacy;
     }
 
     /** 한 가지 형식으로 복호화 시도. 예외는 FAILED 결과로 흡수한다. */
-    private static Decrypted attempt(String hex, Decrypted.Format format) {
+    private static Decrypted attempt(String hex, Decrypted.Format format, String seed) {
         try {
             String value = (format == Decrypted.Format.LEGACY)
-                    ? decryptLegacy(hex)
-                    : decryptRandomIv(hex);
+                    ? decryptLegacy(hex, seed)
+                    : decryptRandomIv(hex, seed);
             String issue = SecretSanity.describe(value);
             return new Decrypted(value, issue == null, issue, format, false);
         } catch (Exception e) {
@@ -272,13 +351,19 @@ public class AesEncryptor {
     /**
      * 랜덤 IV 복호화 (앞 16바이트 = IV)
      */
-    private static String decryptRandomIv(String hexCipherText) throws Exception {
+    private static String decryptRandomIv(String hexCipherText, String seed) throws Exception {
         byte[] combined = hexToBytes(hexCipherText);
+        // IV 뒤에 암호문 블록이 하나도 없으면 이 형식이 아니다. 검사하지 않으면 16바이트(32 HEX) 레거시 값이
+        // IV 만 떼이고 빈 암호문을 "복호화" 해 빈 문자열이 예외 없이 정상으로 나온다 — 키를 넣은 첫 기동에서
+        // DB 비밀번호가 빈 값으로 넘어가 기동이 실패한 실제 사례(2026-12-12, 보안 조치 H6 — BACKEND_NOTES.md 함정 103).
+        if (combined.length < IV_LENGTH + 16 || (combined.length - IV_LENGTH) % 16 != 0) {
+            throw new IllegalArgumentException("랜덤 IV 형식 길이가 아님(" + combined.length + "바이트)");
+        }
         byte[] iv = Arrays.copyOf(combined, IV_LENGTH);
         byte[] encrypted = Arrays.copyOfRange(combined, IV_LENGTH, combined.length);
 
         Cipher cipher = Cipher.getInstance(ALGORITHM);
-        cipher.init(Cipher.DECRYPT_MODE, getKey(), new IvParameterSpec(iv));
+        cipher.init(Cipher.DECRYPT_MODE, getKey(seed), new IvParameterSpec(iv));
         byte[] decrypted = cipher.doFinal(encrypted);
         return new String(decrypted, StandardCharsets.UTF_8);
     }
@@ -286,10 +371,14 @@ public class AesEncryptor {
     /**
      * 레거시 복호화 (고정 IV 방식)
      */
-    private static String decryptLegacy(String hexCipherText) throws Exception {
+    private static String decryptLegacy(String hexCipherText, String seed) throws Exception {
         Cipher cipher = Cipher.getInstance(ALGORITHM);
-        cipher.init(Cipher.DECRYPT_MODE, getKey(), getLegacyIv());
+        cipher.init(Cipher.DECRYPT_MODE, getKey(seed), getLegacyIv(seed));
         byte[] decoded = hexToBytes(hexCipherText);
+        if (decoded.length == 0) return "";   // ENC() — 빈 본문은 "설정 안 함"(기존 계약, checkedTreatsEmptyBodyAsUnset)
+        if (decoded.length % 16 != 0) {
+            throw new IllegalArgumentException("레거시 형식 길이가 아님(" + decoded.length + "바이트)");
+        }
         byte[] decrypted = cipher.doFinal(decoded);
         return new String(decrypted, StandardCharsets.UTF_8);
     }
@@ -319,6 +408,9 @@ public class AesEncryptor {
         }
         String action = args[0];
         String input = args[1];
+        if (DEFAULT_KEY_IN_USE) {
+            System.err.println("⚠ 내장 기본 키를 쓰고 있습니다 — security/encryption.key 가 있는지, heap_enc.sh/heap_dec.sh(env.sh 경유)로 실행했는지 확인하세요.");
+        }
 
         if ("encrypt".equalsIgnoreCase(action)) {
             String encrypted = encrypt(input);

@@ -51,7 +51,13 @@
 
 ## 2. `users.otp_secret` rekey 마이그레이션 도구 부재
 
-**상태:** 미해결. 항목 3의 전제 조건.
+**상태: 2026-12-12 해결(보안 조치 H6).** 일회성 CLI 대신 **기동 시 자동 재봉인**으로 풀었다 — `AesEncryptor` 가
+현재 키로 안 풀리면 이전 키(`HEAP_ANALYZER_ENCRYPTION_KEY_OLD`, 그리고 현재 키가 기본 시드가 아니면 기본 시드)로 풀고,
+`SecretRekeyService`(ApplicationReadyEvent)가 `users.otp_secret` 을 행마다 **옛 값이 그대로일 때만 바꾸는 비교 후 교체**로
+새 키 암호문으로 바꾼다. settings.json·외부 application.properties 의 시크릿도 같은 기동에서 재봉인된다.
+드라이런 대신 "평문이 같고 형식만 바뀐다 + 비교 후 교체" 로 안전을 확보했다. 상세는 `docs/guide/BACKEND_NOTES.md` 'AES 암호화'·함정 103.
+
+아래는 당시 기록.
 
 OTP seed 는 사용자별로 DB(`users.otp_secret`)에 `ENC(...)` 로 저장된다(`TwoFactorService:156`).
 `HEAP_ANALYZER_ENCRYPTION_KEY` 를 도입하면 **관리자가 이 값들을 재암호화할 방법이 없다** —
@@ -70,7 +76,12 @@ OTP seed 는 사용자별로 DB(`users.otp_secret`)에 `ENC(...)` 로 저장된�
 
 ## 3. `HEAP_ANALYZER_ENCRYPTION_KEY` 가 어디에도 설정돼 있지 않음
 
-**상태:** 미해결. `README-DEPLOY.md:483` 의 미완료 체크박스.
+**상태: 2026-12-12 해결 — 이 서버는 v2.7.13 으로 적용 완료(보안 조치 H6). 다른 서버는 키 파일만 만들면 된다.** `security/encryption.key`(한 줄,
+700/600, `.gitignore` 대상 — `env.sh` 가 읽어 `HEAP_ANALYZER_ENCRYPTION_KEY` 로 export)를 두고 재기동하면 아래 전제 2·3 이 자동으로 처리된다
+(DB 비밀번호는 이전 키로 풀린 뒤 Spring 이 읽은 외부 properties 에서 재봉인 — 재빌드 불필요. JAR 사본에서 읽는 경우만 기동 WARN 이 할 일을 알려 준다). 키 없이 기동하면 WARN 을 남긴다.
+⚠ 첫 시도에서 16바이트 레거시 암호문(DB 비밀번호)이 새 키로 빈 문자열 '정상' 복호화되는 결함이 드러나 기동이 실패했다 — 고쳤다(함정 103).
+
+아래는 당시 기록.
 
 저장소 전체(`restart.sh` / `run.sh` / `stop.sh` / `.bashrc` / systemd / Dockerfile)에 export 가 없다.
 즉 현재 모든 시크릿이 **내장 기본 시드**(`AesEncryptor.DEFAULT_KEY_SEED`)로 암호화돼 있고,

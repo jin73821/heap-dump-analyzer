@@ -339,6 +339,16 @@ public class HeapDumpConfig {
     @Value("${security.password.lockout-admin-exempt:true}")
     private boolean accountLockoutAdminExempt;
 
+    // ── 클라이언트 IP — 프록시 IP 사용 ON/OFF (ClientIpConfigService 시드, 2026-12-12 v2.7.13) ──
+
+    /** true = 등록한 프록시에서 온 요청의 X-Forwarded-For 등으로 실제 접속 IP 를 기록. 기본 false = 직접 연결 주소 */
+    @Value("${security.proxy-ip.enabled:false}")
+    private boolean proxyIpEnabled;
+
+    /** 프록시 IP 목록 — 쉼표로 구분한 IP 또는 CIDR */
+    @Value("${security.proxy-ip.addresses:}")
+    private String proxyIpAddresses;
+
     // ── 코어 덤프 설정 ──────────────────────────────────────────
     @Value("${coredump.directory:/opt/coredumps}")
     private String coreDumpDirectory;
@@ -833,4 +843,6 @@ public class HeapDumpConfig {
     public boolean isAccountLockoutEnabled()      { return accountLockoutEnabled; }
     public int     getAccountLockoutThreshold()   { return accountLockoutThreshold; }
     public boolean isAccountLockoutAdminExempt()  { return accountLockoutAdminExempt; }
+    public boolean isProxyIpEnabled()             { return proxyIpEnabled; }
+    public String  getProxyIpAddresses()          { return proxyIpAddresses; }
 }

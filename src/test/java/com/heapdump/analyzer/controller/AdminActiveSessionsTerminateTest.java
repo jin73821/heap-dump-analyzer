@@ -54,7 +54,8 @@ class AdminActiveSessionsTerminateTest {
         AdminController controller = new AdminController(Mockito.mock(UserService.class),
                 Mockito.mock(LoginHistoryRepository.class), jdbc,
                 Mockito.mock(PasswordPolicyConfigService.class), Mockito.mock(TwoFactorConfigService.class),
-                Mockito.mock(AccountLockPolicyConfigService.class));
+                Mockito.mock(AccountLockPolicyConfigService.class),
+                Mockito.mock(com.heapdump.analyzer.service.ClientIpConfigService.class));
         ReflectionTestUtils.setField(controller, "sessionRepository", repo);
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
         Mockito.when(jdbc.queryForList(eq(OWNER_SQL), eq(String.class), anyString())).thenReturn(List.of("alice"));

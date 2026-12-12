@@ -23,12 +23,19 @@ public final class SecretValue {
     private volatile String cipher;   // 로드 당시의 "ENC(...)" 원본. 사용자가 바꾸면 null
     private volatile boolean healthy;
     private volatile String issue;
+    /** 이전 키(내장 기본 키 등)로 풀린 값 — 다음 저장 때 현재 키로 다시 봉인한다(보안 조치 H6). */
+    private volatile boolean previousKey;
 
     private SecretValue(String plain, String cipher, boolean healthy, String issue) {
+        this(plain, cipher, healthy, issue, false);
+    }
+
+    private SecretValue(String plain, String cipher, boolean healthy, String issue, boolean previousKey) {
         this.plain = plain;
         this.cipher = cipher;
         this.healthy = healthy;
         this.issue = issue;
+        this.previousKey = previousKey;
     }
 
     /** 미설정 상태. */
@@ -44,10 +51,14 @@ public final class SecretValue {
         if (stored == null || stored.isEmpty() || "null".equals(stored)) {
             return empty();
         }
-        AesEncryptor.Decrypted d = AesEncryptor.decryptIfEncryptedChecked(stored);
+        return fromDecrypted(stored, AesEncryptor.decryptIfEncryptedChecked(stored));
+    }
+
+    /** 복호화 결과로 만든다 — 테스트가 이전 키 상태를 직접 만들 수 있게 분리했다. */
+    static SecretValue fromDecrypted(String stored, AesEncryptor.Decrypted d) {
         // 자동 복구된 값은 원본 암호문이 모호 형식이므로 보존하지 않는다 (forStorage 에서 v2 재봉인)
         String keepCipher = (isEncrypted(stored) && !d.recovered()) ? stored : null;
-        return new SecretValue(d.value() != null ? d.value() : "", keepCipher, d.healthy(), d.issue());
+        return new SecretValue(d.value() != null ? d.value() : "", keepCipher, d.healthy(), d.issue(), d.previousKey());
     }
 
     /**
@@ -59,12 +70,14 @@ public final class SecretValue {
         this.cipher = other.cipher;
         this.healthy = other.healthy;
         this.issue = other.issue;
+        this.previousKey = other.previousKey;
     }
 
     /** 사용자가 새 값을 지정. 이후 저장 시 재암호화된다. */
     public void set(String newPlain) {
         this.plain = newPlain != null ? newPlain : "";
         this.cipher = null;
+        this.previousKey = false;
         this.issue = SecretSanity.describe(this.plain);
         this.healthy = this.issue == null;
     }
@@ -81,6 +94,8 @@ public final class SecretValue {
 
     public boolean isSet()     { return plain != null && !plain.trim().isEmpty(); }
     public boolean isHealthy() { return healthy; }
+    /** 저장된 암호문이 이전 키 것이라 아직 현재 키로 다시 봉인되지 않았는지. */
+    public boolean needsReseal() { return cipher != null && healthy && previousKey; }
     public String  issue()     { return issue; }
 
     /**
@@ -92,21 +107,25 @@ public final class SecretValue {
      * {@code syncApplicationProperties} 의 라인 치환 특성상 기존 저장값이 그대로 유지된다.
      */
     public String forStorage() {
-        // 1) 사용자가 명시적으로 비웠다 → 삭제
-        if (plain == null || plain.isEmpty()) return "";
-
-        // 2) 로드 후 변경 없음 → 원본 암호문 그대로 (재암호화 안 함 = churn 0, 손상 전파 0)
+        // 1) 로드 후 변경 없음 → 원본 암호문 그대로 (재암호화 안 함 = churn 0, 손상 전파 0).
+        //    복호화에 완전히 실패한 값(평문 "")도 여기서 원본을 지킨다 — 2026-12-12 전에는 아래 '비웠다' 분기가 먼저라
+        //    다음 저장 때 빈 값으로 지워졌다. 키를 잘못 넣고 띄우면 모든 시크릿이 지워지는 경로였다(보안 조치 H6).
         if (cipher != null) {
-            if (healthy && isAmbiguousLegacyFormat(cipher)) {
-                // 모호한 64 HEX 는 이번 한 번만 v2 로 재봉인해 함정을 영구 제거한다
+            // 모호한 64 HEX 는 이번 한 번만 v2 로 재봉인해 함정을 영구 제거한다.
+            // 이전 키(내장 기본 키 등)로 풀린 값도 이번 한 번만 현재 키로 다시 봉인한다(보안 조치 H6) — 정상 값만.
+            if (healthy && (previousKey || isAmbiguousLegacyFormat(cipher))) {
                 String migrated = tryEncrypt(plain);
                 if (migrated != null) {
                     cipher = migrated;
+                    previousKey = false;
                     return migrated;
                 }
             }
             return cipher;
         }
+
+        // 2) 사용자가 명시적으로 비웠다(set("")) → 삭제
+        if (plain == null || plain.isEmpty()) return "";
 
         // 3) 사용자가 바꾼 값 → 새로 암호화
         String encrypted = tryEncrypt(plain);

@@ -1,5 +1,538 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2026-12-12] v2.7.13 — 암호화 키 파일(security/encryption.key) 적용 · 프록시 IP 사용 ON/OFF · WAS 배포
+
+**요청:** 암호화 키는 `/opt/genspark/webapp_dump/security` 에 저장한다. 프록시 IP 는 ON/OFF 기능을 추가한다. WAS 배포는 2.7.13 으로 한다.
+
+**대상:**
+- 키 파일: `env.sh`(`load_key_file` — `security/encryption.key`·`encryption.key.old` → `HEAP_ANALYZER_ENCRYPTION_KEY`·`_OLD`), `.gitignore`(`/security/`), `heap_enc.sh`·`heap_dec.sh`(주석), `config/DataSourceConfig.java`·`service/SecretRekeyService.java`·`util/AesEncryptor.java`(안내 문구)
+- 프록시 IP: `util/ClientIp.java`(사용 여부 상태·`/0` 거부·`normalize`), `service/ClientIpConfigService.java`(신규), `config/HeapDumpConfig.java`(`security.proxy-ip.enabled`·`addresses`), `service/HeapDumpAnalyzerService.java`(facade `setProxyIpPolicy` + 3-hook), `controller/HeapSystemApiController.java`(`POST /api/settings/client-ip`), `controller/AdminController.java`(카드 모델·`forwardedSummary`), `templates/admin/users.html`(설정 탭 "Client IP (Proxy)" 카드), `application.properties`(키 2개). `config/TrustedProxyConfig.java` 삭제(2.7.12 의 기동 전용 `security.trusted-proxies` 대체)
+- 버전: `pom.xml` 2.7.13, `fragments/banner.html`·`index.html`·`progress.html`, `CLAUDE.md`
+- 테스트: `ClientIpConfigServiceTest`(신규 6), `ClientIpTest`(+3, 켜짐 전제로 갱신), `AdminUsersTemplateSmokeTest`(+1), `AdminUsersLastLoginTest`·`AdminActiveSessionsTerminateTest`(생성자 인자)
+- 문서: `CLAUDE.md`(키 위치·클라이언트 IP 규칙·테스트 1521건), `AUTH_SECURITY.md`(클라이언트 IP 절), `BACKEND_NOTES.md`(키 파일·적용 결과), `docs/README-DEPLOY.md`(키 생성 절차·이관 체크리스트), `SECRET_ENCRYPTION_FOLLOWUP.md` 3절, `TEST_INVENTORY.md`, `docs/security/S1_ATTACK_SURFACE.md`·`SECURITY_REVIEW_PLAN.md`
+
+### 암호화 키 파일 (H6 적용)
+- 키는 `security/encryption.key` 한 줄이다(디렉토리 700·파일 600). `env.sh` 가 읽어 `HEAP_ANALYZER_ENCRYPTION_KEY` 로 export 한다.
+  - 환경변수·`env.local.sh` 로 준 값이 있으면 그것이 우선이다.
+  - 파일이 비었거나 못 읽으면 stderr 로 경고한다. 값은 찍지 않는다.
+  - 옛 키는 `security/encryption.key.old` 에 둔다.
+- `.gitignore` 에 `/security/` 를 넣었다. 저장소 최상위만 해당하고, `docs/security/` 는 문서라 계속 커밋한다. 이 저장소는 public 이다.
+- **이 서버 적용(16:00):**
+  1. 설정 파일 백업 → 키 파일 생성(키는 12-12 15:33 에 만든 것) → 2.7.13 기동
+  2. 결과: `[Secret] action=rekey-check otpResealed=1 dbPasswordResealed=true previousKeyHits=5`. settings.json 재봉인
+  3. 재빌드(JAR 안 DB 비밀번호 사본이 `ENC(v2…)` 로 바뀜) → 재기동 → `previousKeyHits=0`
+  4. 내장 기본 키로는 application.properties·settings.json 의 시크릿이 하나도 풀리지 않음을 확인했다(값은 찍지 않고 형식·길이만).
+- 15:33 에 만든 키 사본(`env.local.sh.pending`)은 지웠다. 키 파일은 이제 `security/encryption.key` 하나뿐이다.
+
+### 프록시 IP 사용 ON/OFF
+- 계정 관리(`/admin/users`) → 설정 탭 → **"Client IP (Proxy)"** 카드를 추가했다.
+  - 토글: 프록시 IP 사용 ON/OFF
+  - 프록시 IP: 쉼표로 구분한 IP·CIDR, 최대 32개, `/0` 금지
+  - 카드 아래에 **지금 이 요청의 직접 연결 주소·프록시 헤더·기록되는 IP** 를 보여 준다. 관리자가 프록시 주소를 여기서 확인할 수 있다.
+- **기본은 OFF** 다. 헤더를 보지 않고 직접 연결한 주소를 기록한다.
+  - 2.7.12 는 같은 호스트(루프백) 프록시의 헤더를 기본으로 믿었다. 이제는 켜고 등록한 주소만 믿는다.
+  - 운영 실측: OFF 에서 루프백이 보낸 `X-Forwarded-For: 7.7.7.7` → `ip=127.0.0.1`.
+- 켤 때 목록이 비었거나 잘못된 항목이 있으면 400 과 사유를 돌려준다. 끌 때도 목록은 남는다.
+- 감사 로그: `[Security] action=proxy-ip enabled=a->b addresses=[..]->[..] by=`, 거부 시 `result=REJECTED`.
+- 런타임 설정 5곳(함정 40)을 따르고, 저장값은 유효한 항목만 남긴다. properties 에 다른 줄을 끼워 넣을 수 없다.
+- 익명 `POST /api/settings/client-ip` → 401(운영 확인). ADMIN 전용·CSRF 는 `/api/settings/**` 규칙을 따른다.
+
+### 재빌드 없이 키 이행 (사내망 — 같은 날 추가)
+- 사내망은 재빌드할 수 없다. 그래서 재봉인 대상을 바꿨다. 이제 **Spring 이 실제로 읽은 외부 설정 파일**을 설정 출처로 찾아, 그 파일의 이전 키 `ENC(…)` 줄을 **모두** 같은 평문 그대로 새 키로 다시 쓴다.
+  - 종전엔 화면 설정을 되쓰는 파일의 DB 비밀번호 줄만 바꿨다.
+  - 사내망처럼 DB 접속 정보를 JAR 밖 파일에서 읽으면 **키 파일을 만들고 재기동만 하면 끝난다.**
+- 기동 로그 `rekey-check` 에 `propsResealed={파일=[키]}`·`dbPasswordSource=FILE|CLASSPATH|ENV|OTHER` 를 더했다.
+  - DB 비밀번호를 JAR 안 사본이나 환경변수에서 읽고 있으면 할 일(작업 디렉토리 파일로 줄 옮기기 / heap_enc.sh)을 WARN 으로 남긴다.
+- 첫 배포에서 JAR 사본이 `OTHER` 로 판정됐다. Spring Boot 가 설정 리소스를 `OriginTrackedResource` 로 감싸기 때문이라 풀어서 판정하도록 고쳤다. 테스트도 실제 로더처럼 감싸 읽는다.
+- 실제 Spring Boot 설정 로더로 확인: JAR 사본만 → `CLASSPATH`, 외부 파일 추가 → `FILE(경로)` + 재봉인 대상.
+- 이 서버 기동 로그: `dbPasswordSource=CLASSPATH(JAR 안 application.properties) previousKeyHits=0`.
+- 대상: `service/SecretRekeyService.java`, `SecretRekeyServiceTest`(4→6), `docs/README-DEPLOY.md`·`BACKEND_NOTES.md`·`SECRET_ENCRYPTION_FOLLOWUP.md`·`TEST_INVENTORY.md`·`CLAUDE.md`.
+- 백업 정리(사용자 지시): `/root/.config/heapapp-rekey-backup-20261212/`(설정 백업 4개)와 `/opt/heapdumps/data/settings.json.bak-20260829-234243` 를 지웠다.
+
+### 키 생성 스크립트 `security/create_key.sh` (사용자 요청 — 같은 날 추가)
+- `bash security/create_key.sh` 는 64자 랜덤 키를 `security/encryption.key` 한 줄로 만든다(디렉토리 700·파일 600, 임시 파일에 쓴 뒤 옮김).
+  - 화면에는 키 값 대신 지문(sha256 앞 12자리)만 보인다.
+  - 기존 키가 있으면 **덮어쓰지 않고 중단**한다.
+- `--rotate`: 지금 키를 `encryption.key.old` 로 옮기고 새 키를 만든다. `.old` 가 남아 있으면(이전 교체 미완료) 거부한다.
+- root 로 실행하면 소유자를 앱 실행 계정으로 넘긴다(`--owner`, 기본: 앱 디렉토리 소유자). 없는 계정이면 키를 만들기 전에 중단한다.
+- `env.local.sh` 에 `HEAP_ANALYZER_ENCRYPTION_KEY` 가 있으면 키 파일이 무시된다고 경고한다.
+- `.gitignore`: `/security/` → `/security/*` + `!/security/create_key.sh`(스크립트만 커밋, 키 파일·`.old`·임시 파일은 제외 — `git check-ignore` 로 확인).
+- 검증(스크래치 복사본): 생성 → 재실행 거부 → 교체(옛 키 = `.old`) → 교체 반복 거부 → env.sh 가 두 키를 읽음 → `--owner nobody` 소유자·권한 → 없는 계정은 생성 전 중단 → 임시 파일 안 남음. 실제 `security/` 에서는 거부 경로만 실행해 키가 그대로인 것을 확인했다.
+- 대상: `security/create_key.sh`(신규), `.gitignore`, `docs/README-DEPLOY.md`·`BACKEND_NOTES.md`·`CLAUDE.md`.
+
+### 테스트
+- `mvn test` 1523건 통과(라이브 4 skip). 2.7.12(추가 2) 1511 + 12.
+
+### 남은 것
+- 로그인한 상태의 화면 확인(Client IP 카드 저장, CSRF 흐름)은 계정이 없어 하지 못했다.
+- 사내망: 서버별 새 키 생성, 프록시 IP 사용 ON + 프록시 주소 등록. 기본 키 시절에 노출됐던 DB 비밀번호·LLM API 키 교체를 권고한다.
+
+## [2026-12-12] v2.7.12 (추가 2) — 보안 조치: CSRF 전면 보호(S1-003·004·008)·ADMIN 공백(S1-002)·인증 전 multipart(S1-010)·IP 헤더 위조(S1-011)·감사 로그(S1-005)·암호화 키 교체(H6)
+
+**요청:** H2·H3 는 제외(사내망은 별도 계정으로 실행). H6, S1-008, S1-002, S1-003, S1-004, S1-011, S1-010, S1-005 를 조치한다. 버전은 2.7.12 유지.
+
+**대상:**
+- 보안 설정: `config/SecurityConfig.java`, `config/MultipartGuardFilter.java`(신규), `config/TrustedProxyConfig.java`(신규), `util/ClientIp.java`(신규)
+- 암호화: `util/AesEncryptor.java`, `util/SecretValue.java`, `service/SecretRekeyService.java`(신규), `repository/UserRepository.java`, `service/HeapDumpAnalyzerService.java`, `config/DataSourceConfig.java`, `heap_enc.sh`, `heap_dec.sh`
+- IP: `service/LoginHistoryRecorder.java`, `controller/AccountRequestController.java`
+- 감사 로그: `util/AuthUtil.java`(`logSafe`), `AccountController`·`AccountRequestController`·`AdminController`·`AiChatController`·`HeapAiApiController`·`HeapReportApiController`·`HeapSystemApiController`·`ServerController`·`PasswordChangeController`·`TwoFactorController`
+- 화면: `static/js/common.js`, `core-dump-progress.js`, `server-scan.js`, `templates/progress.html`, `servers.html`(CSRF 메타 추가), `server-detail.html`, `login.html`, `rag-settings.html`, `fragments/banner.html`·`account-memo.html`·`core-dump/progress.html`(`?v=` 갱신)
+- 테스트(신규 44): `SecurityFilterChainTest`(13), `MultipartGuardFilterTest`(3), `ClientIpTest`(7), `EncryptionKeyRotationTest`(8), `SecretRekeyServiceTest`(4), `CsrfFrontendContractTest`(4), `AdminChangeAuditActorTest`(5). 수정: `RagSettingsTemplateSmokeTest`(내보내기 버튼이 USER 에게 잠기는 쪽으로 단언 반전)
+- 문서: `CLAUDE.md`(규칙 3줄·색인 102·103·테스트 1511건), `docs/guide/AUTH_SECURITY.md`(CSRF·ADMIN 전환·multipart 가드·클라이언트 IP), `FRONTEND.md` 함정 102, `BACKEND_NOTES.md`(키 교체·재봉인) 함정 103, `TEST_INVENTORY.md`, `docs/SECRET_ENCRYPTION_FOLLOWUP.md` 2·3절, `docs/security/S1_ATTACK_SURFACE.md`·`SECURITY_REVIEW_PLAN.md`
+
+### CSRF 전면 보호 (S1-003·S1-004·S1-008)
+- **종전:** ADMIN 변경 목록·`/api/account/**` 밖의 `/api/**` 는 전부 CSRF 면제였다. 면제 판정이 `getRequestURI()` 접두사 비교라 `/api/%73ettings/…` 처럼 인코딩하면 ADMIN 변경도 토큰 없이 통과했다.
+- **지금:** `requireCsrfProtectionMatcher` = POST/PUT/PATCH/DELETE 전부 + 상태를 바꾸는 GET 6종(`STATE_CHANGING_GET_PATHS`: 분석 진행 SSE·코어 분석 진행·원격 전송 스트림·MAT 쿼리 3종, GET·HEAD). 면제는 ERROR 디스패치만 남았다.
+  - 매처가 `PathPatternRequestMatcher` 라 디코딩된 경로로 비교한다. 인코딩 우회는 구조적으로 안 된다.
+- **화면:** 79곳의 fetch 를 하나씩 고치지 않고, `common.js` 가 같은 출처 fetch·XHR 에 토큰 헤더를 자동으로 붙인다.
+  - 이미 같은 헤더가 있는 요청과 다른 출처 요청은 건드리지 않는다.
+  - EventSource 는 헤더를 못 실어서 `Common.withCsrfParam(url)` 로 `_csrf` 쿼리를 단다.
+  - `servers.html` 은 메타가 없어 추가했다. 로그인 화면의 계정 신청은 헤더를 직접 넣는다.
+- **검증:**
+  - 실제 Chrome 측정 9가지: 맨 fetch, Request 객체, `Common.fetchJSON`, GET, XHR 업로드, 자체 헤더 보존(fetch·XHR), 다른 출처 미부착(fetch·XHR), EventSource 쿼리.
+  - 정적 점검: 동적 form 7곳·EventSource 3곳·fetch 기반 SSE 3곳 모두 토큰을 단다. 배너를 싣는 모든 템플릿에 메타가 있다.
+  - 운영 실측(익명): 토큰 없는 계정 신청 401 · 토큰 있으면 400(정상 검증 오류) · `GET /api/%73ettings` 401 · 토큰 없는 `GET /analyze/progress/…` → `/login?error=expired` + `csrf-denied` 로그.
+
+### ADMIN 전용으로 옮김 (S1-002)
+- `POST /api/servers/{scan-interval,ssh-local-user,scp-temp-dir}`, `POST /api/mat/heap`
+- RAG 코퍼스 내보내기 2종·문서 본문(메서드 무관)
+- 목록은 USER 읽기 전용 화면용으로 그대로 둔다. 화면은 내보내기 버튼을 잠그고 "관리자만 내보낼 수 있습니다" 를 띄운다. 문서 본문을 열면 안내 토스트가 뜬다.
+
+### 인증 전 multipart (S1-010)
+- `MultipartGuardFilter`(CsrfFilter 앞)가 본문을 읽지 않고 끊는다(`Connection: close`, `[Security] action=multipart-rejected` 로그).
+  - 업로드 경로가 아닌 곳의 multipart → 415
+  - 완전 인증이 아닌 요청의 multipart → 401(화면 경로는 `/login` 리다이렉트)
+- 업로드 경로 목록은 `MultipartFile` 을 받는 컨트롤러 핸들러와 같아야 한다. 테스트가 리플렉션으로 대조한다.
+- 운영 실측: 익명 `POST /login` multipart 415, 익명 `POST /api/upload` multipart 401.
+
+### 클라이언트 IP (S1-011)
+- `ClientIp.resolve` 는 직접 연결한 주소가 `security.trusted-proxies`(기본 `127.0.0.1,::1`, CIDR 가능) 에 있을 때만 `X-Forwarded-For` 등을 믿는다.
+  - XFF 는 오른쪽부터 읽고, IP 리터럴만 받는다.
+- 운영 실측: 외부 IP(192.168.56.4)로 접속하며 `X-Forwarded-For: 6.6.6.6` 을 보내면 실제 IP 가 남는다. 루프백에서 보낸 헤더만 채택된다.
+- ⚠ 사내망은 프록시 IP 를 `security.trusted-proxies` 에 넣어야 로그인 이력에 실제 접속 IP 가 남는다.
+
+### 감사 로그 (S1-005)
+- 계정·사용자 관리(생성 포함)·AI·설정·서버·2차 인증의 변경 핸들러에 `[Domain] action=… by=` 를 남긴다.
+- 비밀값은 `changed`/`set` 여부만 남긴다. 사용자 입력은 `AuthUtil.logSafe` 로 줄바꿈을 지운다(로그 위조 방지).
+- 고빈도 메모 자동 저장은 debug 다.
+
+### 암호화 키 교체 (H6)
+- 복호화는 현재 키 → 이전 키(`HEAP_ANALYZER_ENCRYPTION_KEY_OLD`, 현재 키가 기본 시드가 아니면 기본 시드) 순서다.
+- 이전 키로 풀린 값은 기동 때 새 키로 다시 봉인한다.
+  - settings.json 시크릿: 다음 저장 때 재봉인
+  - `users.otp_secret`: `SecretRekeyService` 가 비교 후 교체
+  - 외부 properties 의 DB 비밀번호
+- `heap_enc.sh`·`heap_dec.sh` 는 키가 없으면 `env.sh`(→ `env.local.sh`)를 source 한다.
+- **기존 결함 수정:** 복호화가 완전히 실패한 시크릿(평문 `""`)이 다음 저장 때 `""` 로 덮여 지워지던 문제(`SecretValue.forStorage` 순서).
+- **운영 키 적용 시도와 장애(15:33:59~15:35:32, 약 1분 30초):**
+  - 이 서버에 키를 만들어(`env.local.sh`, 600) 재기동했더니 DB 접속이 `using password: NO` 로 거절돼 기동이 실패했다.
+  - 키 파일을 보관 위치로 옮기고 재기동해 복구했다. 실패한 기동은 settings.json·properties·DB 를 바꾸지 않았다(파일 시각으로 확인).
+  - **원인:** 평문 15바이트 이하 레거시 암호문(32 HEX)이 새 키에서 레거시 해석은 실패하고, 랜덤 IV 폴백이 16바이트를 통째로 IV 로 떼어 빈 문자열을 "정상" 으로 돌려줬다. 그래서 이전 키 폴백이 시도되지 않았다.
+  - **수정:** 두 형식 모두 블록 길이를 검사하고, 아니면 실패로 넘긴다. `ENC()` 빈 본문은 종전대로 `""`. 함정 103.
+  - 고친 코드로 새 키·기본 키 각각에서 DB 비밀번호·API 키가 정상 복호화되는 것을 확인했다(값은 찍지 않고 형식·길이·previousKey 만).
+  - **재적용은 사용자 확인 뒤 한다.** 키 파일·백업은 `/root/.config/heapapp-rekey-backup-20261212/`(700).
+
+### 테스트
+- `mvn test` 1511건 통과(라이브 4 skip). 종전 1467 + 신규 44.
+
+## [2026-12-11] v2.7.12 (추가 1) — 보안 조치: 원격 명령 셸 주입(S1-001)·코어 덤프 소스 보기 임의 파일 읽기(S1-007), 운영 재배포
+
+**요청:** S1 에서 나온 상 2건을 S11 을 기다리지 않고 고쳐 2.7.12 로 배포한다(버전 유지).
+
+**대상:**
+- `service/RemoteDumpService.java`
+- `controller/ServerController.java`
+- `service/CoreDumpAnalyzerService.java`
+- `controller/CoreDumpApiController.java`
+- 테스트: `RemoteDumpCommandQuotingTest`(신규 9), `CoreDumpSourceViewGuardTest`(신규 8), `RemoteDumpStderrTest`(ssh 모양 단언 1곳)
+- 문서: `docs/guide/BACKEND_NOTES.md` 함정 100·101, `CLAUDE.md`(색인·규칙·테스트 건수), `docs/guide/TEST_INVENTORY.md`, `docs/security/S1_ATTACK_SURFACE.md`·`SECURITY_REVIEW_PLAN.md`
+
+### S1-001 원격 명령 셸 주입
+- **원격 명령을 작은따옴표로 감싼다**(`shellSingleQuote`).
+  - 종전엔 큰따옴표로 감싸고 `"` 만 이스케이프했다. 그래서 원격 경로 값과 원격 서버가 돌려준 파일명(코어 `file` 일괄 호출)의 `$(…)`·백틱이 로컬 sscuser(빈 값이면 root)로 실행됐다.
+  - 실제 쓰는 원격 명령 7종은 ssh 가 받는 문자열이 종전과 같다(실제 bash 대조 테스트).
+- **host·sshUser·port 검사**(`validateSshTarget`)
+  - host: 영문·숫자로 시작, `. _ : -`
+  - 계정: 영문·숫자·`_` 로 시작, `. _ -`, 최대 32자
+  - port: 1~65535
+  - 서버 등록·수정 때 400 으로 막고, ssh/scp 명령을 조립할 때 한 번 더 막는다(DB 에 이미 든 값 대비).
+  - 등록·수정 입력은 앞뒤 공백을 잘라 저장한다.
+  - 운영 등록 3건(192.168.56.8 jeus / .4 sscuser / .11 root)은 통과한다 — 운영 DB 읽기 전용 조회로 확인했다.
+- **scp 임시 디렉토리 검사**(`normalizeScpTempDir`)
+  - 안전 문자(`A-Za-z0-9._+-/`) 절대경로만 받고 `..` 는 거부한다. 빈 값은 `/tmp`.
+  - 화면 저장, settings.json 복원, application.properties 값 모두에 적용한다. 복원·기동 시 위반이면 경고를 남기고 기존 값·`/tmp` 를 쓴다.
+  - 라이브러리 묶음 수집의 `> '경로'` 도 인용한다.
+  - 줄바꿈이 막혀 S1-009(USER 경로)도 닫혔다.
+
+### S1-007 코어 덤프 소스 보기
+- 종전엔 `?location=/etc/shadow:1&context=99999` 로 아무 파일이나 root 로 읽었다. 이제 다섯 겹으로 거른다.
+  1. 그 코어 덤프의 현재·리비전 결과에 나온 프레임 위치일 것
+  2. 절대경로일 것
+  3. 소스 확장자일 것 — 요청 경로와 링크를 따라간 실제 경로 둘 다. `.java`·설정 파일은 제외
+  4. `/etc` `/root` `/proc` `/sys` `/dev` `/boot` `/run` `/var/lib` `/var/log`·앱 작업 디렉토리 밖일 것
+  5. 일반 파일·4MB 이하일 것
+- `context` 는 30 으로 자른다(화면은 6·8).
+- 거부하면 `[CoreDump] action=source-denied file= reason= location= by=` 를 남긴다. 위치 문자열의 제어문자는 `?` 로 바꿔 로그 위조를 막는다.
+- 화면은 바꾸지 않았다. 거부 문구는 기존 오류 칸에 나온다.
+
+### 검증
+- `mvn clean package`: 테스트 1467건 통과(종전 1450 + 신규 17), 건너뜀 4
+- 대조 테스트로 종전 방식이 `$(…)` 를 실제로 실행했음을 재현했다(임시 디렉토리 표식 파일).
+- 23:22:30 재기동(16.6초). 원래 나던 dominator_tree 경고 8건 외에 새 경고는 없다.
+  - settings 복원: `scpTempDir='/tmp'`, `sshLocalUser='sscuser'`
+  - `/login` 200
+  - 비인증 소스 보기 401, 비인증 서버 등록 401
+- **하지 않은 것:**
+  - 로그인 세션으로 운영 재현 — 테스트 계정이 없다
+  - 실제 원격 서버로 ssh 실행 — S0 결정 6. 운영 등록 서버 3대는 자동 스캔이 꺼져 있어 재기동 뒤 원격 명령이 실행되지 않았다
+
+## [2026-12-11] 보안 조사 S1 — 공격 표면 인벤토리 (문서만, 코드 변경 없음)
+
+**요청:** S1 을 진행한다.
+
+**대상:** `docs/security/S1_ATTACK_SURFACE.md`(신규), `docs/security/data/endpoints.csv`(신규, 331행, `notes` 열에 발견 ID), `docs/security/SECURITY_REVIEW_PLAN.md`(진행표, H1·H7·H9 상태)
+
+### 방법
+- 매핑 추출: 컴파일된 컨트롤러 29개에서 Spring 어노테이션 병합 규칙으로 매핑 321개를 뽑았다. 컨텍스트는 띄우지 않아 DB 에 닿지 않는다. `/error` 를 메서드별로 펼치고 필터 경로 2개를 더해 331행이다.
+- 인가·CSRF: `SecurityConfig` 규칙 12개와 CSRF 면제 람다를 순서대로 옮겨 행마다 평가했다. `@PreAuthorize` 와 본문의 관리자 판정을 붙였다.
+- 부작용: 소스 호출 그래프로 프로세스·외부 HTTP·파일·압축·DB 쓰기를 핸들러까지 전파했다. GET 은 원인 경로로 실제 변경과 부수 쓰기를 나눴다.
+- 싱크 인벤토리: 프로세스 8곳, 외부 HTTP 4개 클래스, 업로드 저장·압축 해제, SQL, HTML 출력 389곳 + `th:utext` 6 + JS 인라이닝 템플릿 16, HTTP 밖의 입구(스케줄러·기동·이벤트). 신뢰 경계도를 그렸다.
+- 독립 에이전트 교차 검토 1회
+
+### 결과 (상 2 · 중 6 · 하 3 · 정보 1)
+- **S1-001 [상]** USER 가 넣은 값이 인용 없이 셸 명령 문자열에 들어간다.
+  - 경로 1: 서버 `host`·`sshUser` → `runuser -l sscuser -c` / `bash -c`. 서버 등록은 USER·CSRF 면제이고, 10초 주기 자동 스캔으로도 실행된다.
+  - 경로 2: `scp-temp-dir` → 라이브러리 수집의 `> '경로'`(`'` 미이스케이프)
+  - 명령 조립 함수만 호출하는 정적 증명을 했고, 실행은 하지 않았다. S4 에서 확정한다.
+- **S1-007 [상]** 코어 덤프 소스 보기(`GET /api/core-dump/{f}/source?location=`)가 절대 경로를 제한 없이 root 로 읽는다. 대상은 SSH 키·`ENC()` 설정·`/etc/shadow` 다. 코드로 확인했고, 비밀이 담기므로 운영 요청은 보내지 않았다. S3 에서 확정한다.
+- S1-002 [중] ADMIN 규칙 공백
+  - `scp-temp-dir`·`mat/heap` 변경 2건
+  - RAG 코퍼스 GET 내보내기(규칙 #8 이 POST 한정)
+- S1-003 [중] 상태를 바꾸는 GET 6건 — 분석 시작, 원격 전송, MAT 단독 쿼리. HEAD 로도 실행된다.
+- S1-004 [중] CSRF 면제 83행 중 75행이 상태를 바꾼다(H1).
+- **S1-008 [중]** 퍼센트 인코딩 경로(`/api/%73ettings/…`)로 CSRF 보호 78행을 우회한다.
+  - 원인: CSRF 람다는 원문 URI 를, 인가 매처는 디코딩한 경로를 비교한다.
+  - 근거: 정적 증명 + 운영 방화벽 통과 실측(비인증 GET)
+- S1-009 [중] 설정 값의 줄바꿈이 `application.properties`(소스 트리) 줄 주입으로 이어진다.
+- S1-010 [중·잠정] CSRF 필터가 인증 전에 multipart 본문(20GB)을 파싱한다.
+- S1-005 [하] `by=` 누락 51행
+- S1-011 [하] IP 헤더 신뢰(가입 신청 제한 우회)
+- S1-012 [하·잠정] MAT HTML 원문 비정제 응답
+- S1-006 [정보] 공유 자원 정책
+- 교차 검토 항목 중 추정으로 남은 7건은 S4~S7 로 넘겼다: 예외 메시지 노출, DB 연결 시험 URL, 세션 역직렬화, 정규식 시간 제한, 로그 위조, gdb auto-load.
+- 양호로 기록한 것:
+  - OQL 허용 문자 검증
+  - 비인증 입구 16행 의도대로
+  - 판정 오류(대소문자·끝 슬래시) 0
+  - XML·역직렬화 API 0
+  - 운영에서 동작하는 TLS trust-all 은 ES 1곳뿐
+
+## [2026-12-11] v2.7.12 — 운영 배포 (v2.7.11 이후 추가분 묶음 + 라이브러리 일괄 상향)
+
+**요청:** S1 을 진행하고, WAS 는 2.7.12 버전으로 배포한다.
+
+**대상:** `pom.xml`(2.7.11 → **2.7.12**), `templates/{fragments/banner,index,progress}.html`(버전 표기), `CLAUDE.md`(실행 예시 JAR 이름)
+
+### 이 버전에 들어간 변경 (2cf1ef6 v2.7.11 커밋 이후)
+- 추가 3: 스레드 덤프 리포트 확대·축소, 원문 도구줄 크기 맞춤
+- 추가 4·5: 현황판 재디자인 B안(알람 처리함 + 분석 현황 2단), 처리함 높이 맞춤과 스크롤
+- 추가 6: AI 채팅 중요정보 입력 금지 안내, 날짜 구분선
+- 추가 7: Target Servers SFTP 전용 계정 실패 로그
+- 추가 8: 로그인 화면 CSRF 만료 시 Whitelabel 403 대신 로그인 화면으로 돌려보냄
+- 추가 9: 라이브러리 일괄 상향(Boot 4.1.3 · Tomcat 11.0.30 · Logback 1.6.8 · MariaDB 3.4.5 · sanitizer 20261110.1)
+
+### 검증
+- `mvn clean package`(테스트 포함) **1450건 통과**, 라이브 4건 skip.
+- 운영 재기동(22:35): `Started … in 16.103 seconds`. 새 WARN 은 없고, 기존 `dominator_tree` 8건만 남았다.
+- 실행 JAR 는 `heap-analyzer-2.7.12.jar` 이다. JAR 안 banner·index·progress 표기가 `v2.7.12` 다.
+- `/login` 200, 미인증 API 401
+- ⚠ 커밋·푸시는 하지 않았다. 사내망(2.7.10)과 k8s 패키지에는 반영되지 않았다.
+
+## [2026-12-11] v2.7.11 (추가 9) — 라이브러리 일괄 상향: Boot 4.1.3 · Tomcat 11.0.30 · Logback 1.6.8 · MariaDB 3.4.5 · sanitizer 20261110.1 (보안 조사 S9-0 즉시 조치 D)
+
+**요청:** openssh 업데이트를 마쳤다. B(JDK)는 나중에 하고 D(라이브러리 일괄 상향)를 진행한다.
+
+**대상:** `pom.xml`, 문서 `CLAUDE.md`(버전·오버라이드 설명), `docs/SECURITY_AUDIT_OSS_CVE.md`(8절 신규), `docs/security/S9_0_URGENT.md`(5.1~5.3, 발견 상태), `docs/security/SECURITY_REVIEW_PLAN.md`(상태·진행표)
+
+### 변경 (`pom.xml`)
+- `spring-boot-starter-parent` 4.1.1 → **4.1.3**. 이것으로 Framework 7.0.11 · Security 7.1.3 · Session 4.1.2 · Data 2026.0.3 · Jackson 3.1.8 · Thymeleaf 3.1.7 · Hibernate 7.4.15 가 들어온다.
+- `tomcat.version` 11.0.25 → **11.0.30**. Boot 4.1.3 관리값 11.0.27 은 기준 미달이라 오버라이드를 유지한다. 11.0.30 은 12-08 출시 공지와 보안 페이지 게시를 확인했다.
+- `logback.version` 1.6.3 → **1.6.8**. Boot 관리값은 여전히 1.5.38 이다.
+- `mariadb-java-client` 3.4.2 → **3.4.5**. 같은 라인 패치로, 2026-07~10 공지 13건을 고친다. Boot 관리값 3.5.11 로 옮기는 일은 따로 판단한다.
+- `owasp-java-html-sanitizer` 20260313.1 → **20261110.1**. java8/java10-shim 의존이 빠졌다.
+- 앱 버전(2.7.11)은 그대로 둔다. 코드 변경은 없다.
+
+### 검증
+- `mvn dependency:tree`: 목표 버전이 모두 반영됐다. guava·log4j-api·log4j-to-slf4j·Jackson 2 databind 는 없다. 배포 JAR 라이브러리는 108개에서 106개다(shim 2개 제거).
+- `mvn test` **1450건 통과**(라이브 4건 skip). 조치 전 기준선과 같고, 테스트 로그에 라이브러리 WARN 이 새로 생기지 않았다.
+- OSV 재대조: 런타임 좌표 118개에서 **적중 0**이다. 조치 전에는 Jackson core·databind·MariaDB 3개였다.
+- sanitizer 회귀: 운영 MAT HTML 1,363개를 이전 판과 새 판으로 비교했다. 4개만 다르고, 차이는 `<pre>` 안 CRLF → LF 뿐이다. 화면에는 차이가 없다.
+- 세션 호환: Security 직렬화 클래스의 `serialVersionUID` 가 7.1.1 과 같다. 재기동 후 역직렬화 오류는 0건이다.
+- 운영 재기동(22:23): `Started … in 16.84 seconds`, DDL 0건, WARN 은 기존 `dominator_tree` 8건뿐이다.
+- 서빙 실측:
+  - `/login` 200 + `SESSION` 쿠키
+  - CSS·JS `charset=UTF-8`
+  - 미인증 API 401 `SESSION_EXPIRED`, 페이지 302, TRACE 405
+  - 토큰 없는 `POST /login` → `?error=expired`
+  - JDBC 세션 재사용 정상
+- ⚠ **미검증:** 로그인 후 기능(OTP·업로드·분석 SSE·PDF·AI 채팅 스트림)은 테스트 계정이 없어 실측하지 못했다. 사내망(2.7.10)·k8s 에는 반영되지 않았다.
+
+### 함께 기록 — 즉시 조치 C(OS 보안 업데이트) 확인
+- 사용자가 kernel·gdb·sudo·glibc·openssl 을 갱신하고 재부팅했다. 이어서 openssh 를 8.0p1-35 로 올렸다.
+- 커널 553.193.1 이 실행 중이다. gdb 8.2-20.1 이므로 S9-0-002·003 은 조치됨이다.
+- 남은 고유 공지는 582건(심각 9·중요 375)이다. 모두 앱이 쓰지 않는 패키지라 S9 로 넘긴다.
+- JDK(조치 B)는 21.0.12.1 그대로이고, 사용자가 나중에 진행한다.
+
+## [2026-12-11] 보안취약점 조사 계획 수립 (문서만, 코드 변경 없음)
+
+**요청:** heapApp 의 보안취약점을 개선하려 한다. 조치에 앞선 조사 단계를 단계별로 계획하고, 작업량이 많으니 md 파일로 단계별 진행한다.
+
+**대상:** `docs/security/SECURITY_REVIEW_PLAN.md`(신규), `CLAUDE.md`(문서 지도 1행)
+
+### 내용
+- 12단계 계획: S0 기준·범위 → S1 공격 표면 인벤토리 → S2 인증·인가·세션 → S3 입력 검증 → S4 외부 프로세스·원격 서버 → S5 암호·시크릿 → S6 오류·로깅·설정 → S7 안정성 → S8 AI/LLM → S9 공급망 → S10 동적 검증 → S11 종합·조치 계획. 각 단계 결과는 `docs/security/S{n}_*.md` 로 남기고 마스터 문서의 진행 현황표를 갱신한다.
+- 기준: 행안부 소프트웨어 보안약점 49개(사내 점검 지적 코드 `04.02` 와 같은 체계 — 판본은 S0 에서 확정), 웹 취약점 항목, OWASP Top 10:2025, OWASP LLM Top 10 2025. 49개 항목마다 담당 단계를 부록 A 에 매겼다.
+- 계획 중 확인한 사실(조사 가설 H1~H15 중 확인된 것):
+  - H2: 운영값이 관리자 OTP 면제 + 비밀번호 잠금 OFF 다. 관리자 계정은 비밀번호 한 겹이고 시도 제한이 없다.
+  - H3: 앱이 root 로 실행 중이다.
+  - H6: 실행 중인 프로세스에 `HEAP_ANALYZER_ENCRYPTION_KEY` 가 없어 `AesEncryptor` 의 하드코드 기본 키 시드를 쓴다(`SECRET_ENCRYPTION_FOLLOWUP.md` 항목 3 미해결과 같은 사안).
+- 나머지 가설(CSRF 면제 범위, SSH `StrictHostKeyChecking=no`, TLS trust-all, gdb auto-load, XSS 싱크, 보안 헤더 등)은 미검증으로 표시했다.
+- 결정 필요 7건(기준 판본, 대상 버전, k8s 포함, 동적 검증 환경 — 운영 DB 공유 문제, 외부 도구, 원격 서버, 공유 자원 정책)은 S0 에서 답한다.
+
+### 추가 — S0 기준·범위·도구 확정 완료
+
+**대상:** `docs/security/S0_SCOPE.md`(신규), `docs/security/SECURITY_REVIEW_PLAN.md`(2·3·8·10절, S2·S6·S7·S10 방법, 부록 A 주석)
+
+- **사용자 결정:**
+  - 사내 점검표가 없다. 행안부 보안약점 49개 2021년판 번호와 KISA 주요정보통신기반시설 상세가이드 최신판 웹 항목을 쓴다.
+  - 운영(18080)에서 직접 검증해도 된다.
+  - 대상은 `main` 2.7.11 만이다. 사내망 운영본은 2.7.10 이다.
+- **기본값 적용:** k8s 패키지 제외, 원격 서버에 영향을 주는 기능은 실행 금지, 도구는 `pom.xml` 을 고치지 않고 명령줄로 실행. 공유 자원 정책은 S2 에서 판단한다.
+- **운영 검증 규칙**(`S0_SCOPE.md` 3절):
+  - 검증용 자원은 `sectest-` 접두사로 만들고 실사용자 데이터는 건드리지 않는다.
+  - 운영 DB 에 SQL 로 쓰지 않는다.
+  - 가용성 시험은 하지 않는다.
+  - 설정 변경은 즉시 원복하고, 시험 시각을 기록한다.
+- **확인한 사실:**
+  - 운영 배포본(2.7.11, 12-10 16:10 빌드)은 작업 트리와 같다.
+  - 리슨 주소가 `*:18080` 이다.
+  - Maven Central·NVD 에 접근할 수 있고 podman 이 있다(SpotBugs·Dependency-Check·ZAP 사용 가능).
+- **테스트 공백 3건(S11 로 넘김):**
+  - 인가 규칙을 필터 체인째 검사하는 테스트가 0건이다.
+  - `HtmlSanitizer` 직접 테스트가 0건이다.
+  - 파일명 검증의 전 엔드포인트 적용을 보는 가드 테스트가 없다.
+
+### 추가 — 2026 AI발 보안취약점 환경 반영
+
+**요청:** 2026년에 AI 로 인해 보안취약점이 다수 발견됐다. 이 내용도 애플리케이션 보안과 취약점 조사에 반영해야 한다.
+
+**대상:** `docs/security/SECURITY_REVIEW_PLAN.md`(2A절·부록 B 신설, 2절 기준·위험도 보정, 5절 H1·H13 갱신·H16~H21 신규, S4·S6·S8·S10·S11 항목 추가, S9 를 S9-0 긴급 대조 + 상시 관리로 분리, 8절 AI 교차 검토·AI 작성 코드 패턴), `docs/security/S0_SCOPE.md`(8·9절)
+
+- **반영한 사안:**
+  - Claude Mythos·Project Glasswing 의 대량 발견과 CVE 등록 지연
+  - 과기정통부 민관 대응체계
+  - 금융위·금보원 「프런티어 AI 보안위협 금융분야 대응요령」(2026-06-30)
+  - Tomcat CVE-2026-34486 KEV 등재와 Spring 일괄 공지
+  - Java4Shell(CVE-2026-114938)과 과기정통부·KISA 긴급 점검 권고(11-18)
+  - KISA AI 에이전트 모의해킹 결과(12-03)
+- **바뀐 원칙:**
+  - 공격자 능력 가정을 올리고 위험도를 보정했다. 내부망은 한 단계까지만 낮추고, 침해 확산은 한 단계 올린다.
+  - '스캐너 0건'을 안전으로 보지 않는다.
+  - 한 번 점검이 아니라 상시 대조(고위험은 일 단위)로 바꾼다.
+  - AI 로 교차 검토하고 침투 시험을 한다.
+  - AI 작성 코드의 약점 패턴을 따로 본다.
+  - 조치 우선순위는 금융위 5기준으로 정한다.
+- **실측(운영, GET 만 사용):**
+  - 실행 JDK 는 Temurin 21.0.12.1 로 Java4Shell 수정판 21.0.13.1 보다 낮다. 이 호스트 CPU(AMD Ryzen 5 PRO 4650G)는 AVX-512 VBMI 미지원이라 취약 경로가 실행되지 않는다. **사내망 서버는 미확인**이다(H16).
+  - 호스트에 Java 1.8.0_422 가 함께 설치돼 있다(H17).
+  - `/login` 에 CSP·`Referrer-Policy` 가 없다(H13 확인). 쿠키는 `HttpOnly; SameSite=Lax` 이고 `Secure` 는 없다.
+  - 버전은 노출되지 않고, TRACE 는 405 다. Spring AI 의존성이 없다.
+- **순서 변경:** S9-0(긴급 공지 대조)을 S1 앞에 둔다.
+
+### 추가 — S9-0 AI발 고위험 공지 긴급 대조 완료 (조사만, 코드 변경 없음)
+
+**대상:** `docs/security/S9_0_URGENT.md`(신규), `docs/security/SECURITY_REVIEW_PLAN.md`(진행표, H16·H20 판정, H22 신설, S3·S4 연계 항목)
+
+- **방법:**
+  - 배포 JAR 의 라이브러리 107개를 OSV(GHSA)·Maven Central 과 대조했다.
+  - CISA KEV 피드(2026.12.10)와 Rocky `dnf updateinfo`(조회만)를 확인했다.
+  - 독립 에이전트가 1차 공지(spring.io·Apache·GHSA·Red Hat·Adoptium 등)를 대조했다.
+  - 조건부 공지는 코드 grep 으로 판정했고, 운영에는 GET 실측만 했다.
+- **결과: 상 3 · 중 3 · 하 4 · 정보 3**
+  - 상
+    - Java 런타임 Temurin 21.0.12.1 — Java4Shell 미수정 + 10월 CPU 41건 미적용. 비인증 Base64 디코딩 경로 2곳(`SESSION` 쿠키, `_csrf`)을 실측했다. 이 호스트는 CPU 가 AVX-512 VBMI 를 지원하지 않아 실행되지 않지만, 사내망은 미확인이다.
+    - 호스트 OS 보안 업데이트 611건 미적용(심각 9 · 중요 385). kernel Critical, openssh Important 2건 포함.
+    - gdb CVE-2026-13732 — 업로드한 ELF 를 root gdb 가 처리하는 경로다.
+  - 중
+    - Thymeleaf 3.1.5 — JS 인라이닝 XSS(GHSA-77qc). 덤프에서 나온 문자열이 `[[…]]` 로 들어간다.
+    - Jackson 3.1.5 — ReDoS 등.
+    - MariaDB 드라이버 3.4.2 고정 — DB 연결이 평문이라 MITM 공지가 해당한다.
+  - 하: Tomcat·Spring 11/19 공지는 조건(HTTP/2·WebSocket·AJP·PathRequest 등)이 성립하지 않아 버전 기준 미달만 남는다.
+  - 정보: OpenSSH KEV CVE-2026-123158 은 RHEL 미영향이라 해당 없음.
+- **관찰:**
+  - OSV 는 Jackson·MariaDB 만 찾았다. Thymeleaf Critical·Spring 11/19·Tomcat 11.0.26~29 공지는 1차 공지에서만 나왔다. SCA 만으로는 부족하다.
+  - `pom.xml` 의 `tomcat.version`·`logback.version` 고정과 MariaDB 직접 고정이 이제는 낮은 버전을 붙잡고 있다.
+- **즉시 조치 권고 A~D(사용자 결정 대기):**
+  - A 사내망 Java4Shell 확인
+  - B JDK 21.0.13.1+2 또는 `-XX:-UseBASE64Intrinsics`
+  - C OS 보안 업데이트
+  - D 라이브러리 상향 릴리스(Boot 4.1.3 + Tomcat·Logback·MariaDB·sanitizer)
+- **결정(같은 날):**
+  - A 사내망 확인은 건너뛴다(사용자 결정).
+  - C OS 보안 업데이트는 사용자가 직접 실행하고 Claude 를 다시 실행한다.
+  - B·D 는 결정 대기다.
+  - 재개 시 확인 목록을 `S9_0_URGENT.md` 5.1 에 남겼다. 앱은 자동 기동 수단이 없어 재부팅 후 `restart.sh` 가 필요하다. JDK 는 tarball 설치라 dnf 업데이트 대상이 아니다.
+
+## [2026-12-10] v2.7.11 (추가 8) — 로그인 화면을 오래 열어 두고 제출하면 Whitelabel 403 이 나오던 문제
+
+**요청:** 로그인 시 `Whitelabel Error Page … (type=Forbidden, status=403)` 이 나왔다. 원인을 파악한 뒤, 로그인 화면으로 돌려보내고 "세션이 만료됐습니다. 다시 입력해 주세요" 를 띄우도록 개선한다.
+
+**원인:** 접근 로그에 `10:22:23 GET /login` → `16:03:38 POST /login 403 275바이트`(같은 IP·브라우저)가 있다. 로그인 화면을 약 5시간 41분 열어 둔 뒤 제출했다.
+- CSRF 토큰은 세션에 있고, 세션 유효 시간은 3h 다. 13:22 무렵 세션이 정리돼 토큰과 맞춰 볼 세션이 없었다(`MissingCsrfTokenException`, 자격 증명 검사 전).
+- 거부 처리기는 `/api/**` 만 JSON 으로 바꾸고, 화면 요청은 `sendError(403)` 로 끝냈다. 오류 템플릿이 없어 Boot 기본 Whitelabel 이 떴고, 로그를 남기지 않아 애플리케이션 로그에는 기록이 없었다.
+- 14:02 재기동과는 무관하다(세션은 DB 저장이라 재기동 후에도 남고, 이 세션은 재기동 전에 만료됐다).
+- 재현: 세션 쿠키 없이 낡은 토큰으로 `POST /login` → 같은 화면, 같은 403 275바이트.
+
+**대상:** `config/SecurityConfig.java`(거부 처리 람다를 `onAccessDenied` 정적 메서드로 분리, 화면 요청 CSRF 실패 분기·로그·`sessionState` 신규), `controller/AuthController.java`(`error=expired` 문구), 테스트 `LoginCsrfExpiredTest`(신규 4), 문서 `AUTH_SECURITY.md`(함정 99·세션 만료 응답 규약)·`TEST_INVENTORY.md`·`CLAUDE.md`(건수·색인).
+
+### 변경
+- **화면 요청의 CSRF 실패(토큰 소실·불일치) → `302 /login?error=expired`.** 로그인 화면이 **"세션이 만료됐습니다. 다시 입력해 주세요."** 를 기존 만료 안내 자리(주황)에 띄운다. 자격 증명 오류 문구("아이디 또는 비밀번호가…")는 나오지 않는다. 사용자가 적은 문구에 다른 안내 문구처럼 끝에 마침표를 붙였다.
+- **로그 한 줄.** INFO `[Security] action=csrf-denied path=/login method=POST reason=MissingCsrfTokenException session=expired ip=… -> /login?error=expired`. `session` 은 쿠키로 온 세션이 없으면 `none`, 저장소에 없으면 `expired`.
+- **처리 순서.** ① `/api/**` JSON(종전) ② 세션이 살아 있는 OTP·비밀번호 만료 단계 → 그 화면(종전, 새 토큰을 받는다) ③ 화면 요청 CSRF 실패 → 로그인 화면(신규) ④ 그 외 403(종전).
+- `?expired`(무동작 자동 로그아웃, "세션이 만료되어 자동으로 로그아웃 되었습니다")는 그대로 두고 따로 구분한다.
+- 부수 효과: 세션 없는 `POST /logout` 도 Whitelabel 대신 같은 로그인 화면으로 간다.
+
+### 검증
+- `LoginCsrfExpiredTest` 4건 통과, 전체 `mvn test` **1450건 통과**(라이브 4건 skip).
+- 운영 앱 재기동 후 실측:
+  - 옛 세션 쿠키 + 낡은 토큰으로 `POST /login` → `302 Location: …/login?error=expired`.
+  - `GET /login?error=expired` 화면에 "세션이 만료됐습니다. 다시 입력해 주세요." 가 표시되고 자격 증명 오류 문구는 없다.
+  - 애플리케이션 로그에 `action=csrf-denied … session=expired` 1줄이 남는다.
+  - 존재하지 않는 아이디를 썼고, CSRF 단계에서 막혀 로그인 시도는 기록되지 않는다.
+- `Location` 이 절대 URL 로 나오는 것은 기존 `/login` 리다이렉트(`GET /` → `/login`)와 같다. 프록시가 이미 보정하는 경로다.
+- ⚠ **미검증:** 내부망 프록시(`/dump`) 경유와 실제 브라우저로 3시간 넘게 기다린 경우.
+
+## [2026-12-10] v2.7.11 (추가 7) — Target Servers: SFTP 전용 계정의 연결 테스트·스캔 실패가 로그에 남지 않던 문제
+
+**요청:** Target Servers 에서 서버를 등록한 뒤 테스트·스캔할 때 `This service allows sftp connections only.` 오류가 나면 로그가 남지 않는다. 보완한다.
+
+**원인:** sshd 는 SFTP 전용 계정(`ForceCommand internal-sftp`)에 명령 실행이 들어오면 이 문구를 **stdout** 으로 내고 exit 1 로 끝낸다. stderr 는 비어 있다(로컬 임시 sshd 로 재현). 종전 코드는 실패 사유를 stderr 에서만 찾았다.
+- 연결 테스트: 화면·서버 상태(`last_error`)가 `SSH 연결 실패: ` 로 비었고, 성공·실패 모두 **로그가 한 줄도 없었다.**
+- 스캔: 사유가 `원격 명령 실행 실패 (exit 1)` 로만 남았고, 설정된 경로마다(최대 30개) 접속·경고가 반복됐다.
+
+**대상:** `service/RemoteDumpService.java`(`testConnection` 로그·errorCode, `sshFailureReason`·`sshFailureCode`·`isSftpOnly`·`SFTP_ONLY_*` 신규, 힙·코어·GC 로그 경로 스캔의 실패 분기 3곳, `scanPathList` SFTP 전용 시 남은 경로 건너뜀), `controller/ServerController.java`(`testConnection` 감사 로그 `[Server] action=test … by=`), `static/js/server-scan.js`(`SFTP_ONLY` 제목), `templates/servers.html`·`server-detail.html`(`?v=` 갱신), 테스트 `RemoteDumpSftpOnlyTest`(신규 4), 문서 `BACKEND_NOTES.md`(함정 98)·`TEST_INVENTORY.md`·`CLAUDE.md`(건수·색인).
+
+### 변경
+- **실패 사유 단일 지점.** `sshFailureReason(exit, stdout, stderr)` 는 stderr → (비면) stdout → `원격 명령 실행 실패 (exit N)` 순으로 사유를 찾는다. 거절 문구가 있으면 "SFTP 전용 계정이라 원격 명령을 실행할 수 없습니다 (서버 응답: This service allows sftp connections only.) — 연결 테스트·스캔은 원격에서 명령(find 등)을 실행하므로 셸 로그인이 되는 SSH 계정이 필요합니다." 로 바꾸고, errorCode 는 `SFTP_ONLY` 로 정한다. nologin 셸 문구(stdout)도 이제 사유로 보인다.
+- **연결 테스트 로그.**
+  - 서비스: `[RemoteDump] Connection test OK on {서버} (user@host:port) hostname=…` / `… failed …: exit=, code=, reason=` (WARN) / `… error …` (WARN, 타임아웃 등).
+  - 컨트롤러: `[Server] action=test server= host= success= error= by=`.
+  - 응답에 `errorCode` 를 넣는다(`SSH_ERROR`·`SFTP_ONLY`·`TEST_EXCEPTION`).
+- **스캔.** 경로 실패 분기 3곳(힙·코어·GC 로그)이 같은 함수를 쓴다. 로그 키를 `stderr=` 에서 `reason=` 으로 바꿨다(stdout 에서 온 사유일 수 있어서). 한 경로가 `SFTP_ONLY` 면 남은 경로는 건너뛴다. 스캔 결과 패널은 `[SFTP_ONLY] SFTP 전용 계정` 제목으로 보인다.
+
+### 검증
+- `RemoteDumpSftpOnlyTest` 4건 통과, 전체 `mvn test` **1446건 통과**(라이브 4건 skip).
+- 실측: localhost 에 임시 sshd 2개를 띄워 **실제 `RemoteDumpService`**(저장소만 mock)로 확인했다.
+  - SFTP 전용 sshd(`ForceCommand internal-sftp`): 연결 테스트가 WARN `Connection test failed … exit=1, code=SFTP_ONLY, reason=SFTP 전용 계정이라…` 을 남겼고, 응답·서버 상태 FAIL·`last_error` 에 같은 문구가 들어갔다. 스캔(힙 2·코어 1·GC 1 경로)은 첫 경로에서 WARN 1줄을 남기고 멈췄으며 `errorCode=SFTP_ONLY` 였다.
+  - 일반 sshd: 연결 테스트 INFO `Connection test OK … hostname=…`, 스캔 1개 파일 탐지·상태 OK(회귀 없음).
+  - 임시 sshd·키·`known_hosts` 항목은 지웠다.
+- ⚠ **미검증:** 사내 실제 SFTP 전용 서버와 로그인한 운영 화면. 다른 sshd 구현(예: 상용 SFTP 서버)이 다른 문구를 내면 SFTP 전용 안내 대신 그 문구(stdout)가 사유로 그대로 보인다.
+
+## [2026-12-08] v2.7.11 (추가 6) — AI Chat·플로팅 AI 채팅: 중요정보 입력 금지 안내 + 다른 날이면 날짜 구분선
+
+**요청:** AI Chat 페이지와 플로팅 AI 버튼(분석 결과 화면)에서 AI 서비스를 쓸 때 개인신용정보 등 중요정보를 입력하지 않도록 이용자에게 알린다(사내 점검 요구). 제안한 방식 중 **3번(환영 문구 방식)**으로 하되, 채팅을 열 때 기존 기록과 날짜가 다르면 구분선을 넣어 날짜를 표기하고 그 아래에 문구를 표시한다.
+
+**대상:** `static/js/llm-guard.js`(`usageNotice`·`isOtherDay`·`todayLabel`·`dayKey`), `static/css/llm-guard.css`(`.lgu-notice`), `templates/ai-chat.html`(`appendUsageNotice`·`dayKeyOf`·`appendDateSep` 날짜 키·`_send` 구분선 비교), `static/js/analyze.js`(`appendChatUsageNotice`·`showChatWelcome`·`loadChatMessages`·`appendChatDateSep`), `static/css/analyze.css`(`.ai-chat-date-sep`), `templates/analyze.html`·`compare.html`(`?v=` 갱신), 테스트 `AiUsageNoticeTest`(신규 5), 문서 `FRONTEND.md`·`LLM_RAG.md`·`TEST_INVENTORY.md`·`CLAUDE.md`(건수).
+
+### 변경
+- **안내 문구 한 곳.** `LlmGuard.usageNotice()` 가 안내 요소를 만든다 — "**개인신용정보 등 중요정보는 입력하지 마세요.** 주민등록번호·계좌번호·카드번호 같은 개인신용정보와 고객정보, 비밀번호를 질문이나 첨부 파일에 넣지 마세요. 대화 내용은 기록됩니다." 두 화면이 모두 이미 싣는 llm-guard.js/css 에 두어 문구가 갈라지지 않는다. 모양은 흰 바탕·1px 테두리·호박색 i 아이콘(좌측 색 띠·그림자 없음), `role="note"`.
+- **채팅을 열 때마다 맨 아래에.**
+  - 빈 대화(AI Chat 새 채팅·플로팅 새 대화·이전 대화 없음): 환영 문구 바로 아래.
+  - 기록 있는 대화: 마지막 기록 다음. 마지막 기록이 **오늘과 다른 날이면** 그 앞에 오늘 날짜 구분선("2026년 12월 8일")을 긋는다. 같은 날이면 구분선 없이 안내만.
+  - 플로팅 채팅이 이전 대화를 LLM 문맥에 넣지 않는 설정이면 '— 여기까지 이전 대화 —' 줄 다음에 붙는다.
+- 안내는 화면 전용이다 — LLM 에 보내는 `messages`·DB 에 들어가지 않는다(실측으로 확인).
+- **AI Chat 전송 시 구분선 중복 방지.** `_send` 가 마지막 구분선의 표시 글자('오늘')로 같은 날인지 보던 것을 `data-day`(YYYY-MM-DD) 비교로 바꿨다. 안 그러면 안내 앞 구분선("2026년 12월 8일")과 '오늘' 이 달라 첫 전송에 구분선이 하나 더 생긴다. 모든 구분선에 `data-day` 를 단다.
+- **플로팅 채팅 날짜 구분선을 선으로.** 글자만 있던 것을 AI Chat 화면처럼 양옆 1px 선(`.ai-chat-date-sep`)으로 바꿨다 — 기존 기록의 날짜 줄도 같은 모양이 된다.
+
+### 검증
+- `AiUsageNoticeTest` 5건 통과, 전체 `mvn test` **1442건 통과**(라이브 4건 skip, 신규 5건).
+- 실제 ai-chat.html·analyze.js/css·llm-guard.js/css 를 스텁 API 서버로 서빙해 headless Chrome(puppeteer) 실측:
+  - AI Chat — 3일 전 기록: `12월 5일 구분선 → 기록 → 12월 8일 구분선 → 안내`, 보낸 뒤에도 구분선 추가 없음. 어제 기록: `어제 → 기록 → 12월 8일 → 안내`. 오늘 기록: `오늘 → 기록 → 안내`(구분선 추가 없음). 빈 대화: `환영 → 안내`, 보내면 `오늘` 구분선 1개.
+  - 네 경우 모두 LLM 으로 보낸 messages 에 안내가 없다(기록 + 새 질문만).
+  - 플로팅 — 이전 날 기록(문맥 포함/미포함), 오늘 기록, 이전 대화 없음, '새 대화' 뒤 모두 기대 순서. 500px 폭(모바일 패널)에서 가로 넘침 없음.
+- ⚠ **미검증:** 로그인한 실제 운영 화면(관리자 자격증명 없음 — 픽스처는 배너 대신 common.js 만 실음).
+
+## [2026-12-06] v2.7.11 (추가 5) — 현황판: 최우선 알람 높이를 분석 현황에 맞추고 5건 넘으면 스크롤
+
+**요청:** 현황판에서 최우선 알람 카드 높이가 분석 현황 카드 높이와 일치하도록 하고, 최우선 알람이 5건을 넘으면 스크롤되게 한다.
+
+**대상:** `templates/alerts.html`(2단 `align-items: stretch`·처리함/현황 세로 flex·스크롤 칸 `#alertScroll`·`fitList()`·묶음 머리글 sticky·현황 카드 sticky 제거), 테스트 `AlertBoardTemplateSmokeTest`(+1 `boardEqualHeightScroll`, `boardLayoutB` 의 sticky 단언을 반대로), 문서 `FRONTEND.md`·`TEST_INVENTORY.md`·`CLAUDE.md`(건수).
+
+### 변경
+- **두 카드 같은 높이.** 나란히 있을 때(약 1235px 이상) 줄 높이를 두 카드가 나눠 갖는다(`stretch`). 처리함은 알람 5건까지만 키를 내밀고 나머지는 목록 안에서 스크롤하므로 줄 높이 = max(분석 현황, 처리함 머리 + 알람 5건). 분석 현황이 더 높으면 목록 칸이 늘어 채우고, 알람 5건이 더 높으면(묶음 머리글이 셋일 때 등 약 +27px) 분석 현황 카드가 늘어난다 — 늘어난 몫은 종류별 블록이 나눠 갖는다.
+- **5건 넘으면 스크롤.** 목록과 빈 문구를 스크롤 칸 `#alertScroll` 로 감쌌다. 칸 높이 = 보이는 5번째 알람의 아래 끝(묶음 머리글 포함), 5건 이하면 비워 둬 내용대로. 필터를 건 뒤와 `ResizeObserver`(창·좌측 배너 폭, 글꼴 늦은 적용, 확인으로 접히는 행)로 다시 잰다 — 관찰 콜백에서 바로 높이를 바꾸면 스크롤바가 생기며 폭이 바뀌어 'ResizeObserver loop' 경고가 나므로 다음 프레임으로 미룬다. 접히는 중인 행은 세지 않는다.
+- 스크롤 칸은 부분 갱신 조각(`#alertList`) **밖**이라 갱신 뒤에도 높이·스크롤 위치가 남는다. 사용자가 필터·삭제 표시를 바꾸면 맨 위로 돌아간다.
+- 묶음 머리글(오늘·어제·이전)은 스크롤해도 칸 위에 붙는다(`position: sticky`).
+- 현황 카드의 `sticky`(화면 높이 760px 이상)는 뗐다 — 처리함이 더는 길어지지 않아 따라올 일이 없다.
+- 좁은 화면(현황이 아래로 내려간 한 단)에서도 처리함은 알람 5건 높이로 멈추고 스크롤한다.
+
+### 검증
+- 관련 테스트 7클래스 39건 통과, 전체 `mvn test` **1437건 통과**(라이브 4건 skip, 신규 1건).
+- 실제 템플릿 렌더 픽스처(알람 31건·7건·2건·0건·긴 이름) + headless Chrome 실측:
+  - 1440/1920: 모든 경우 처리함 = 분석 현황 높이(566/566, 알람 2건·0건은 539/539). 알람 6건 이상이면 칸 안에 정확히 5건이 다 보이고 스크롤, 5건이면 스크롤 없음.
+  - 1100/760(한 단): 처리함 566px 에서 멈추고 스크롤, 현황은 그 아래.
+  - 부분 갱신 뒤 스크롤 위치 유지(200), 개별 확인 → 접힘 동안 칸 높이가 549→477px 로 따라 줄고 다시 5건, 필터 전환 시 맨 위·5건, 창 폭 1440↔1100 전환 후 5건, 전체 확인 → 칸 높이 해제·빈 문구. 스크립트 오류·ResizeObserver 경고 0.
+- ⚠ **미검증:** 로그인한 실제 운영 데이터 화면(관리자 자격증명 없음).
+
+## [2026-12-06] v2.7.11 (추가 4) — 현황판 재디자인 B안(알람 처리함 + 분석 현황 2단)
+
+**요청:** 현황판 디자인을 점검해 시안 3개(A 한 표 매트릭스 · B 알람 처리함 + 현황 2단 · C 위험 띠 + 종류별 열)를 보이고, **B안으로 진행**한다.
+
+**대상:** `templates/alerts.html`(배치·CSS·스크립트 전면 개편), `model/dto/AlertDayGroup.java`(신규 — 날짜 묶음), `service/AlertBoardService.java`(`groupByDay`·`monthDay`), `controller/AlertBoardController.java`(모델 `alertGroups`), 테스트 `AlertBoardServiceTest`(+2)·`AlertBoardTemplateSmokeTest`(+1, 렌더·hover 단언 갱신)·`AlertBoardFragmentsEndpointTest`(묶음 단언), 문서 `docs/guide/FRONTEND.md`·`ARCHITECTURE.md`·`TEST_INVENTORY.md`·`CLAUDE.md`.
+
+### 점검에서 나온 문제
+- 알람 카드가 108px 이라 5건만 있어도 '최근 분석 현황' 표가 950px 아래로 밀렸다. 모든 알람이 Critical 인데 행마다 Critical 배지를 또 달았고, 종류·상태·심각도를 모두 필 배지로 그려 눈이 갈 곳이 없었다.
+- 넓은 화면에서 제목과 '전체 확인' 버튼 사이가 1,000px 넘게 벌어졌다. '종류' 가 세 곳(KPI 카드·알람 필터·표 탭)에 따로 있었다. 카드 모서리 12px(다른 화면은 10px).
+
+### 변경
+- **2단 배치.** 왼쪽 '최우선 알람' 처리함, 오른쪽 '분석 현황', 아래 '최근 분석' 표. 1440px 에서 처리함 826px · 현황 340px 이 나란히 서고 표가 681px 부터 시작한다(종전 약 950px). 1180px 이하에서는 현황이 처리함 아래로 내려가 세 칸으로 펴진다(컨테이너 쿼리). 화면 높이 760px 이상이면 현황 카드가 스크롤을 따라온다.
+- **알람 처리함.** 알람을 오늘 · 어제 · 이전으로 묶고 머리글에 보이는 건수를 쓴다. 행 = 발생 시각(이전 묶음은 날짜까지) · 미확인 빨간 점(확인됨 = 빈 점) · 제목 · 상세 · 종류·서버·파일 · 확인 버튼. Critical 배지는 뺐다(처리함 자체가 Critical·OOM 만 모은다). 확인된 행은 '확인: 이름 · 시각' 과 옅은 제목으로 남는다. 긴 서버 이름·파일명은 말줄임(서버는 줄의 45% 까지).
+  - 묶음은 서버가 **요청 시점 날짜**로 나눈다(`AlertBoardService.groupByDay`). 수집 스냅샷에 넣지 않아 자정을 넘긴 캐시가 어제 알람을 '오늘' 로 보이지 않는다.
+  - 필터(미확인/전체 · 종류)를 건 뒤 묶음별 건수·빈 묶음 숨김·첫 행 표시를 스크립트가 맞춘다. 묶음의 마지막 알람을 확인하면 행과 머리글이 함께 접혀 빠진다.
+- **분석 현황.** 종류별 전체 건수 + 상태 비율 막대(완료·실패·분석 중·미분석, 0 인 칸은 그리지 않음, 화면 낭독용 이름 있음) + 4칸 수치 + 심각도 한 줄. 목록 링크는 '목록 →' 글자 링크로.
+- **최근 분석 표.** 열 폭 고정(파일 열이 남는 폭, 상태·심각도·시각은 고정폭), 탭에 종류별 건수, 상태는 글자색·심각도는 작은 사각 점 + 글자. 탭 건수는 부분 갱신 때 분석 현황 숫자를 따라간다.
+- **마우스 오버.** 2026-10-19 에 넣은 '카드가 떠오르며 그림자' 는 목록형에 맞지 않아 **행 배경이 옅게 깔리고 미확인이면 '확인' 버튼이 붉은 윤곽**으로 바꿨다(hover 기기 한정).
+- 그대로 둔 것: 부분 갱신 3조각(id·순서), 확인 모달(개별·전체)과 그 연출, 확인 취소의 붉은 되살림, 관리자 '삭제된 파일 표시', 필터·삭제 표시의 localStorage 키, 상단바·배너.
+
+### 검증
+- 관련 테스트 6클래스 36건 통과 후 전체 `mvn test` **1436건 통과**(라이브 4건 skip, 신규 3건).
+- 실제 `alerts` 템플릿을 Thymeleaf 로 렌더한 픽스처(견본·알람 31건·빈 화면·긴 이름+삭제 파일) + 실제 CSS/JS 를 headless Chrome 으로 실측:
+  - 폭 1440/1920/2560 2단, 1180/900 현황 아래로 세 칸, 390 한 단. 모든 폭에서 가로 스크롤 없음.
+  - 필터 5조합의 묶음 건수·빈 묶음·첫 행 정상. 개별 확인 시 모달 기본 포커스 취소, 오늘 묶음의 행·머리글이 함께 접힌 뒤 묶음 숨김, 남은 `.leaving` 0.
+  - 전체 보기에서 확인 취소 → 붉은 되살림, 전체 확인 → 모든 묶음 접힘·'미확인 알람이 없습니다.'·버튼 꺼짐. 부분 갱신 뒤 묶음·탭 건수 재동기화, 현황 카드 sticky(top 68px), 스크립트 오류 0.
+  - hover 는 헤드리스가 `(hover: hover)` 를 거짓으로 보고해 미디어 조건을 풀고 확인했다(행 #F9FAFB, 버튼 윤곽 #F87171·글자 #B91C1C).
+- 재빌드·재기동 정상(`/alerts` 302·`/api/alerts/fragments` 401 — 비로그인 정상 응답).
+- ⚠ **미검증:** 로그인한 실제 운영 데이터 화면(관리자 자격증명 없음).
+
+## [2026-12-06] v2.7.11 (추가 3) — 스레드 덤프 리포트 확대·축소 · 원문 도구줄 크기 맞춤
+
+**요청:** 스레드 덤프 분석 결과 화면의 분석 리포트에 확대·축소 버튼을 추가한다. 원문 탭의 입력·셀렉트 박스와 이동·다음 찾기 버튼 크기가 서로 다르니 어울리게 고친다.
+
+**대상:** `templates/thread-dump/analyze.html`(리포트 도구줄 `#thdReportZoom` [−] 배율 [+], CSS·JS `?v=2026-12-06`), `static/js/thread-dump-analyze.js`(`thdReportZoom`·`applyReportZoom`, 리포트 load 때 다시 적용, PDF 모드면 숨김), `static/css/thread-dump.css`(`.thd-zoom`, `.thd-seg` 높이 28px·모서리 6px, 원문 도구줄 높이 32px 통일·입력+버튼 붙임), 테스트 `ThreadDumpTemplateSmokeTest`(+4 단언), 문서 `docs/guide/THREAD_DUMP.md`.
+
+### 변경
+- **리포트 확대·축소.** 리포트 탭 도구줄에 [−] 100% [+] 를 붙였다. 배율은 브라우저 확대와 같은 단계(50·67·75·80·90·100·110·125·150·175·200%)로 움직이고, 가운데 배율 숫자를 누르면 100% 로 돌아간다. 끝 단계에서는 해당 버튼이 꺼진다.
+  - HTML 미리보기의 `.report` 시트에 CSS `zoom` 을 건다(코어 덤프 리포트와 같은 방식). 리포트를 다시 불러와도(서버 이름 수정·형식 전환) 배율이 유지된다.
+  - PDF 미리보기에서는 브라우저 PDF 뷰어의 배율을 쓰므로 버튼을 숨긴다.
+  - HTML/PDF 토글도 옆의 PDF 다운로드 버튼과 같은 높이(28px)·모서리(6px)로 맞췄다.
+- **원문 탭 도구줄 크기 맞춤.** 종전에는 셀렉트 39px·입력 37px(모서리 8px·13px)와 버튼 28px(모서리 6px·12px)이 섞여 줄이 들쭉날쭉했다. 셀렉트·입력·버튼을 모두 높이 32px·모서리 6px·글자 12.5px 로 맞추고, 입력과 그 버튼(이동·다음 찾기)은 테두리를 맞대 한 덩어리로 붙였다. 줄 번호 칸의 위아래 화살표는 숨겼다(↑↓ 키는 그대로 된다).
+
+### 검증
+- `ThreadDumpTemplateSmokeTest` 19건 통과(전역 처리기·load 재적용·PDF 숨김·원문 도구줄 높이 단언 추가).
+- 실제 템플릿 마크업 + 실제 CSS/JS 픽스처를 headless Chrome 으로 실측: 원문 도구줄 변경 전 39/37/28px → 변경 후 모든 컨트롤 32px·같은 top. 리포트 배율 100→125%(`zoom 1.25`), 200% 에서 [+] 꺼짐, 50% 에서 [−] 꺼짐, 다시 불러와도 200% 유지, 배율 클릭 시 100%, PDF 모드에서 숨김, 스크립트 오류 0.
+- 재빌드·재기동 정상, 새 CSS/JS 가 서빙되는 것 확인.
+- ⚠ **미검증:** 로그인한 실제 결과 화면에서의 확인(관리자 자격증명 없음). 인쇄 템플릿·서버 코드는 바꾸지 않았다.
+
 ## [2026-12-05] v2.7.11 (추가 2) — Recent Files '분석 중' 버튼 첫 화면 · 대시보드 Recent Files 표시 개수 설정
 
 **요청:** ① 앞 작업의 남은 점(힙 분석 중일 때 Recent Files 버튼이 첫 조회 뒤에 바뀜)을 개선한다. ② General Settings 에서 대시보드 Recent Files 표시 개수를 설정할 수 있게 한다.

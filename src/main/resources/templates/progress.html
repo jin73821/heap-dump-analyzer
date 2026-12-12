@@ -842,7 +842,7 @@
 
 <!-- ── Footer ─────────────────────────────────────────────── -->
 <div class="progress-footer">
-    &copy; 2026 Heap Dump Analyzer v2.7.11 | Powered by Eclipse MAT CLI
+    &copy; 2026 Heap Dump Analyzer v2.7.13 | Powered by Eclipse MAT CLI
 </div>
 
 <!-- ── SSE 진행 상황 처리 스크립트 (성능 최적화) ───────────── -->
@@ -1302,7 +1302,8 @@
     let lastPercent = -1;
 
     function startSSE() {
-        const evtSource = new EventSource(SSE_URL);
+        // 분석을 시작하는 GET 이라 CSRF 토큰을 쿼리로 싣는다(EventSource 는 헤더 불가 — 보안 조치 S1-003)
+        const evtSource = new EventSource(Common.withCsrfParam(SSE_URL));
         evtSourceRef = evtSource;
 
         evtSource.addEventListener('progress', function (e) {

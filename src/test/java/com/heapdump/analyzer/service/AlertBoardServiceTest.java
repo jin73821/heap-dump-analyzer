@@ -4,6 +4,7 @@ import com.heapdump.analyzer.model.HeapAnalysisResult;
 import com.heapdump.analyzer.model.HeapDumpFile;
 import com.heapdump.analyzer.model.LeakSuspect;
 import com.heapdump.analyzer.model.ThreadInfo;
+import com.heapdump.analyzer.model.dto.AlertDayGroup;
 import com.heapdump.analyzer.model.dto.AlertItem;
 import com.heapdump.analyzer.model.dto.DetectKindSummary;
 import com.heapdump.analyzer.model.entity.AlertAck;
@@ -20,7 +21,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.dao.DataIntegrityViolationException;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -147,6 +150,57 @@ class AlertBoardServiceTest {
         l.add(item("heap:b:1", 100)); l.add(item("heap:a:1", 100)); l.add(item("core:z:1", 200));
         AlertBoardService.sortNewest(l);
         assertEquals(List.of("core:z:1", "heap:a:1", "heap:b:1"), l.stream().map(AlertItem::getKey).toList());
+    }
+
+    private static AlertItem at(String key, LocalDateTime t) {
+        return item(key, t == null ? 0L : t.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
+    }
+
+    @Test
+    @DisplayName("처리함 날짜 묶음 — 오늘·어제·이전 순, 빈 묶음 제외, 묶음 안은 받은 순서 그대로, 시각 표기는 묶음에 맞게 (2026-12-06)")
+    void groupByDay() {
+        LocalDate today = LocalDate.of(2026, 12, 5);
+        List<AlertItem> l = List.of(
+                at("heap:a:1", LocalDateTime.of(2026, 12, 5, 22, 41)),
+                at("core:b:1", LocalDateTime.of(2026, 12, 5, 0, 0)),      // 자정 정각도 오늘
+                at("gclog:c:1", LocalDateTime.of(2026, 12, 4, 23, 59)),   // 1분 전 자정을 넘기면 어제
+                at("heap:d:1", LocalDateTime.of(2026, 12, 3, 3, 50)),
+                at("heap:e:1", LocalDateTime.of(2025, 12, 31, 9, 5)),     // 다른 해 — 연도까지
+                at("heap:f:1", null));                                    // 발생 시각 모름
+        List<AlertDayGroup> g = AlertBoardService.groupByDay(l, today);
+        assertEquals(List.of("today", "yesterday", "earlier"), g.stream().map(AlertDayGroup::getKey).toList());
+        assertEquals("오늘 · 12월 5일", g.get(0).getLabel());
+        assertEquals("어제 · 12월 4일", g.get(1).getLabel());
+        assertEquals("이전", g.get(2).getLabel());
+        assertEquals(List.of("heap:a:1", "core:b:1"), g.get(0).getEntries().stream().map(e -> e.getAlert().getKey()).toList());
+        assertEquals("22:41", g.get(0).getEntries().get(0).getTime());
+        assertNull(g.get(0).getEntries().get(0).getDate(), "오늘·어제는 머리글이 날짜를 말한다 — 행에 날짜를 또 찍지 않는다");
+        assertEquals("00:00", g.get(0).getEntries().get(1).getTime());
+        assertEquals("23:59", g.get(1).getEntries().get(0).getTime());
+        List<AlertDayGroup.Entry> early = g.get(2).getEntries();
+        assertEquals(List.of("heap:d:1", "heap:e:1", "heap:f:1"), early.stream().map(e -> e.getAlert().getKey()).toList());
+        assertEquals("12-03", early.get(0).getDate(), "올해는 월-일");
+        assertEquals("2025-12-31", early.get(1).getDate(), "다른 해는 연도까지");
+        assertEquals("09:05", early.get(1).getTime());
+        assertNull(early.get(2).getDate());
+        assertEquals("—", early.get(2).getTime(), "시각을 모르면 — 로 이전 묶음에 둔다");
+    }
+
+    @Test
+    @DisplayName("날짜 묶음 — 알람이 없으면 묶음도 없고, 시계가 어긋난 미래 시각은 오늘로, 월초의 어제는 전달 말일")
+    void groupByDayEdges() {
+        assertTrue(AlertBoardService.groupByDay(List.of(), LocalDate.of(2026, 12, 5)).isEmpty());
+        assertTrue(AlertBoardService.groupByDay(null, LocalDate.of(2026, 12, 5)).isEmpty());
+
+        List<AlertDayGroup> future = AlertBoardService.groupByDay(
+                List.of(at("heap:a:1", LocalDateTime.of(2026, 12, 6, 1, 0))), LocalDate.of(2026, 12, 5));
+        assertEquals(1, future.size());
+        assertEquals("today", future.get(0).getKey());
+
+        List<AlertDayGroup> jan = AlertBoardService.groupByDay(
+                List.of(at("heap:a:1", LocalDateTime.of(2026, 12, 31, 23, 0))), LocalDate.of(2027, 1, 1));
+        assertEquals("yesterday", jan.get(0).getKey(), "해를 넘긴 어제");
+        assertEquals("어제 · 12월 31일", jan.get(0).getLabel());
     }
 
     // ── 수집·ACK ──────────────────────────────────────────────

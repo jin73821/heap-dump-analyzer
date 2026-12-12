@@ -152,13 +152,25 @@ Property:  ENC(<암호문>)
 > ```
 > 키는 기동 스크립트 또는 systemd unit 파일에 동일하게 설정해야 앱 기동 시 복호화됩니다.
 >
-> **기동 스크립트에 키 적용** — `env.local.sh` 를 만들면 `run.sh`/`restart.sh`/`stop.sh` 가 자동으로 읽습니다
-> (`env.sh` 가 존재 시 source). 스크립트 본문은 수정하지 마세요:
+> **기동 스크립트에 키 적용 (v2.7.13~)** — 키는 `security/encryption.key` 한 줄에 둡니다. `run.sh`/`restart.sh` 와
+> `heap_enc.sh`/`heap_dec.sh` 가 `env.sh` 를 거쳐 자동으로 읽습니다. 스크립트 본문은 수정하지 마세요:
 > ```bash
-> # /opt/genspark/webapp_dump/env.local.sh  (.gitignore 대상)
-> export HEAP_ANALYZER_ENCRYPTION_KEY="<운영 환경 키>"
+> cd /opt/genspark/webapp_dump
+> bash security/create_key.sh                  # 처음 만들기 (이미 있으면 덮어쓰지 않고 중단)
+> bash security/create_key.sh --owner appuser  # root 로 만들 때 소유자 지정 (기본: 앱 디렉토리 소유자)
+> bash security/create_key.sh --rotate         # 키 교체 — 지금 키를 encryption.key.old 로 옮기고 새 키 생성
 > ```
-> 같은 파일에서 `SERVER_PORT`, `JVM_XMX`, `TRUSTSTORE_PASS` 등 `env.sh` 의 모든 변수도 덮어쓸 수 있습니다.
+> 키 값은 화면에 찍지 않고 지문(sha256 앞 12자리)만 보입니다. 디렉토리 700·파일 600 으로 만듭니다.
+> 기존 `ENC(...)` 가 내장 기본 키로 만들어져 있어도 그대로 두고 **재기동만** 하면 앱이 새 키로 다시 봉인합니다 — **재빌드는 필요 없습니다**
+> (settings.json · `users.otp_secret` · Spring 이 실제로 읽은 외부 application.properties 의 모든 `ENC(...)` 줄).
+> 기동 로그 `[Secret] action=rekey-check … dbPasswordSource=…` 로 확인합니다:
+> - `FILE(<경로>)` — DB 비밀번호를 그 외부 파일에서 읽고 있고, 그 파일이 새 키로 다시 써졌습니다. 끝입니다(확인용으로 한 번 더 재기동하면 `previousKeyHits=0`).
+> - `CLASSPATH(JAR 안 application.properties)` + WARN — DB 비밀번호를 JAR 안에서 읽고 있습니다. 재빌드할 수 없으면 작업 디렉토리에
+>   `application.properties` 를 만들어 JAR 의 `spring.datasource.password=ENC(...)` 줄을 그대로 옮겨 넣고 재기동하면 앱이 그 파일을 새 키로 바꿉니다.
+>   (재빌드할 수 있는 개발 서버는 소스 application.properties 가 새 키 값이 되므로 다음 빌드 때 JAR 에 반영됩니다.)
+> - `ENV(환경변수)` + WARN — 환경변수로 받은 값은 앱이 바꿀 수 없습니다. `bash heap_enc.sh '<비밀번호>'` 결과로 바꿔 넣습니다.
+> 키를 바꿀 때는 옛 키를 `security/encryption.key.old` 에 두고 재기동합니다. **키를 잃으면 시크릿을 되살릴 수 없으니 따로 보관하세요.**
+> `SERVER_PORT`, `JVM_XMX`, `TRUSTSTORE_PASS` 등 `env.sh` 의 변수 덮어쓰기는 `env.local.sh`(`.gitignore` 대상)에 export 합니다.
 > 키가 불일치하면 모든 `ENC(...)` 복호화가 실패하여 DB 연결/LLM 호출/RAG 검색이 모두 동작하지 않습니다.
 
 ---
@@ -481,7 +493,9 @@ sleep 18 && grep -E "Started HeapAnalyzerApplication|FAILED|Exception in thread"
 - [ ] `target/heap-analyzer-<version>.jar` (버전은 `pom.xml <version>` 기준)
 - [ ] `src/main/resources/application.properties` (사내 환경값으로 수정 — DB URL/계정/암호화 + Session JDBC + LLM/RAG 설정)
 - [ ] `env.sh`, `run.sh`, `restart.sh`, `stop.sh` (**`env.sh` 필수** — 나머지 3개가 source 한다)
-- [ ] `env.local.sh` (`HEAP_ANALYZER_ENCRYPTION_KEY` 등 운영 값 export — 신규 생성)
+- [ ] `security/create_key.sh` 반입 → 서버에서 `bash security/create_key.sh` 로 `security/encryption.key` **새로 생성**(개발망 키를 복사해 가지 않는다)
+- [ ] 앞단 프록시 뒤라면: 계정 관리 → 설정 → "Client IP (Proxy)" 에서 프록시 IP 사용을 켜고 프록시 주소 등록(기본 OFF)
+- [ ] `env.local.sh` (선택 — `env.sh` 변수 덮어쓰기)
 - [ ] `heap_enc.sh`, `heap_dec.sh`
 - [ ] `README-DEPLOY.md` (본 문서)
 - [ ] `rag-data/rag-knowledge-20260430.csv`, `rag-data/README.md` (RAG 사용 시)

@@ -75,7 +75,35 @@ class AdminUsersTemplateSmokeTest {
         m.put("accountLockoutEnabled", lockEnabled);
         m.put("accountLockoutThreshold", threshold);
         m.put("accountLockoutAdminExempt", adminExempt);
+        m.put("proxyIpEnabled", false);
+        m.put("proxyIpAddresses", "");
+        m.put("clientIpRemote", "192.168.56.4");
+        m.put("clientIpForwarded", "없음");
+        m.put("clientIpResolved", "192.168.56.4");
         return m;
+    }
+
+    @Test
+    @DisplayName("Client IP 카드 — 프록시 IP 사용 토글·목록·지금 이 요청 표시가 서버 렌더된다 (v2.7.13)")
+    void clientIpCardRenders() {
+        Map<String, Object> m = model(false, 10, true);
+        m.put("proxyIpEnabled", true);
+        m.put("proxyIpAddresses", "10.1.2.3, 10.1.2.0/24");
+        m.put("clientIpRemote", "10.1.2.3");
+        m.put("clientIpForwarded", "X-Forwarded-For: 172.16.0.5");
+        m.put("clientIpResolved", "172.16.0.5");
+        String html = render(m);
+
+        assertTrue(html.contains("id=\"proxyIpCard\""), "Client IP 카드가 없다");
+        assertTrue(html.contains("data-enabled=\"true\" data-addresses=\"10.1.2.3, 10.1.2.0/24\""), "초기 상태가 data-* 로 내려가지 않는다");
+        java.util.regex.Matcher tog = java.util.regex.Pattern.compile("<input[^>]*id=\"proxyIpEnabled\"[^>]*>").matcher(html);
+        assertTrue(tog.find(), "프록시 IP 사용 토글이 없다");
+        assertTrue(tog.group().contains("checked"), "켜짐 상태 토글이 서버 렌더되지 않았다: " + tog.group());
+        assertTrue(html.contains("value=\"10.1.2.3, 10.1.2.0/24\""), "프록시 목록 입력값이 없다");
+        assertTrue(html.contains("<b id=\"proxyIpCurrent\">172.16.0.5</b>"), "기록되는 IP 표시가 없다");
+        assertTrue(html.contains("X-Forwarded-For: 172.16.0.5"), "프록시 헤더 요약이 없다");
+        assertTrue(html.contains("/api/settings/client-ip"), "저장 엔드포인트 호출부가 없다");
+        assertTrue(html.trim().endsWith("</html>"), "문서 끝까지 렌더되지 않았다");
     }
 
     @Test

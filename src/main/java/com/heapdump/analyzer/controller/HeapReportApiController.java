@@ -4,6 +4,7 @@ import com.heapdump.analyzer.model.ComponentDetailParsed;
 import com.heapdump.analyzer.model.HeapAnalysisResult;
 import com.heapdump.analyzer.service.HeapDumpAnalyzerService;
 import com.heapdump.analyzer.service.PdfReportService;
+import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.FilenameValidator;
 import com.heapdump.analyzer.util.FormatUtils;
 import com.heapdump.analyzer.util.HttpHeaderValues;
@@ -436,8 +437,11 @@ public class HeapReportApiController {
     @GetMapping(value = "/api/dominator-refs/{filename:.+}", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @ResponseBody
     public SseEmitter dominatorRefsSse(@PathVariable String filename,
-                                        @RequestParam("address") String address) {
+                                        @RequestParam("address") String address,
+                                        java.security.Principal principal) {
         SseEmitter emitter = new SseEmitter(200_000L); // 90s×2 + 여유
+        // MAT 는 별도 스레드에서 돈다 — 수행자는 요청 스레드에서 잡아 둔다
+        final String by = AuthUtil.who(principal);
 
         // 사전 검증 (동기)
         final String safe;
@@ -553,6 +557,9 @@ public class HeapReportApiController {
                                     MediaType.APPLICATION_JSON));
                 }
 
+                // 캐시 MISS 로 실제 MAT 를 도는 경우만 감사 로그(수 초~수십 초 MAT 점유). address 는 위에서 16진 검증됨
+                logger.info("[Dominator Refs SSE] action=mat-query file={} address={} by={}", safe, addrFinal, by);
+
                 // 1) Incoming(path2gc) + 2) Outgoing(show_retained_set) 병렬 실행
                 CompletableFuture<List<com.heapdump.analyzer.model.DominatorRefEntry>> inF =
                         CompletableFuture.supplyAsync(() -> {
@@ -633,8 +640,10 @@ public class HeapReportApiController {
     @GetMapping(value = "/api/classloader-classes/{filename:.+}", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @ResponseBody
     public SseEmitter classLoaderClassesSse(@PathVariable String filename,
-                                             @RequestParam("address") String address) {
+                                             @RequestParam("address") String address,
+                                             java.security.Principal principal) {
         SseEmitter emitter = new SseEmitter(120_000L);
+        final String by = AuthUtil.who(principal);
 
         final String safe;
         try {
@@ -727,6 +736,7 @@ public class HeapReportApiController {
                 // 읽으므로 부모 ClassLoader의 ID가 먼저 등장하는 문제를 회피한다.
                 // (기존 m.find() 방식은 부모 ClassLoader의 classLoaderId를 잘못 추출하여 500개 반환 버그 유발)
                 String clExplorerCmd = "org.eclipse.mat.inspections.classloaderexplorerquery " + addrFinal;
+                logger.info("[ClassLoader Classes SSE] action=mat-query file={} address={} by={}", safe, addrFinal, by);
                 analyzerService.runMatSingleQuery(workHprof.getAbsolutePath(), refWorkDir, clExplorerCmd, 30L);
                 File explorerZip = new File(refWorkDir, base + "_Query.zip");
                 long classLoaderId = analyzerService.getParser().extractClassLoaderIdNearAddress(explorerZip, addrHex);
@@ -802,8 +812,10 @@ public class HeapReportApiController {
     @GetMapping(value = "/api/class-instances/{filename:.+}", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @ResponseBody
     public SseEmitter classInstancesSse(@PathVariable String filename,
-                                         @RequestParam("className") String className) {
+                                         @RequestParam("className") String className,
+                                         java.security.Principal principal) {
         SseEmitter emitter = new SseEmitter(120_000L);
+        final String by = AuthUtil.who(principal);
 
         final String safe;
         try {
@@ -893,6 +905,8 @@ public class HeapReportApiController {
 
                 // OQL: SELECT * FROM {className}
                 String oql = "oql \"SELECT * FROM " + classNameFinal + "\"";
+                // className 은 위에서 [\w.$\[\]] 로 검증됨
+                logger.info("[ClassInst SSE] action=mat-query file={} class={} by={}", safe, classNameFinal, by);
                 analyzerService.runMatSingleQuery(workHprof.getAbsolutePath(), refWorkDir, oql, 90L);
                 File queryZip = new File(refWorkDir, base + "_Query.zip");
 

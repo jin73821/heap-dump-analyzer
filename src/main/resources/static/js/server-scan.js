@@ -460,6 +460,7 @@
                 var isPathIssue = (code === 'DUMP_PATH_NOT_FOUND' || code === 'DUMP_PATH_NOT_READABLE' || noTarget);
                 var title = code === 'DUMP_PATH_NOT_FOUND' ? '덤프 경로 없음'
                           : code === 'DUMP_PATH_NOT_READABLE' ? '덤프 경로 권한 없음'
+                          : code === 'SFTP_ONLY' ? 'SFTP 전용 계정'   // 원격이 명령 실행을 거절 — 경로가 아니라 계정 문제(2026-12-10)
                           : noTarget ? '스캔 대상 없음' : 'SSH/SCP Error';
                 html += '<div class="scan-banner ' + (isPathIssue ? 'warn' : 'err') + '">'
                       + '<strong style="display:block;margin-bottom:4px">[' + esc(code) + '] ' + esc(title) + '</strong>'
@@ -667,7 +668,8 @@
             }
 
             var es;
-            try { es = new EventSource(url); }
+            // 원격 전송을 시작하는 GET 이라 CSRF 토큰을 쿼리로 싣는다(EventSource 는 헤더 불가 — 보안 조치 S1-003)
+            try { es = new EventSource(Common.withCsrfParam(url)); }
             catch (e) {
                 failed('전송 스트림 열기 실패', e);
                 fail('연결 실패');

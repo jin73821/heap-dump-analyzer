@@ -875,7 +875,7 @@
                 </span>
                 <span class="corpus-bar" style="margin-bottom:0">
                     <button type="button" class="btn-primary" onclick="openImportModal('knowledge')">가져오기</button>
-                    <button type="button" class="btn-secondary ro-allowed" onclick="openExportModal('knowledge')">내보내기</button>
+                    <button type="button" class="btn-secondary" data-ro-title="관리자만 내보낼 수 있습니다" onclick="openExportModal('knowledge')">내보내기</button>
                     <button type="button" class="btn-secondary" onclick="deleteSelected('knowledge')">선택 삭제</button>
                 </span>
             </div>
@@ -902,7 +902,7 @@
                 </span>
                 <span class="corpus-bar" style="margin-bottom:0">
                     <button type="button" class="btn-primary" onclick="openImportModal('learning')">가져오기</button>
-                    <button type="button" class="btn-secondary ro-allowed" onclick="openExportModal('learning')">내보내기 (CSV)</button>
+                    <button type="button" class="btn-secondary" data-ro-title="관리자만 내보낼 수 있습니다" onclick="openExportModal('learning')">내보내기 (CSV)</button>
                     <button type="button" class="btn-secondary" onclick="deleteSelected('learning')">선택 삭제</button>
                 </span>
             </div>
@@ -1073,7 +1073,7 @@
         </div>
         <div class="modal-btns">
             <button type="button" class="mbtn-cancel" onclick="closeExportModal()">취소</button>
-            <button type="button" class="mbtn-confirm ro-allowed" id="expGoBtn" onclick="confirmExport()">다운로드</button>
+            <button type="button" class="mbtn-confirm" id="expGoBtn" onclick="confirmExport()">다운로드</button>
         </div>
     </div>
 </div>
@@ -2074,6 +2074,12 @@ function selectedIds(kind) {
 }
 
 function openDoc(id) {
+    // 지식 문서 본문은 ADMIN 전용이다(보안 조치 S1-002 — 내보내기와 같은 데이터). 목록은 USER 도 본다.
+    var c = document.querySelector('.container[data-is-admin]');
+    if (c && c.getAttribute('data-is-admin') !== 'true') {
+        toast('문서 본문은 관리자만 볼 수 있습니다', 'error');
+        return;
+    }
     Common.fetchJSON('/api/settings/rag/knowledge/docs/' + id).then(function(d) {
         document.getElementById('docModalTitle').textContent = d.title || '문서';
         document.getElementById('docModalBody').textContent = d.content || '';
@@ -2678,12 +2684,13 @@ document.addEventListener('DOMContentLoaded', function() { pollIndexRun(); });
         container.querySelectorAll('button').forEach(function(btn) {
             if (btn.classList.contains('refresh-btn')) return;
             if (btn.classList.contains('tab')) return;         // 탭 전환은 읽기 동작
-            if (btn.classList.contains('ro-allowed')) return;  // 내보내기 등 GET 전용
+            if (btn.classList.contains('ro-allowed')) return;  // 읽기 전용 GET
             if (btn.closest('#readOnlyBanner')) return;
             btn.disabled = true;
             btn.style.cursor = 'not-allowed';
             btn.style.opacity = '.5';
-            btn.title = '관리자만 변경 가능';
+            // 코퍼스 내보내기는 2026-12-12 부터 ADMIN 전용이다(보안 조치 S1-002) — 변경이 아니라 문구를 따로 둔다
+            btn.title = btn.getAttribute('data-ro-title') || '관리자만 변경 가능';
         });
         container.querySelectorAll('label.tog, .switch, .tog').forEach(function(el) {
             el.style.pointerEvents = 'none';

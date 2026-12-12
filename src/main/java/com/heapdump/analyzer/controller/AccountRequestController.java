@@ -14,6 +14,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.RateLimiter;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -48,19 +49,27 @@ public class AccountRequestController {
             result.put("message", "요청이 너무 많습니다. 잠시 후 다시 시도하세요.");
             return ResponseEntity.status(429).body(result);
         }
+        // 비인증 경로라 수행자는 anonymous — 신청한 사용자명은 검증 전 값일 수 있어 logSafe 로 한 줄을 지킨다
+        String username = nz(body.get("username"));
         try {
-            String username = nz(body.get("username"));
             String password = body.get("password");
             String displayName = nz(body.get("displayName"));
             String reason = nz(body.get("reason"));
-            service.submit(username, password, displayName, reason, ip);
+            AccountRequest saved = service.submit(username, password, displayName, reason, ip);
+            // IGNORED = 기존 사용자·대기 신청과 겹쳐 저장하지 않음(응답은 같은 성공 — 사용자명 존재 여부를 알리지 않는다)
+            logger.info("[AccountRequest] action=submit username={} result={} ip={} by=anonymous",
+                    AuthUtil.logSafe(username), saved != null ? "OK" : "IGNORED", AuthUtil.logSafe(ip));
             result.put("success", true);
             return ResponseEntity.ok(result);
         } catch (IllegalArgumentException e) {
+            logger.info("[AccountRequest] action=submit username={} result=REJECTED reason={} ip={} by=anonymous",
+                    AuthUtil.logSafe(username), AuthUtil.logSafe(e.getMessage()), AuthUtil.logSafe(ip));
             result.put("success", false);
             result.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(result);
         } catch (Exception e) {
+            logger.warn("[AccountRequest] action=submit username={} result=ERROR ip={} by=anonymous — {}",
+                    AuthUtil.logSafe(username), AuthUtil.logSafe(ip), AuthUtil.logSafe(e.toString()));
             result.put("success", false);
             result.put("message", "신청 처리 중 오류가 발생했습니다.");
             return ResponseEntity.badRequest().body(result);
@@ -161,13 +170,16 @@ public class AccountRequestController {
 
     @DeleteMapping("/api/admin/account-requests/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Map<String, Object>> delete(@PathVariable Long id) {
+    public ResponseEntity<Map<String, Object>> delete(@PathVariable Long id, Principal principal) {
         Map<String, Object> result = new HashMap<>();
         try {
             service.deleteRequest(id);
+            logger.info("[AccountRequest] action=delete id={} by={}", id, AuthUtil.who(principal));
             result.put("success", true);
             return ResponseEntity.ok(result);
         } catch (IllegalArgumentException e) {
+            logger.warn("[AccountRequest] action=delete FAILED id={} by={} — {}",
+                    id, AuthUtil.who(principal), AuthUtil.logSafe(e.getMessage()));
             result.put("success", false);
             result.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(result);
@@ -185,14 +197,11 @@ public class AccountRequestController {
         return s.isEmpty() ? null : s;
     }
 
+    /**
+     * 요청 제한의 키 — 신뢰 프록시가 보낸 헤더만 믿는다(보안 조치 S1-011). 종전엔 X-Forwarded-For 를 무조건 믿어
+     * 헤더만 바꾸면 IP 기준 제한이 사라졌다(H15).
+     */
     private static String clientIp(HttpServletRequest req) {
-        String fwd = req.getHeader("X-Forwarded-For");
-        if (fwd != null && !fwd.isEmpty()) {
-            int comma = fwd.indexOf(',');
-            return (comma > 0 ? fwd.substring(0, comma) : fwd).trim();
-        }
-        String real = req.getHeader("X-Real-IP");
-        if (real != null && !real.isEmpty()) return real;
-        return req.getRemoteAddr();
+        return com.heapdump.analyzer.util.ClientIp.resolve(req);
     }
 }

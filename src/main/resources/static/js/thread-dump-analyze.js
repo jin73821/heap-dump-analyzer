@@ -965,11 +965,12 @@
         _reportMode = mode;
         if (_reportUnbusy) _reportUnbusy();
         var unbusy = _reportUnbusy = delayedBusy(byId('thdReportBusy'));
-        var onDone = function () { frame.removeEventListener('load', onDone); unbusy(); };
+        var onDone = function () { frame.removeEventListener('load', onDone); unbusy(); applyReportZoom(); };
         frame.addEventListener('load', onDone);
         frame.src = reportUrl(mode);
         byId('thdReportHtmlBtn').classList.toggle('active', mode === 'html');
         byId('thdReportPdfBtn').classList.toggle('active', mode === 'pdf');
+        byId('thdReportZoom').hidden = mode !== 'html';   // PDF 는 뷰어의 배율을 쓴다
         var note = byId('thdReportNote');
         if (note) note.textContent = auto ? '이 브라우저에서는 PDF 미리보기를 표시할 수 없어 HTML 로 보여 줍니다. PDF 파일은 다운로드 버튼으로 받으세요.'
             : '요약 리포트입니다. 스레드 전체 목록은 \'스레드\' 탭에서 봅니다.';
@@ -979,6 +980,29 @@
             var onLoad = function () { loaded = true; frame.removeEventListener('load', onLoad); };
             frame.addEventListener('load', onLoad);
             _reportTimer = setTimeout(function () { _reportTimer = null; if (!loaded && _reportMode === 'pdf') thdReportMode('html', true); }, 4000);
+        }
+    }
+    // 확대·축소(2026-12-06) — HTML 미리보기의 .report 시트에 CSS zoom(같은 출처 iframe). 배율은 브라우저 확대 단계와 같은 표를
+    // 따라 움직이고, 다시 불러와도(서버 이름 수정·모드 전환) load 에서 그대로 다시 건다. 가운데 배율 버튼 = 100% 로 되돌리기.
+    var ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+    var _zoomIdx = ZOOM_STEPS.indexOf(100);
+    function thdReportZoom(dir) {
+        _zoomIdx = dir ? Math.min(ZOOM_STEPS.length - 1, Math.max(0, _zoomIdx + dir)) : ZOOM_STEPS.indexOf(100);
+        applyReportZoom();
+    }
+    function applyReportZoom() {
+        var pct = ZOOM_STEPS[_zoomIdx];
+        var lab = byId('thdZoomLabel');
+        if (lab) lab.textContent = pct + '%';
+        byId('thdZoomOut').disabled = _zoomIdx === 0;
+        byId('thdZoomIn').disabled = _zoomIdx === ZOOM_STEPS.length - 1;
+        if (_reportMode !== 'html') return;
+        var frame = byId('thdReportFrame');
+        try {
+            var rep = frame && frame.contentDocument && frame.contentDocument.querySelector('.report');
+            if (rep) rep.style.zoom = pct === 100 ? '' : String(pct / 100);
+        } catch (e) {
+            ignored('리포트 배율 적용 보류(미리보기를 아직 못 읽음 — load 에서 다시 건다)', e);
         }
     }
     function initReport() {
@@ -1639,6 +1663,7 @@
     window.thdToggleState = thdToggleState;
     window.thdToggleGroup = thdToggleGroup;
     window.thdReportMode = thdReportMode;
+    window.thdReportZoom = thdReportZoom;
     window.thdRawMore = thdRawMore;
     window.thdRawGoSnap = thdRawGoSnap;
     window.thdRawPickFile = thdRawPickFile;

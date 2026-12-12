@@ -58,6 +58,7 @@ public class HeapSystemApiController {
     private final TwoFactorConfigService twoFactorConfig;
     private final PasswordPolicyConfigService passwordPolicyConfig;
     private final AccountLockPolicyConfigService accountLockPolicyConfig;
+    private final com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig;
     private final com.heapdump.analyzer.service.DbHealthService dbHealth;
 
     /** 접속 중 사용자의 '비밀번호 초기화' 표시 조회(2026-11-27) — 선택 주입. */
@@ -74,6 +75,7 @@ public class HeapSystemApiController {
                                    TwoFactorConfigService twoFactorConfig,
                                    PasswordPolicyConfigService passwordPolicyConfig,
                                    AccountLockPolicyConfigService accountLockPolicyConfig,
+                                   com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig,
                                    com.heapdump.analyzer.service.DbHealthService dbHealth) {
         this.dbHealth = dbHealth;
         this.analyzerService = analyzerService;
@@ -86,6 +88,7 @@ public class HeapSystemApiController {
         this.twoFactorConfig = twoFactorConfig;
         this.passwordPolicyConfig = passwordPolicyConfig;
         this.accountLockPolicyConfig = accountLockPolicyConfig;
+        this.clientIpConfig = clientIpConfig;
     }
 
     // ── 공통 헬퍼 ─────────────────────────────────────────
@@ -116,35 +119,42 @@ public class HeapSystemApiController {
 
     @PostMapping("/api/settings/unreachable")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setUnreachable(@RequestParam boolean enabled) {
+    public ResponseEntity<Map<String, Object>> setUnreachable(@RequestParam boolean enabled,
+                                                              java.security.Principal principal) {
         analyzerService.setKeepUnreachableObjects(enabled);
+        logger.info("[Settings] action=unreachable value={} by={}", enabled, AuthUtil.who(principal));
         return toggleResponse("keepUnreachableObjects", enabled, "Setting updated. Takes effect on next analysis.");
     }
 
     @PostMapping("/api/settings/compress")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setCompressAfterAnalysis(@RequestParam boolean enabled) {
+    public ResponseEntity<Map<String, Object>> setCompressAfterAnalysis(@RequestParam boolean enabled,
+                                                                        java.security.Principal principal) {
         analyzerService.setCompressAfterAnalysis(enabled);
+        logger.info("[Settings] action=compress value={} by={}", enabled, AuthUtil.who(principal));
         return toggleResponse("compressAfterAnalysis", enabled, "Setting updated. Takes effect on next analysis.");
     }
 
     @PostMapping("/api/settings/allow-all-extensions")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setAllowAllExtensions(@RequestParam boolean enabled) {
+    public ResponseEntity<Map<String, Object>> setAllowAllExtensions(@RequestParam boolean enabled,
+                                                                     java.security.Principal principal) {
         analyzerService.setAllowAllExtensions(enabled);
+        logger.info("[Settings] action=allow-all-extensions value={} by={}", enabled, AuthUtil.who(principal));
         return toggleResponse("allowAllExtensions", enabled, "확장자 제한 해제 = " + enabled + ". 다음 업로드부터 즉시 반영됩니다.");
     }
 
     @PostMapping("/api/settings/max-upload-size")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setMaxUploadSize(@RequestParam long bytes) {
+    public ResponseEntity<Map<String, Object>> setMaxUploadSize(@RequestParam long bytes,
+                                                                java.security.Principal principal) {
         long gb = bytes / (1024L * 1024 * 1024);
         return applyValidatedSetting(() -> analyzerService.setMaxUploadSizeBytes(bytes), resp -> {
             resp.put("maxUploadSizeBytes", bytes);
             resp.put("maxUploadSizeFormatted", FormatUtils.formatBytes(bytes));
             resp.put("requireRestart", true);
             resp.put("message", "최대 업로드 크기가 " + gb + " GB 로 변경되었습니다. Tomcat 멀티파트 한도는 앱 재시작 후 적용됩니다.");
-            logger.info("[Settings] Max upload size changed to {} bytes ({} GB)", bytes, gb);
+            logger.info("[Settings] action=max-upload-size value={} gb={} by={}", bytes, gb, AuthUtil.who(principal));
         });
     }
 
@@ -297,9 +307,47 @@ public class HeapSystemApiController {
         return ResponseEntity.ok(resp);
     }
 
+    /**
+     * 클라이언트 IP — 프록시 IP 사용 ON/OFF + 프록시 목록 (2026-12-12 v2.7.13, 보안 조치 S1-011 후속).
+     * /api/settings/** 이므로 ADMIN + CSRF 보호 자동 적용. 목록은 끌 때도 저장한다 — 껐다 켜도 남아 있도록.
+     * 응답의 {@code currentIp} 는 바뀐 설정으로 이 요청을 판정한 값이다(화면의 "기록되는 IP" 갱신용).
+     */
+    @PostMapping("/api/settings/client-ip")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> setProxyIpPolicy(
+            @RequestParam boolean enabled,
+            @RequestParam(defaultValue = "") String addresses,
+            org.springframework.security.core.Authentication auth,
+            jakarta.servlet.http.HttpServletRequest request) {
+        Map<String, Object> resp = new LinkedHashMap<>();
+        String problem = com.heapdump.analyzer.service.ClientIpConfigService.validate(enabled, addresses);
+        if (problem != null) {
+            logger.warn("[Security] action=proxy-ip result=REJECTED enabled={} reason={} by={}",
+                    enabled, AuthUtil.logSafe(problem), AuthUtil.who(auth));
+            resp.put("success", false);
+            resp.put("message", problem);
+            return ResponseEntity.badRequest().body(resp);
+        }
+        boolean beforeEnabled = clientIpConfig.isProxyEnabled();
+        String beforeAddresses = clientIpConfig.getProxyAddresses();
+        analyzerService.setProxyIpPolicy(enabled, addresses);
+        logger.info("[Security] action=proxy-ip enabled={}->{} addresses=[{}]->[{}] by={}",
+                beforeEnabled, clientIpConfig.isProxyEnabled(), beforeAddresses, clientIpConfig.getProxyAddresses(),
+                AuthUtil.who(auth));
+        resp.put("success", true);
+        resp.put("enabled", clientIpConfig.isProxyEnabled());
+        resp.put("addresses", clientIpConfig.getProxyAddresses());
+        resp.put("currentIp", com.heapdump.analyzer.util.ClientIp.resolve(request));
+        resp.put("message", clientIpConfig.isProxyEnabled()
+                ? "프록시 IP 사용을 켰습니다 — 등록한 프록시에서 온 요청은 실제 접속 IP 로 기록됩니다."
+                : "프록시 IP 사용을 껐습니다 — 직접 연결한 주소를 기록합니다.");
+        return ResponseEntity.ok(resp);
+    }
+
     @PostMapping("/api/settings/database/test")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> testDbConnection(@RequestBody Map<String, String> body) {
+    public ResponseEntity<Map<String, Object>> testDbConnection(@RequestBody Map<String, String> body,
+                                                                java.security.Principal principal) {
         Map<String, Object> resp = new LinkedHashMap<>();
         String host = body.getOrDefault("host", "");
         String port = body.getOrDefault("port", "3306");
@@ -326,12 +374,17 @@ public class HeapSystemApiController {
             resp.put("success", false);
             resp.put("message", "연결 실패: " + e.getMessage());
         }
+        // 폼에 입력한 임의 주소로 나가는 요청이라 대상을 남긴다(계정·비밀번호는 남기지 않는다)
+        logger.info("[Settings] action=database-test host={} port={} db={} success={} by={}",
+                AuthUtil.logSafe(host), AuthUtil.logSafe(port), AuthUtil.logSafe(database),
+                resp.get("success"), AuthUtil.who(principal));
         return ResponseEntity.ok(resp);
     }
 
     @PostMapping("/api/settings/database")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> saveDatabaseSettings(@RequestBody Map<String, String> body) {
+    public ResponseEntity<Map<String, Object>> saveDatabaseSettings(@RequestBody Map<String, String> body,
+                                                                    java.security.Principal principal) {
         Map<String, Object> resp = new LinkedHashMap<>();
         String host = body.getOrDefault("host", "");
         String port = body.getOrDefault("port", "3306");
@@ -381,8 +434,12 @@ public class HeapSystemApiController {
             resp.put("success", true);
             resp.put("message", "DB 설정이 저장되었습니다. 변경사항을 적용하려면 앱을 재시작하세요.");
             resp.put("requireRestart", true);
-            logger.info("[Settings] DB 설정 변경: host={}, port={}, db={}, user={}", host, port, database, username);
+            // 비밀번호는 남기지 않는다
+            logger.info("[Settings] action=database host={} port={} db={} user={} by={}",
+                    AuthUtil.logSafe(host), AuthUtil.logSafe(port), AuthUtil.logSafe(database),
+                    AuthUtil.logSafe(username), AuthUtil.who(principal));
         } catch (Exception e) {
+            logger.warn("[Settings] action=database FAILED by={} — {}", AuthUtil.who(principal), AuthUtil.logSafe(e.getMessage()));
             resp.put("success", false);
             resp.put("message", "설정 파일 저장 실패: " + e.getMessage());
         }
@@ -597,7 +654,8 @@ public class HeapSystemApiController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> setMatHeap(
             @RequestParam String size,
-            @RequestParam(required = false) String type) {
+            @RequestParam(required = false) String type,
+            java.security.Principal principal) {
         Map<String, Object> resp = new LinkedHashMap<>();
         if (!size.matches("\\d+[mMgG]")) {
             resp.put("error", "잘못된 형식입니다. 예: 4096m, 8g");
@@ -607,17 +665,18 @@ public class HeapSystemApiController {
             if ("xms".equalsIgnoreCase(type)) {
                 analyzerService.setMatInitialHeapSize(size);
                 resp.put("message", "MAT 초기 힙 메모리가 -Xms" + size + "으로 변경되었습니다.");
-                logger.info("[Settings] MAT initial heap (-Xms) changed to: {}", size);
+                logger.info("[Settings] action=mat-heap type=xms value={} by={}", size, AuthUtil.who(principal));
             } else {
                 analyzerService.setMatHeapSize(size);
                 resp.put("message", "MAT 최대 힙 메모리가 -Xmx" + size + "으로 변경되었습니다.");
-                logger.info("[Settings] MAT max heap (-Xmx) changed to: {}", size);
+                logger.info("[Settings] action=mat-heap type=xmx value={} by={}", size, AuthUtil.who(principal));
             }
             resp.put("heapSize", size);
             return ResponseEntity.ok(resp);
         } catch (IOException e) {
             resp.put("error", "설정 변경 실패: " + e.getMessage());
-            logger.error("[Settings] Failed to change MAT heap: {}", e.getMessage());
+            logger.error("[Settings] action=mat-heap FAILED type={} value={} by={} — {}",
+                    "xms".equalsIgnoreCase(type) ? "xms" : "xmx", size, AuthUtil.who(principal), e.getMessage());
             return ResponseEntity.status(500).body(resp);
         }
     }
@@ -644,7 +703,8 @@ public class HeapSystemApiController {
 
     @PostMapping("/api/settings/session-timeout")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setSessionTimeout(@RequestParam int hours) {
+    public ResponseEntity<Map<String, Object>> setSessionTimeout(@RequestParam int hours,
+                                                                 java.security.Principal principal) {
         return applyValidatedSetting(() -> {
             analyzerService.setSessionTimeoutHours(hours);
             // 런타임 즉시 반영: 이후 생성되는 신규 세션에 적용
@@ -652,17 +712,18 @@ public class HeapSystemApiController {
         }, resp -> {
             resp.put("sessionTimeoutHours", hours);
             resp.put("message", "세션 타임아웃이 " + hours + "시간으로 변경되었습니다. 기존 세션에는 다음 갱신 시 적용됩니다.");
-            logger.info("[Settings] Session timeout changed to {}h", hours);
+            logger.info("[Settings] action=session-timeout value={}h by={}", hours, AuthUtil.who(principal));
         });
     }
 
     @PostMapping("/api/settings/dashboard-detect-days")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setDashboardDetectDays(@RequestParam int days) {
+    public ResponseEntity<Map<String, Object>> setDashboardDetectDays(@RequestParam int days,
+                                                                      java.security.Principal principal) {
         return applyValidatedSetting(() -> analyzerService.setDashboardDetectDays(days), resp -> {
             resp.put("dashboardDetectDays", days);
             resp.put("message", "대시보드 탐지 기간이 " + days + "일로 변경되었습니다.");
-            logger.info("[Settings] Dashboard detect days changed to {}", days);
+            logger.info("[Settings] action=dashboard-detect-days value={} by={}", days, AuthUtil.who(principal));
         });
     }
 
@@ -686,11 +747,12 @@ public class HeapSystemApiController {
      */
     @PostMapping("/api/settings/ui-refresh-interval")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setUiRefreshInterval(@RequestParam int seconds) {
+    public ResponseEntity<Map<String, Object>> setUiRefreshInterval(@RequestParam int seconds,
+                                                                    java.security.Principal principal) {
         return applyValidatedSetting(() -> analyzerService.setUiRefreshIntervalSec(seconds), resp -> {
             resp.put("uiRefreshIntervalSec", seconds);
             resp.put("message", "화면 갱신 주기가 " + seconds + "초로 변경되었습니다. 열려 있는 페이지는 다시 열 때 적용됩니다.");
-            logger.info("[Settings] UI refresh interval changed to {}s", seconds);
+            logger.info("[Settings] action=ui-refresh-interval value={}s by={}", seconds, AuthUtil.who(principal));
         });
     }
 
@@ -701,11 +763,12 @@ public class HeapSystemApiController {
      */
     @PostMapping("/api/settings/dominator-precompute-budget")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setDominatorPrecomputeBudget(@RequestParam long seconds) {
+    public ResponseEntity<Map<String, Object>> setDominatorPrecomputeBudget(@RequestParam long seconds,
+                                                                            java.security.Principal principal) {
         return applyValidatedSetting(() -> analyzerService.setDominatorRefsPrecomputeBudgetSeconds(seconds), resp -> {
             resp.put("dominatorRefsPrecomputeBudgetSeconds", seconds);
             resp.put("message", "Dominator Refs 사전계산 시간이 " + seconds + "초로 변경되었습니다. 다음 분석부터 적용됩니다.");
-            logger.info("[Settings] Dominator refs precompute budget changed to {}s", seconds);
+            logger.info("[Settings] action=dominator-precompute-budget value={}s by={}", seconds, AuthUtil.who(principal));
         });
     }
 

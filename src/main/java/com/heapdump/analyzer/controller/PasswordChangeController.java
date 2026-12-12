@@ -3,6 +3,7 @@ package com.heapdump.analyzer.controller;
 import com.heapdump.analyzer.service.PasswordPolicyConfigService;
 import com.heapdump.analyzer.service.TwoFactorService;
 import com.heapdump.analyzer.service.UserService;
+import com.heapdump.analyzer.util.AuthUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
@@ -63,18 +64,24 @@ public class PasswordChangeController {
         String redirect = guard(auth, req, res);
         if (redirect != null) return redirect;
 
+        // 감사 로그의 사유 구분(reset | expired). 비밀번호 값은 어떤 경우에도 로그에 넣지 않는다
+        String kind = "-";
         try {
             if (newPassword == null || confirmPassword == null || !newPassword.equals(confirmPassword)) {
                 throw new IllegalArgumentException("새 비밀번호와 확인 입력이 일치하지 않습니다.");
             }
             if (isResetRequired(auth.getName())) {
+                kind = "reset";
                 // 관리자 초기화 → 새 비밀번호만(복잡도 + 기존과 다름 + 표시 해제). 표시가 없으면 서비스가 거부한다
                 userService.setNewPasswordAfterReset(auth.getName(), newPassword);
             } else {
+                kind = "expired";
                 // 만료 → 현재 PW 검증 + 복잡도 + 동일 PW 차단 + passwordChangedAt 갱신(만료 리셋)
                 userService.changeOwnPassword(auth.getName(), currentPassword, newPassword);
             }
         } catch (IllegalArgumentException e) {
+            logger.warn("[PwdPolicy] action=forced-change result=FAIL kind={} reason={} by={}",
+                    kind, AuthUtil.logSafe(e.getMessage()), AuthUtil.who(auth));
             // 재렌더(리다이렉트 아님) — GlobalExceptionHandler 우회 + 한글 메시지 그대로 노출
             fillModel(model, auth.getName());
             model.addAttribute("errorMessage", e.getMessage());
@@ -83,9 +90,11 @@ public class PasswordChangeController {
 
         // 변경 성공 → ROLE_PWD_EXPIRED 를 완전 인증으로 승격 (세션 회전 없음)
         if (twoFactorService.upgradeAfterPasswordChange(req, res)) {
-            logger.info("[PwdPolicy] forced change completed: user={}", auth.getName());
+            logger.info("[PwdPolicy] action=forced-change result=OK kind={} by={}", kind, AuthUtil.who(auth));
             return "redirect:/";
         }
+        // 비밀번호는 바뀌었지만 승격 실패(사용자 재조회 불가 등) — 다시 로그인하게 한다
+        logger.warn("[PwdPolicy] action=forced-change result=CHANGED_UPGRADE_FAILED kind={} by={}", kind, AuthUtil.who(auth));
         invalidateSession(req);
         return "redirect:/login?error=true";
     }

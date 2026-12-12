@@ -889,6 +889,9 @@
         .ai-chat-msg-system { align-self:center;background:#FEF3C7;color:#92400E;font-size:12px;padding:8px 14px;border-radius:8px;text-align:center;border:1px solid #FDE68A; }
         .ai-chat-msg-error { align-self:center;background:#FEF2F2;color:#991B1B;font-size:12px;padding:8px 14px;border-radius:8px;text-align:center;border:1px solid #FECACA; }
         .ai-chat-msg-welcome { align-self:center;background:#EFF6FF;color:#1E40AF;font-size:12px;padding:12px 16px;border-radius:10px;text-align:center;line-height:1.7;border:1px solid #BFDBFE; }
+        /* 날짜 구분선 (2026-12-08 — 글자만 있던 것을 AI Chat 화면 .chat-date-sep 처럼 양옆 선으로) */
+        .ai-chat-date-sep { align-self:stretch;display:flex;align-items:center;gap:10px;margin:4px 0;font-size:11px;font-weight:600;color:#9CA3AF;white-space:nowrap; }
+        .ai-chat-date-sep::before, .ai-chat-date-sep::after { content:'';flex:1;height:1px;background:#E5E7EB; }
         .ai-chat-msg-assistant strong { font-weight:700; }
         .ai-chat-msg-assistant code { background:#F3F4F6;padding:1px 5px;border-radius:3px;font-size:12px;font-family:var(--mono); }
         .ai-chat-msg-assistant pre { background:#1F2937;color:#E5E7EB;padding:10px 12px;border-radius:8px;overflow-x:auto;margin:8px 0;font-size:12px;line-height:1.5; }

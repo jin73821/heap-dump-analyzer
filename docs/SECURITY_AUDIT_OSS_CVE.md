@@ -3,7 +3,7 @@
 > 점검 자료: `CVSS.txt` (대상 `heap-analyzer-2.4.1.jar` `BOOT-INF/lib`) — **59건 / 고유 CVE 53개 / 라이브러리 17종**
 > 조치 기준: **점검표에 기재된 "최신 버전" 이상**
 > 조치일: **2026-09-11** · 조치 버전: heap-analyzer **2.4.2**(1단계) → **2.5.0**(2단계, 운영 배포)
-> 상태: **조치 완료** — CVE 53개 전부 영향 범위 이탈 + **점검표 전 컴포넌트가 기재 최신 이상 또는 부재** (7절)
+> 상태: **조치 완료** — CVE 53개 전부 영향 범위 이탈 + **점검표 전 컴포넌트가 기재 최신 이상 또는 부재** (7절) · 2026-12-11 3단계 패치 일괄 상향(8절)
 > - 1단계(v2.4.2): 라이브러리 버전 상향 + log4j-api·guava 제거
 > - 2단계(v2.5.0): Spring Boot 4.1 전환(OSS 지원 라인) — `BOOT4_MIGRATION_PLAN.md`
 > ⚠ 아래 1~6절은 1단계 시점 기록이다. 최종 상태는 7절을 볼 것.
@@ -184,3 +184,40 @@ Jackson 은 버전을 올리는 대신 **Jackson 3(`tools.jackson.core`)로 이�
 - 운영 DB 의 Jackson 2 저장 JSON 전량 호환
 - 세션 역직렬화 8/8 → 전 사용자 재로그인 없이 전환
 - 기동·서빙 스모크 정상
+
+## 8. 3단계 — 4.1 라인 패치 일괄 상향 (2026-12-11, v2.7.11 추가분)
+
+보안 조사 S9-0(`docs/security/S9_0_URGENT.md`)에서 09-11 이후 나온 공지를 대조했다. 그 결과 2단계에서 고정한 값(`tomcat.version`·`logback.version`·MariaDB 3.4.2)이 오히려 낮은 버전을 붙잡고 있었다. 즉시 조치 D 로 한 번에 올렸다. 기준은 같다(같은 라인의 최신 이상).
+
+| 컴포넌트 | 2단계 (v2.5.0) | **3단계** | 고정 위치 | 관련 공지 |
+|---|---|---|---|---|
+| Spring Boot | 4.1.1 | **4.1.3** | parent | Boot 11/19 공지 11건 |
+| Spring Framework / Security / Session / Data | 7.0.9 / 7.1.1 / 4.1.1 / 4.1.1 | **7.0.11 / 7.1.3 / 4.1.2 / 4.1.3** | Boot 관리 | Framework 13건·Security 6건(11/19) |
+| Jackson 3 | 3.1.5 | **3.1.8** | Boot 관리 | CVE-2026-89407(ReDoS) 외 |
+| Thymeleaf (+ extras-springsecurity6) | 3.1.5 | **3.1.7** | Boot 관리 | GHSA-77qc(JS 인라이닝 `<`) 외 6건 |
+| Hibernate ORM | 7.4.5 | **7.4.15** | Boot 관리 | (실영향 없음 — 최신은 7.4.18) |
+| Tomcat embed | 11.0.25 | **11.0.30** | `tomcat.version` | 11.0.26~11.0.30 수정분. Boot 4.1.3 관리값 11.0.27 은 기준 미달이라 오버라이드를 유지한다 |
+| Logback | 1.6.3 | **1.6.8** | `logback.version` | Boot 4.1.3 관리값은 여전히 1.5.38 |
+| MariaDB Connector/J | 3.4.2 | **3.4.5** | 직접 선언 | 2026-07~10 공지 13건 |
+| OWASP sanitizer | 20260313.1 | **20261110.1** | 직접 선언 | GHSA-47x2(속성 반복 DoS)·76cc·x759 외. java8/java10-shim 의존이 빠졌다 |
+
+- 고르는 방법: Tomcat 은 2026-12-08 출시 공지와 보안 페이지("Fixed in 11.0.30")를 확인한 뒤 11.0.30 으로 정했다. sanitizer 는 S9-0 시점 권고(20261103.2) 이후 나온 20261110.1(이미지 검사 우회 3건 추가 수정)로 정했다. MariaDB 는 위험이 가장 적은 같은 라인 패치(3.4.5)로 정했다. 3.5 라인으로 옮기는 일은 따로 판단한다.
+- 범위 밖: PDFBox 2.0.24(openhtmltopdf 전이 — examples 모듈 공지라 실영향 없음, S9 상시 관리), JDK(조치 B, 보류).
+
+검증:
+- 의존성 해석: `mvn dependency:tree` 로 목표 버전이 전부 반영된 것을 확인했다. **guava·log4j-api·log4j-to-slf4j·Jackson 2 core/databind 는 없다.** 배포 JAR `BOOT-INF/lib` 는 108개에서 106개로 줄었다(shim 2개 제거). 나머지는 버전만 바뀌었다.
+- OSV 재대조: 런타임 좌표 118개 → **적중 0**(조치 전에는 Jackson core·databind·MariaDB 3개)
+- 단위 테스트: `mvn test` **1450건 통과**, 라이브 4건 skip. 조치 전 기준선과 같다. 테스트 로그에 라이브러리 WARN 이 새로 생기지 않았다.
+- sanitizer 회귀: 운영 MAT 결과 ZIP 60개에서 HTML **1,363개**를 이전 판과 새 판으로 각각 `HtmlSanitizer.sanitize()` 해 비교했다. 1,359개는 같고 4개가 다르다(`jeus_server1` Leak Suspects 스레드 스택). 차이는 `<pre>` 안 줄바꿈 `\r\n` 이 `\n` 으로 바뀐 것뿐이다. HTML 파서가 CRLF 를 LF 로 정규화하므로 화면은 같다.
+- 세션 호환: 세션에 직렬화되는 Security 클래스(`UsernamePasswordAuthenticationToken`·`SecurityContextImpl`·`SimpleGrantedAuthority`·`User`·`WebAuthenticationDetails`·`DefaultCsrfToken`·`DefaultSavedRequest`)의 `serialVersionUID` 가 7.1.1 과 7.1.3 에서 같다. 기동 후 역직렬화 오류는 0건이다.
+- 기동: `Started HeapAnalyzerApplication in 16.84 seconds`. Hibernate DDL 0건. WARN 은 기존 `dominator_tree` ZIP 없음 8건뿐이다(재기동 전과 같다).
+- 서빙 실측:
+  - `/login` 200, `SESSION` 쿠키(`HttpOnly; SameSite=Lax`), `X-Frame-Options: SAMEORIGIN`, `nosniff`
+  - CSS·JS 200 + `charset=UTF-8`
+  - 미인증 `/api/**` → 401 `SESSION_EXPIRED`, 페이지 → 302 `/login`, TRACE 405
+  - 토큰 없는 `POST /login` → 302 `/login?error=expired`
+  - 같은 쿠키로 다시 요청하면 새 세션이 발급되지 않는다(JDBC 세션 저장·조회 정상)
+
+**남은 확인 (운영자)**
+- 로그인 후 기능 스모크: OTP, 업로드, 분석 진행 SSE, PDF, AI 채팅 스트림
+- 사내망(2.7.10)과 k8s 이미지는 새 JAR 로 다시 배포해야 반영된다

@@ -6,6 +6,7 @@ import com.heapdump.analyzer.model.entity.User;
 import com.heapdump.analyzer.repository.LoginHistoryRepository;
 import com.heapdump.analyzer.service.MemoHistoryService;
 import com.heapdump.analyzer.service.UserService;
+import com.heapdump.analyzer.util.AuthUtil;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.slf4j.Logger;
@@ -147,10 +148,18 @@ public class AccountController {
         String current = body.get("currentPassword");
         String next    = body.get("newPassword");
         String confirm = body.get("confirmPassword");
-        if (next == null || confirm == null || !next.equals(confirm)) {
-            throw new IllegalArgumentException("새 비밀번호와 확인 입력이 일치하지 않습니다.");
+        try {
+            if (next == null || confirm == null || !next.equals(confirm)) {
+                throw new IllegalArgumentException("새 비밀번호와 확인 입력이 일치하지 않습니다.");
+            }
+            userService.changeOwnPassword(principal.getName(), current, next);
+        } catch (IllegalArgumentException e) {
+            // 실패도 남긴다(현재 비밀번호 대입 추적) — 비밀번호 값은 절대 로그에 넣지 않는다
+            logger.warn("[Account] action=password-change result=FAIL reason={} by={}",
+                    AuthUtil.logSafe(e.getMessage()), AuthUtil.who(principal));
+            throw e;
         }
-        userService.changeOwnPassword(principal.getName(), current, next);
+        logger.info("[Account] action=password-change result=OK by={}", AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         return ResponseEntity.ok(res);
@@ -162,7 +171,14 @@ public class AccountController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> resetOwnOtp(@RequestBody Map<String, String> body,
                                                            Principal principal) {
-        userService.resetOwnOtp(principal.getName(), body.get("currentPassword"));
+        try {
+            userService.resetOwnOtp(principal.getName(), body.get("currentPassword"));
+        } catch (IllegalArgumentException e) {
+            logger.warn("[Account] action=otp-reset result=FAIL reason={} by={}",
+                    AuthUtil.logSafe(e.getMessage()), AuthUtil.who(principal));
+            throw e;
+        }
+        logger.info("[Account] action=otp-reset result=OK by={}", AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         return ResponseEntity.ok(res);
@@ -189,6 +205,8 @@ public class AccountController {
                                                                 Principal principal) {
         boolean on = Boolean.TRUE.equals(body.get("autosave")) || "true".equals(String.valueOf(body.get("autosave")));
         userService.saveMemoAutosave(principal.getName(), on);
+        // 켜고 끄는 토글이라 드물다 — 입력을 멈출 때마다 오는 것은 아래 saveMemo(자동 저장 본체)다
+        logger.info("[Account] action=memo-autosave value={} by={}", on, AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         res.put("autosave", on);
@@ -201,6 +219,7 @@ public class AccountController {
     public ResponseEntity<Map<String, Object>> saveAccountLayout(@RequestBody Map<String, String> body,
                                                                  Principal principal) {
         userService.saveAccountLayout(principal.getName(), body.get("layout"));
+        logger.info("[Account] action=layout value={} by={}", AuthUtil.logSafe(body.get("layout")), AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         res.put("layout", body.get("layout"));
@@ -212,6 +231,7 @@ public class AccountController {
     public ResponseEntity<Map<String, Object>> saveMemoFont(@RequestBody Map<String, String> body,
                                                             Principal principal) {
         userService.saveMemoFont(principal.getName(), body.get("font"));
+        logger.info("[Account] action=memo-font value={} by={}", AuthUtil.logSafe(body.get("font")), AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         return ResponseEntity.ok(res);
@@ -222,6 +242,9 @@ public class AccountController {
     public ResponseEntity<Map<String, Object>> saveMemo(@RequestBody Map<String, String> body,
                                                         Principal principal) {
         LocalDateTime updatedAt = userService.saveMemo(principal.getName(), body.get("memo"));
+        // 자동 저장이 입력을 멈출 때마다 부르므로 DEBUG. 메모 본문은 남기지 않는다(길이만)
+        String memo = body.get("memo");
+        logger.debug("[Account] action=memo-save length={} by={}", memo == null ? 0 : memo.length(), AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         res.put("memoUpdatedAt", updatedAt);
@@ -232,6 +255,7 @@ public class AccountController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> clearMemo(Principal principal) {
         userService.clearMemo(principal.getName());
+        logger.info("[Account] action=memo-clear by={}", AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         return ResponseEntity.ok(res);
@@ -273,6 +297,7 @@ public class AccountController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> memoHistoryRestore(@PathVariable Long id, Principal principal) {
         UserService.RestoredMemo restored = userService.restoreMemo(principal.getName(), id);
+        logger.info("[Account] action=memo-restore historyId={} by={}", id, AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         res.put("memo", restored.memo());

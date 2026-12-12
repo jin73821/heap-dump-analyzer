@@ -65,6 +65,86 @@
     };
 
     /**
+     * EventSource 처럼 헤더를 못 붙이는 GET 에 CSRF 토큰을 쿼리로 싣는다(보안 조치 S1-003, 2026-12-12).
+     * 서버(SecurityConfig.STATE_CHANGING_GET_PATHS)는 열기만 해도 작업이 시작되는 SSE 에 토큰을 요구한다.
+     */
+    Common.withCsrfParam = function (url) {
+        var t = Common.csrfToken();
+        if (!t) return url;
+        return url + (String(url).indexOf('?') >= 0 ? '&' : '?') + '_csrf=' + encodeURIComponent(t);
+    };
+
+    /*
+     * 같은 출처로 가는 모든 fetch·XHR 에 CSRF 헤더 자동 부착 (보안 조치 S1-004·S1-008, 2026-12-12 — FRONTEND.md 함정 102).
+     *
+     * 종전엔 /api/** 대부분이 CSRF 면제라 페이지 코드가 fetch/XHR 를 토큰 없이 불렀다(직접 fetch 80여 곳·업로드 XHR 5곳).
+     * 서버가 면제를 없애면서 호출부를 하나씩 고치는 대신 여기서 한 번에 붙인다.
+     *  - 이미 같은 이름의 헤더가 있으면 건드리지 않는다(Common.fetchJSON·memo.js 등은 스스로 붙인다).
+     *  - 다른 출처로는 절대 붙이지 않는다 — 토큰이 밖으로 새면 안 된다.
+     *  - GET 에도 붙인다. 서버는 상태를 바꾸는 GET(분석 시작 SSE 등)에도 토큰을 요구하고, 그 밖의 GET 에는 무해하다.
+     * banner.html 이 이 파일을 싣는다. 배너 없는 화면(login.html)은 호출부가 직접 헤더를 붙인다.
+     */
+    function sameOrigin(url) {
+        try {
+            return new URL(String(url), global.location.href).origin === global.location.origin;
+        } catch (e) {
+            ignored('sameOrigin — URL 해석 불가, 토큰을 붙이지 않음', e);
+            return false;
+        }
+    }
+
+    if (typeof global.fetch === 'function' && !global.fetch.__csrfWrapped) {
+        var nativeFetch = global.fetch;
+        var csrfFetch = function (input, init) {
+            try {
+                var token = Common.csrfToken();
+                var isRequest = typeof global.Request === 'function' && input instanceof global.Request;
+                var url = isRequest ? input.url : input;
+                if (token && sameOrigin(url)) {
+                    var name = Common.csrfHeaderName();
+                    var h = new Headers((init && init.headers) || (isRequest ? input.headers : undefined) || {});
+                    if (!h.has(name)) {
+                        h.set(name, token);
+                        init = Object.assign({}, init || {}, { headers: h });
+                    }
+                }
+            } catch (e) {
+                ignored('fetch CSRF 헤더 부착', e);
+            }
+            return nativeFetch.call(global, input, init);
+        };
+        csrfFetch.__csrfWrapped = true;
+        global.fetch = csrfFetch;
+    }
+
+    if (typeof global.XMLHttpRequest === 'function' && !global.XMLHttpRequest.prototype.__csrfWrapped) {
+        var xp = global.XMLHttpRequest.prototype;
+        var nativeOpen = xp.open, nativeSetHeader = xp.setRequestHeader, nativeSend = xp.send;
+        xp.open = function (method, url) {
+            this.__csrfUrl = url;
+            this.__csrfHeaderSet = false;
+            return nativeOpen.apply(this, arguments);
+        };
+        xp.setRequestHeader = function (name) {
+            if (String(name).toLowerCase() === String(Common.csrfHeaderName()).toLowerCase()) this.__csrfHeaderSet = true;
+            return nativeSetHeader.apply(this, arguments);
+        };
+        xp.send = function () {
+            try {
+                var token = Common.csrfToken();
+                if (token && !this.__csrfHeaderSet && this.__csrfUrl != null && sameOrigin(this.__csrfUrl)) {
+                    nativeSetHeader.call(this, Common.csrfHeaderName(), token);
+                    this.__csrfHeaderSet = true;
+                }
+            } catch (e) {
+                ignored('XHR CSRF 헤더 부착', e);
+            }
+            return nativeSend.apply(this, arguments);
+        };
+        xp.__csrfWrapped = true;
+    }
+
+    /**
      * fetch 옵션에 CSRF 헤더 자동 부착.
      * @example Common.fetchJSON('/api/x', { method: 'POST', body: '...' })
      */

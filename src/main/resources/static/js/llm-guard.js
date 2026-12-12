@@ -7,6 +7,12 @@
  *   LlmGuard.attachBadge(el, og)      채팅 말풍선 아래 "개인정보로 보이는 n건을 가렸습니다" 배지
  *   LlmGuard.noteOutput(respOrGuard)  JSON AI 결과의 outputGuard 안내 토스트(자체 스타일)
  *
+ *   ── 중요정보 입력 금지 안내 (2026-12-08) ── AI Chat·분석 결과 플로팅 채팅이 같이 쓴다
+ *   LlmGuard.usageNotice()            안내 요소(div.lgu-notice). 문구는 이 파일 한 곳에만 둔다
+ *   LlmGuard.isOtherDay(lastAt)       마지막 기록 시각이 오늘과 다른 날인가(읽을 수 없으면 false)
+ *   LlmGuard.todayLabel()             구분선에 쓰는 오늘 날짜 "2026년 12월 8일"
+ *   LlmGuard.dayKey(v)                "YYYY-MM-DD"(로컬 시각, 읽을 수 없으면 '')
+ *
  * CSS 는 /css/llm-guard.css — analyze·compare 는 common.css 를 싣지 않으므로 이 모듈은 홀로 완결된다.
  * 서버가 이미 가린 값만 다루며, 원문은 이 모듈로 들어오지 않는다.
  * ────────────────────────────────────────────────────────────── */
@@ -157,11 +163,57 @@
         return true;
     }
 
+    /* ── 중요정보 입력 금지 안내 (2026-12-08) ─────────────────────────
+     * 사내 점검 요구: AI 서비스를 쓸 때 개인신용정보 등 중요정보를 입력하지 않도록 이용자에게 알린다.
+     * 채팅을 열 때(대화를 불러올 때·새 대화) 환영 문구처럼 맨 아래에 붙고, 마지막 기록이 다른 날이면
+     * 화면이 그 앞에 오늘 날짜 구분선을 긋는다. 화면 전용 요소라 대화 기록(LLM 에 보내는 messages)·DB 에 들어가지 않는다.
+     */
+    var INFO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+        + 'stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="11" x2="12" y2="16"/>'
+        + '<line x1="12" y1="7.5" x2="12.01" y2="7.5"/></svg>';
+    var NOTICE_TITLE = '개인신용정보 등 중요정보는 입력하지 마세요.';
+    var NOTICE_BODY = '주민등록번호·계좌번호·카드번호 같은 개인신용정보와 고객정보, 비밀번호를 질문이나 첨부 파일에 넣지 마세요. '
+        + '대화 내용은 기록됩니다.';
+
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+    function toDate(v) {
+        if (v == null || v === '') return null;
+        var d = v instanceof Date ? v : new Date(v);
+        return isNaN(d.getTime()) ? null : d;
+    }
+    function dayKey(v) {
+        var d = toDate(v);
+        return d ? d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) : '';
+    }
+    function isOtherDay(lastAt) {
+        var k = dayKey(lastAt);
+        return !!k && k !== dayKey(new Date());
+    }
+    function todayLabel() {
+        var n = new Date();
+        return n.getFullYear() + '년 ' + (n.getMonth() + 1) + '월 ' + n.getDate() + '일';
+    }
+    function usageNotice() {
+        var el = document.createElement('div');
+        el.className = 'lgu-notice';
+        el.setAttribute('role', 'note');
+        el.setAttribute('data-lgu-notice', '');
+        el.innerHTML = '<span class="lgu-notice-icon">' + INFO + '</span>'
+            + '<span class="lgu-notice-text"><strong></strong><span></span></span>';
+        el.querySelector('strong').textContent = NOTICE_TITLE;
+        el.querySelector('.lgu-notice-text > span').textContent = NOTICE_BODY;
+        return el;
+    }
+
     window.LlmGuard = {
         isGuardCode: isGuardCode,
         confirmInput: confirmInput,
         isOpen: isOpen,
         attachBadge: attachBadge,
-        noteOutput: noteOutput
+        noteOutput: noteOutput,
+        usageNotice: usageNotice,
+        isOtherDay: isOtherDay,
+        todayLabel: todayLabel,
+        dayKey: dayKey
     };
 })();

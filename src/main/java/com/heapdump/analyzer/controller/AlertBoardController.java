@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.servlet.view.FragmentsRendering;
 
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -69,6 +70,8 @@ public class AlertBoardController {
         model.addAttribute("kpi", b.kpi);
         model.addAttribute("rows", b.rows);
         model.addAttribute("alerts", b.alerts);
+        // 처리함 날짜 묶음(오늘·어제·이전) — 요청 시점 날짜로 묶는다(수집 스냅샷은 자정을 넘겨 캐시될 수 있다)
+        model.addAttribute("alertGroups", AlertBoardService.groupByDay(b.alerts, LocalDate.now()));
         model.addAttribute("unackedCount", b.unackedCount);
         model.addAttribute("deletedCount", b.deletedCount);
     }

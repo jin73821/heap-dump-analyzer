@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 
@@ -32,4 +33,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update User u set u.passwordFailCount = 0 where u.id = :id")
     int resetPasswordFailCount(@Param("id") Long id);
+
+    /**
+     * OTP seed 재봉인 — 읽은 값이 그대로일 때만 바꾼다(compare-and-set). 기동 직후 그 사용자가 OTP 를 다시 등록해도
+     * 새 값을 옛 값의 재봉인으로 덮지 않는다(보안 조치 H6, SecretRekeyService).
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update User u set u.otpSecret = :next where u.id = :id and u.otpSecret = :prev")
+    int replaceOtpSecret(@Param("id") Long id, @Param("prev") String prev, @Param("next") String next);
 }

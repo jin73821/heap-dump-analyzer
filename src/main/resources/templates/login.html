@@ -301,9 +301,14 @@ function submitSignup() {
 
     btn.disabled = true;
     btn.textContent = '신청 중…';
+    // CSRF 보호 대상이다(보안 조치 S1-004) — 이 화면은 common.js 를 싣지 않아 토큰을 직접 붙인다
+    var csrfMeta = document.querySelector('meta[name="_csrf"]');
+    var csrfHeaderMeta = document.querySelector('meta[name="_csrf_header"]');
+    var signupHeaders = { 'Content-Type': 'application/json' };
+    if (csrfMeta && csrfHeaderMeta) signupHeaders[csrfHeaderMeta.content] = csrfMeta.content;
     fetch('/api/account-requests', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: signupHeaders,
         body: JSON.stringify({
             username: username,
             password: password,

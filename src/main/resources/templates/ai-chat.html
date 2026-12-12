@@ -6,7 +6,7 @@
     <meta name="_csrf" th:content="${_csrf.token}">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="stylesheet" href="/css/common.css?v=2026-09-20">
-    <link rel="stylesheet" href="/css/llm-guard.css?v=2026-11-26">
+    <link rel="stylesheet" href="/css/llm-guard.css?v=2026-12-08">
     <title>AI Chat — Heap Dump Analyzer</title>
     <style>
         body { overflow: hidden; }  /* AI Chat 페이지 전용 */
@@ -313,7 +313,7 @@
 </div>
 
 <!-- 민감정보 확인 창·출력 가림 배지 (window.LlmGuard) -->
-<script src="/js/llm-guard.js?v=2026-11-26"></script>
+<script src="/js/llm-guard.js?v=2026-12-08"></script>
 <script>
 var _sessions = [];
 var _activeSessionId = null;
@@ -669,16 +669,18 @@ function loadMessages(sessionId) {
             div.className = 'chat-msg chat-msg-welcome';
             div.innerHTML = '<strong>AI Chat</strong><br>질문을 입력하여 대화를 시작하세요.';
             container.appendChild(div);
+            appendUsageNotice(null);
         } else {
             var lastDate = '';
             messages.forEach(function(m) {
                 var dateStr = extractDate(m.createdAt);
                 if (dateStr && dateStr !== lastDate) {
-                    appendDateSep(dateStr);
+                    appendDateSep(dateStr, dayKeyOf(m.createdAt));
                     lastDate = dateStr;
                 }
                 appendMsg(m.role, m.content, m.createdAt);
             });
+            appendUsageNotice(messages[messages.length - 1].createdAt);
         }
         container.scrollTop = container.scrollHeight;
     });
@@ -818,13 +820,33 @@ function appendChatError(msg) {
     container.scrollTop = container.scrollHeight;
 }
 
-function appendDateSep(dateStr) {
+/** 날짜 구분선. day 는 "YYYY-MM-DD" — 같은 날 구분선을 또 긋지 않도록 _send 가 표시 글자 대신 이 값을 비교한다. */
+function appendDateSep(dateStr, day) {
     var container = document.getElementById('chatMessages');
     var sep = document.createElement('div');
     sep.className = 'chat-date-sep';
+    sep.setAttribute('data-day', day || '');
     sep.innerHTML = '<span class="chat-date-label">' + escHtml(dateStr) + '</span>';
     container.appendChild(sep);
     return sep;
+}
+
+function dayKeyOf(dt) {
+    var d = dt ? new Date(dt) : null;
+    if (!d || isNaN(d.getTime())) return '';
+    var m = d.getMonth() + 1, day = d.getDate();
+    return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+}
+
+/**
+ * 중요정보 입력 금지 안내(LlmGuard.usageNotice, 2026-12-08). 대화를 열 때마다 맨 아래에 붙는다.
+ * 마지막 기록(lastAt)이 오늘과 다른 날이면 오늘 날짜 구분선을 먼저 긋는다 — 같은 날이면 안내만.
+ * 화면 전용이라 _messages(LLM 에 보내는 대화)·DB 에 넣지 않는다.
+ */
+function appendUsageNotice(lastAt) {
+    if (!window.LlmGuard || typeof LlmGuard.usageNotice !== 'function') return;
+    if (LlmGuard.isOtherDay(lastAt)) appendDateSep(LlmGuard.todayLabel(), LlmGuard.dayKey(new Date()));
+    document.getElementById('chatMessages').appendChild(LlmGuard.usageNotice());
 }
 
 function extractDate(dt) {
@@ -870,10 +892,11 @@ function sendMessage() {
  */
 function _send(text, currentAttachments, ack) {
     var now = new Date().toISOString();
-    var todayDate = extractDate(now);
-    var dateSeps = document.getElementById('chatMessages').querySelectorAll('.chat-date-label');
-    var lastDateText = dateSeps.length ? dateSeps[dateSeps.length - 1].textContent : '';
-    var sepNode = (todayDate && todayDate !== lastDateText) ? appendDateSep(todayDate) : null;
+    // 마지막 구분선이 오늘이면 긋지 않는다. 표시 글자('오늘' / 안내 앞 구분선의 '2026년 12월 8일')가 달라도 같은 날이므로 날짜 키로 비교한다.
+    var todayKey = dayKeyOf(now);
+    var dateSeps = document.getElementById('chatMessages').querySelectorAll('.chat-date-sep');
+    var lastDay = dateSeps.length ? dateSeps[dateSeps.length - 1].getAttribute('data-day') : '';
+    var sepNode = (todayKey && todayKey !== lastDay) ? appendDateSep(extractDate(now), todayKey) : null;
 
     _messages.push({ role: 'user', content: text });
     var userWrapper = appendMsg('user', text, now, currentAttachments);

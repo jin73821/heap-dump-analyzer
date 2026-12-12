@@ -1,9 +1,14 @@
 package com.heapdump.analyzer.config;
 
 import com.heapdump.analyzer.service.CustomUserDetailsService;
+import com.heapdump.analyzer.service.LoginHistoryRecorder;
 import com.heapdump.analyzer.service.PasswordPolicyConfigService;
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
@@ -14,12 +19,19 @@ import org.springframework.security.authentication.InternalAuthenticationService
 import org.springframework.security.authentication.LockedException;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.csrf.InvalidCsrfTokenException;
+import org.springframework.security.web.csrf.MissingCsrfTokenException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.DispatcherTypeRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 @Configuration
 @EnableMethodSecurity
@@ -39,6 +51,31 @@ public class SecurityConfig {
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
+    }
+
+    /**
+     * 열기만 해도 상태가 바뀌는 GET — CSRF 토큰을 요구한다(보안 조치 S1-003). Spring MVC 는 GET 매핑으로 HEAD 도 처리하므로 HEAD 도 넣는다.
+     * 경로를 바꾸거나 새로 만들면 여기와 화면 호출부(EventSource 는 {@code Common.withCsrfParam}) 를 함께 고칠 것.
+     */
+    static final String[] STATE_CHANGING_GET_PATHS = {
+            "/analyze/progress/*",                // 힙 덤프 분석 시작(SSE) — 진행 화면 진입 = 분석 시작
+            "/core-dump/analyze-progress/*",      // 코어 덤프 gdb 분석 시작(SSE)
+            "/api/servers/*/transfer/stream",     // 원격 서버에서 파일 전송 시작(SSE, scp)
+            "/api/class-instances/*",             // MAT 단독 쿼리 + 결과 캐시 저장(SSE)
+            "/api/classloader-classes/*",
+            "/api/dominator-refs/*",              // …/status/{f} 폴링은 두 단계라 걸리지 않는다
+    };
+
+    static final RequestMatcher CSRF_REQUIRED = new OrRequestMatcher(
+            CsrfFilter.DEFAULT_CSRF_MATCHER, stateChangingGetMatcher());
+
+    private static RequestMatcher stateChangingGetMatcher() {
+        List<RequestMatcher> ms = new ArrayList<>();
+        for (String p : STATE_CHANGING_GET_PATHS) {
+            ms.add(PathPatternRequestMatcher.pathPattern(HttpMethod.GET, p));
+            ms.add(PathPatternRequestMatcher.pathPattern(HttpMethod.HEAD, p));
+        }
+        return new OrRequestMatcher(ms);
     }
 
     @Bean
@@ -79,10 +116,22 @@ public class SecurityConfig {
                     "/api/llm/ratelimit"
                 ).hasRole("ADMIN")
                 // RAG 설정 mutation 은 위 /api/settings/** 패턴에 이미 포함됨
-                // 서버 스캔 주기 / SSH local user 변경 (Servers Settings 영역)
+                // 서버 스캔 주기 / SSH local user / scp 임시 디렉터리 변경 (Servers Settings 영역)
+                // scp-temp-dir 은 같은 묶음인데 빠져 있어 USER 가 바꿀 수 있었다(보안 조치 S1-002, 2026-12-12)
                 .requestMatchers(HttpMethod.POST,
                     "/api/servers/scan-interval",
-                    "/api/servers/ssh-local-user"
+                    "/api/servers/ssh-local-user",
+                    "/api/servers/scp-temp-dir"
+                ).hasRole("ADMIN")
+                // MAT -Xmx/-Xms 변경 — MemoryAnalyzer.ini 를 고쳐 모든 분석에 영향을 준다(S1-002). GET(조회)은 USER 허용
+                .requestMatchers(HttpMethod.POST, "/api/mat/heap").hasRole("ADMIN")
+                // RAG 코퍼스 내보내기·지식 문서 본문 — 사내 코퍼스가 통째로 나가는 GET 이다(S1-002).
+                // POST 만 묶는 /api/settings/** 규칙에 걸리지 않아 USER 에게 열려 있었다. 메서드를 정하지 않아 HEAD 도 막는다.
+                // 목록(…/docs)은 본문이 없어 읽기 전용 화면용으로 USER 에게 둔다.
+                .requestMatchers(
+                    "/api/settings/rag/learning/export",
+                    "/api/settings/rag/knowledge/export",
+                    "/api/settings/rag/knowledge/docs/*"
                 ).hasRole("ADMIN")
 
                 // 본인 자기서비스 — 완전 인증된 모든 사용자 (PRE_AUTH 부분 인증 차단)
@@ -136,39 +185,7 @@ public class SecurityConfig {
                 .defaultAuthenticationEntryPointFor(
                     new org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint("/login"),
                     req -> !req.getRequestURI().startsWith("/api/"))
-                .accessDeniedHandler((req, res, ex) -> {
-                // 인증은 됐지만 거부된 API 요청도 HTML 이 아닌 JSON 으로 (호출자가 분기 가능하도록)
-                if (req.getRequestURI().startsWith("/api/")) {
-                    boolean csrf = ex instanceof org.springframework.security.web.csrf.MissingCsrfTokenException
-                                || ex instanceof org.springframework.security.web.csrf.InvalidCsrfTokenException;
-                    if (csrf) {
-                        // CSRF 토큰 소실/불일치 = 세션이 교체됐다는 신호 → 재로그인 유도
-                        writeApiError(res, HttpServletResponse.SC_UNAUTHORIZED,
-                                "SESSION_EXPIRED", "로그인 세션이 만료되었습니다. 다시 로그인해 주세요.");
-                    } else {
-                        writeApiError(res, HttpServletResponse.SC_FORBIDDEN,
-                                "FORBIDDEN", "이 작업을 수행할 권한이 없습니다.");
-                    }
-                    return;
-                }
-                Authentication a = SecurityContextHolder.getContext().getAuthentication();
-                if (a != null) {
-                    boolean preAuth = a.getAuthorities().stream()
-                            .anyMatch(g -> TwoFactorAuthenticationSuccessHandler.ROLE_PRE_AUTH.equals(g.getAuthority()));
-                    if (preAuth) {
-                        res.sendRedirect("/login/otp");
-                        return;
-                    }
-                    // 비밀번호 만료(ROLE_PWD_EXPIRED) 부분 인증 → 강제 변경 페이지로 유도
-                    boolean pwdExpired = a.getAuthorities().stream()
-                            .anyMatch(g -> PasswordPolicyConfigService.ROLE_PWD_EXPIRED.equals(g.getAuthority()));
-                    if (pwdExpired) {
-                        res.sendRedirect("/login/password");
-                        return;
-                    }
-                }
-                res.sendError(HttpServletResponse.SC_FORBIDDEN); // 기존 기본 403 동작 보존 (CSRF 거부 포함)
-            }))
+                .accessDeniedHandler(SecurityConfig::onAccessDenied))
             .logout(logout -> logout
                 .logoutUrl("/logout")
                 .logoutSuccessUrl("/login?logout=true")
@@ -177,33 +194,25 @@ public class SecurityConfig {
             .headers(headers -> headers
                 .frameOptions(frame -> frame.sameOrigin())
             )
+            /*
+             * CSRF — 모든 경로의 상태 변경 메서드(POST·PUT·DELETE·PATCH)를 보호한다 (보안 조치 S1-004·S1-008, 2026-12-12).
+             *
+             * 종전엔 ADMIN 변경 API 와 /api/account/** 를 뺀 나머지 /api/** 를 면제했다. 면제 판정은 getRequestURI()(디코딩 전 원문)
+             * 접두사 비교였고 인가는 디코딩한 경로로 비교해, /api/%73ettings/… 처럼 인코딩하면 인가는 ADMIN 규칙에 걸리면서 CSRF 는
+             * 면제로 빠졌다(S1-008). 면제 자체를 없애 경로 표기와 무관하게 만들었다. 화면 쪽은 common.js 가 같은 출처로 가는 모든
+             * fetch·XHR 에 토큰 헤더를 붙인다(FRONTEND.md 함정 102).
+             *
+             * 열기만 해도 작업이 시작되는 GET(분석 시작 SSE·원격 전송·MAT 단독 쿼리)도 토큰을 요구한다(S1-003). SameSite=Lax 쿠키는
+             * 다른 사이트의 최상위 이동(링크)에 실리므로 GET 이라도 막아야 한다. EventSource 는 헤더를 못 붙여 _csrf 쿼리로 보낸다.
+             */
             .csrf(csrf -> csrf
+                .requireCsrfProtectionMatcher(CSRF_REQUIRED)
                 // ERROR 디스패치는 원래 요청의 메서드(POST 포함)를 물려받는데 세션(=토큰 저장소)이 없다 —
                 // 면제하지 않으면 오류 페이지 렌더가 CSRF 거부(403)로 바뀐다
                 .ignoringRequestMatchers(new DispatcherTypeRequestMatcher(DispatcherType.ERROR))
-                .ignoringRequestMatchers(request -> {
-                    String uri = request.getRequestURI();
-                    // ── CSRF 보호 유지 (면제하지 않음) ──
-                    // 1) /api/admin/** — ADMIN 페이지 전용 영역
-                    if (uri.startsWith("/api/admin/")) return false;
-                    // 2) ADMIN-only mutation (authorizeHttpRequests 의 hasRole("ADMIN") 매처와 1:1 매칭)
-                    if (uri.startsWith("/api/settings/")) return false;
-                    if (uri.equals("/api/llm/enabled")
-                        || uri.equals("/api/llm/config")
-                        || uri.equals("/api/llm/apikey")
-                        || uri.equals("/api/llm/test-connection")
-                        || uri.equals("/api/llm/chat-prompt")
-                        || uri.equals("/api/llm/chat-restore-mode")
-                        || uri.equals("/api/llm/file-attach")
-                        || uri.equals("/api/llm/ratelimit")) return false;
-                    if (uri.equals("/api/servers/scan-interval")
-                        || uri.equals("/api/servers/ssh-local-user")) return false;
-                    // 3) 본인 자기서비스 — CSRF 보호 유지 (비밀번호/메모 변경은 민감)
-                    if (uri.startsWith("/api/account/")) return false;
-                    // ── 나머지 /api/** 경로는 CSRF 면제 (일반 사용자 액션) ──
-                    return uri.startsWith("/api/");
-                })
-            );
+            )
+            // 인증 전 multipart 파싱 차단(S1-010) — CsrfFilter 의 getParameter("_csrf") 가 본문을 파싱하기 전에 거른다
+            .addFilterBefore(new MultipartGuardFilter(), CsrfFilter.class);
 
         return http.build();
     }
@@ -213,7 +222,65 @@ public class SecurityConfig {
      * code 는 클라이언트 분기용(SESSION_EXPIRED 면 재로그인 유도), error 는 그대로 노출 가능한 한국어 메시지.
      * 값에 따옴표/역슬래시가 없는 상수만 전달하므로 별도 escape 없이 조립한다.
      */
-    private static void writeApiError(HttpServletResponse res, int status, String code, String message) {
+    /** 화면 요청의 CSRF 실패를 보내는 곳 — 로그인 화면이 {@code error=expired} 로 "세션이 만료됐습니다" 를 띄운다(함정 99). */
+    static final String CSRF_EXPIRED_REDIRECT = "/login?error=expired";
+
+    /**
+     * 인가 거부 처리 — CsrfFilter 의 CSRF 실패도 여기로 온다(익명 포함). 순서가 의미를 가진다:
+     * ① {@code /api/**} → JSON ② 세션이 살아 있는 OTP·비밀번호 만료 단계 → 그 화면(새 토큰을 받는다)
+     * ③ <b>화면 요청의 CSRF 실패 → 로그인 화면 + 로그</b> ④ 그 외 403.
+     *
+     * <p>③ 은 2026-12-10 에 생겼다. 로그인 화면을 세션 유효 시간(3h)보다 오래 열어 두고 제출하면 세션에 있던 토큰이 사라져
+     * {@code POST /login} 이 CSRF 로 거부되는데, 종전엔 ④ 의 {@code sendError(403)} 로 끝나 오류 템플릿이 없는 Boot 기본
+     * Whitelabel 화면이 나왔고 애플리케이션 로그에도 남지 않았다(접근 로그에만 403).
+     */
+    static void onAccessDenied(HttpServletRequest req, HttpServletResponse res, AccessDeniedException ex) throws IOException {
+        boolean csrf = ex instanceof MissingCsrfTokenException || ex instanceof InvalidCsrfTokenException;
+        // 인증은 됐지만 거부된 API 요청도 HTML 이 아닌 JSON 으로 (호출자가 분기 가능하도록)
+        if (req.getRequestURI().startsWith("/api/")) {
+            if (csrf) {
+                // CSRF 토큰 소실/불일치 = 세션이 교체됐다는 신호 → 재로그인 유도
+                writeApiError(res, HttpServletResponse.SC_UNAUTHORIZED,
+                        "SESSION_EXPIRED", "로그인 세션이 만료되었습니다. 다시 로그인해 주세요.");
+            } else {
+                writeApiError(res, HttpServletResponse.SC_FORBIDDEN,
+                        "FORBIDDEN", "이 작업을 수행할 권한이 없습니다.");
+            }
+            return;
+        }
+        Authentication a = SecurityContextHolder.getContext().getAuthentication();
+        if (a != null) {
+            boolean preAuth = a.getAuthorities().stream()
+                    .anyMatch(g -> TwoFactorAuthenticationSuccessHandler.ROLE_PRE_AUTH.equals(g.getAuthority()));
+            if (preAuth) {
+                res.sendRedirect("/login/otp");
+                return;
+            }
+            // 비밀번호 만료(ROLE_PWD_EXPIRED) 부분 인증 → 강제 변경 페이지로 유도
+            boolean pwdExpired = a.getAuthorities().stream()
+                    .anyMatch(g -> PasswordPolicyConfigService.ROLE_PWD_EXPIRED.equals(g.getAuthority()));
+            if (pwdExpired) {
+                res.sendRedirect("/login/password");
+                return;
+            }
+        }
+        if (csrf) {
+            logger.info("[Security] action=csrf-denied path={} method={} reason={} session={} ip={} -> {}",
+                    req.getRequestURI(), req.getMethod(), ex.getClass().getSimpleName(), sessionState(req),
+                    LoginHistoryRecorder.extractIp(req), CSRF_EXPIRED_REDIRECT);
+            res.sendRedirect(CSRF_EXPIRED_REDIRECT);
+            return;
+        }
+        res.sendError(HttpServletResponse.SC_FORBIDDEN); // 기존 기본 403 동작 보존
+    }
+
+    /** 로그용 — 쿠키로 온 세션이 없으면 none, 있는데 저장소에 없으면(만료·정리됨) expired. */
+    static String sessionState(HttpServletRequest req) {
+        if (req.getRequestedSessionId() == null) return "none";
+        return req.isRequestedSessionIdValid() ? "valid" : "expired";
+    }
+
+    static void writeApiError(HttpServletResponse res, int status, String code, String message) {
         try {
             res.setStatus(status);
             res.setContentType("application/json;charset=UTF-8");

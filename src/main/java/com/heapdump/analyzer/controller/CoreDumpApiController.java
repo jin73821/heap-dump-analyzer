@@ -275,7 +275,8 @@ public class CoreDumpApiController {
     public ResponseEntity<Map<String, Object>> getSourceCode(
             @PathVariable String filename,
             @RequestParam String location,
-            @RequestParam(defaultValue = "8") int context) {
+            @RequestParam(defaultValue = "8") int context,
+            Principal principal) {
         String safe;
         try {
             safe = analyzerService.validateCoreDumpFilename(filename);
@@ -285,7 +286,9 @@ public class CoreDumpApiController {
         if (!analyzerService.existsAnalysis(safe)) {
             return ResponseEntity.notFound().build();
         }
-        Map<String, Object> result = analyzerService.readSourceContext(location, context);
+        // 경로·확장자·디렉토리·크기·context 상한 검사는 서비스가 한다(보안 조사 S1-007)
+        String who = principal != null ? principal.getName() : "unknown";
+        Map<String, Object> result = analyzerService.readSourceContext(safe, location, context, who);
         return ResponseEntity.ok(result);
     }
 

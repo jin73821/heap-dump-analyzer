@@ -53,7 +53,8 @@ class AdminUsersLastLoginTest {
         Mockito.when(users.findAll()).thenReturn(List.of(user(1, "alice"), user(2, "bob"), user(3, "carol")));
         mvc = MockMvcBuilders.standaloneSetup(new AdminController(users, history, Mockito.mock(JdbcTemplate.class),
                 Mockito.mock(PasswordPolicyConfigService.class), Mockito.mock(TwoFactorConfigService.class),
-                Mockito.mock(AccountLockPolicyConfigService.class))).build();
+                Mockito.mock(AccountLockPolicyConfigService.class),
+                Mockito.mock(com.heapdump.analyzer.service.ClientIpConfigService.class))).build();
     }
 
     @Test

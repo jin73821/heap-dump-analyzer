@@ -70,6 +70,7 @@ HotSpot 계열 JVM 의 `jstack` · `kill -3` · `jcmd Thread.print` 출력을 �
   - 화면: 스냅샷으로 이동(줄 = 스냅샷 `firstLine`, 이어 붙인 분석이면 그 스냅샷이 나온 구성 파일로 바꿔 연다) · 줄 번호 이동 · 다음 찾기(`<mark>` 표시) · 구성 파일 고르기(묶음일 때만) · 원본 다운로드. 줄 번호 칸은 가로 스크롤에도 고정, 스레드 머리 줄은 굵게, `Full thread dump` 줄은 옅은 파랑, `Thread.State` 값은 상태 색, 잘린 줄 끝에 '… (잘림)'.
   - 끝에 가까이 스크롤하면 다음 쪽을 이어 읽고(앞쪽은 '앞쪽 더 보기' 버튼 — 위로 당겨 읽으면 화면이 튄다), 화면에는 최대 4,000줄만 두고 넘치면 반대쪽을 떼며 스크롤 위치를 지킨다. 원문은 `esc()` 를 거쳐 넣는다(덤프의 `<0x…>` 가 마크업이 되지 않게).
   - 감사 로그: 파일을 처음 여는 쪽(`from=1`)만 `[ThreadDump] action=raw-view file= member= by=` INFO, 이어 읽기·찾기는 DEBUG.
+- **리포트 확대·축소 · 원문 도구줄 크기(2026-12-06):** 리포트 도구줄 `#thdReportZoom`([−] 배율 [+]) — `ZOOM_STEPS`(50~200%, 브라우저 확대 단계) 로 움직이고 가운데 배율 = 100% 되돌리기. HTML 미리보기의 `.report` 에 CSS `zoom` 을 걸고, 리포트 iframe `load` 마다 `applyReportZoom()` 으로 다시 건다(서버 이름 수정·형식 전환으로 다시 불러와도 유지). PDF 모드는 뷰어 배율을 쓰므로 숨긴다. 원문 도구줄의 셀렉트·입력·버튼은 **한 규칙으로 높이 32px·모서리 6px·12.5px** 이고 입력과 그 버튼은 테두리를 붙인 한 덩어리다 — `.cd-input/.cd-select`(약 35px·8px·13px)와 `.btn-sm`(28px·6px·12px)의 기본값이 달라 따로 두면 다시 갈라진다.
 - 회귀 방어: `ThreadDumpRawViewTest`(실측 픽스처 3종의 스냅샷 `firstLine` 이 원문에서 덤프 시작 줄 · 쪽 나눔·eof · 분석과 같은 정리(CR/CRLF/ANSI/긴 줄/gz) · 크기 상한 · 찾기·시간 상한) · `ThreadDumpRawServiceTest`(묶음 구성 파일만 · 단일 파일 · 쪽 상한 · FILE_MISSING) · `ThreadDumpTemplateSmokeTest`(탭 목록·스피너 배선·이스케이프·전역 함수).
 
 ## 소견 점검 · 고도화 (2026-11-27 v2.7.4)

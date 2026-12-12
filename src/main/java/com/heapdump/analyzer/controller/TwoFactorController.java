@@ -3,6 +3,7 @@ package com.heapdump.analyzer.controller;
 import com.heapdump.analyzer.config.TwoFactorAuthenticationSuccessHandler;
 import com.heapdump.analyzer.service.TwoFactorConfigService;
 import com.heapdump.analyzer.service.TwoFactorService;
+import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.QrCodeUtil;
 import com.heapdump.analyzer.util.TotpUtil;
 import org.slf4j.Logger;
@@ -69,6 +70,8 @@ public class TwoFactorController {
         if (redirect != null) return redirect;
 
         TwoFactorService.OtpVerification v = twoFactorService.verifyOtp(auth.getName(), code, req);
+        // 코드 값은 남기지 않는다 — 결과만(실패 누적·잠금 추적)
+        logger.info("[TwoFactor] action=otp-verify result={} by={}", v.result(), AuthUtil.who(auth));
         switch (v.result()) {
             case SUCCESS:
                 return completeOrFallback(req, res);
@@ -140,6 +143,8 @@ public class TwoFactorController {
             return "redirect:/login/otp/setup";
         }
         TwoFactorService.EnrollResult result = twoFactorService.enroll(auth.getName(), pending, code);
+        // seed·코드는 남기지 않는다 — 결과만
+        logger.info("[TwoFactor] action=otp-setup result={} by={}", result, AuthUtil.who(auth));
         switch (result) {
             case SUCCESS:
                 session.removeAttribute(PENDING_SECRET_ATTR);

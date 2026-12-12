@@ -97,7 +97,13 @@ public class RemoteDumpService {
         this.config = config;
         this.scanIntervalSec = config.getRemoteScanIntervalSec();
         this.sshLocalUser = config.getSshLocalUser();
-        this.scpTempDir = config.getScpTempDir();
+        String cfgTemp = config.getScpTempDir();
+        try {
+            this.scpTempDir = normalizeScpTempDir(cfgTemp);
+        } catch (IllegalArgumentException e) {
+            logger.warn("[RemoteDump] remote.scp.temp-dir 값이 허용 형식이 아님 — /tmp 사용: {}", e.getMessage());
+            this.scpTempDir = "/tmp";
+        }
     }
 
     /** 부팅 시 1회 실행 — 레거시 transfer 로그(remote_filename NULL)를 filename으로 보정. */
@@ -145,9 +151,34 @@ public class RemoteDumpService {
 
     public String getScpTempDir() { return scpTempDir; }
 
+    /**
+     * scp 임시 디렉토리 변경. 값은 {@code runuser -c} 로 넘기는 셸 문자열의 리다이렉트 대상이 되고
+     * {@code application.properties} 에 한 줄로 동기화된다 — {@link #normalizeScpTempDir} 를 통과한 값만 받는다(보안 조사 S1-001).
+     */
     public void setScpTempDir(String dir) {
-        this.scpTempDir = (dir != null && !dir.trim().isEmpty()) ? dir.trim() : "/tmp";
+        this.scpTempDir = normalizeScpTempDir(dir);
         logger.info("[RemoteDump] SCP temp dir changed to '{}'", this.scpTempDir);
+    }
+
+    /** scp 임시 디렉토리 허용 문자 — 절대경로, 셸 메타문자·공백·따옴표·제어문자(줄바꿈) 없음. */
+    private static final java.util.regex.Pattern SCP_TEMP_DIR_ALLOWED =
+            java.util.regex.Pattern.compile("/[A-Za-z0-9._+/-]{0,254}");
+
+    /**
+     * scp 임시 디렉토리 값 검사. 빈 값은 {@code /tmp}. 위반이면 {@link IllegalArgumentException}.
+     * 종전엔 {@code trim()} 만 해서 {@code '} 가 든 경로가 {@link #fetchRemoteLibBundle} 의 {@code > '경로'} 를 깨고
+     * 셸 명령이 됐고, 줄바꿈은 {@code application.properties} 에 임의 줄을 만들었다(S1-001·S1-009).
+     */
+    static String normalizeScpTempDir(String dir) {
+        String d = dir == null ? "" : dir.trim();
+        if (d.isEmpty()) return "/tmp";
+        if (!SCP_TEMP_DIR_ALLOWED.matcher(d).matches()) {
+            throw new IllegalArgumentException("SCP 임시 디렉토리는 영문·숫자와 . _ + - / 만 쓴 절대경로여야 합니다(최대 255자)");
+        }
+        for (String seg : d.split("/")) {
+            if (seg.equals("..")) throw new IllegalArgumentException("SCP 임시 디렉토리에 상위 디렉토리 참조(..)가 있습니다");
+        }
+        return d;
     }
 
     public Map<Long, String> getLastAutoScanErrors() {
@@ -183,8 +214,12 @@ public class RemoteDumpService {
         if (saved.containsKey("scpTempDir")) {
             Object v = saved.get("scpTempDir");
             if (v != null && !String.valueOf(v).trim().isEmpty()) {
-                this.scpTempDir = String.valueOf(v).trim();
-                logger.info("[Settings] Restored scpTempDir='{}'", this.scpTempDir);
+                try {
+                    this.scpTempDir = normalizeScpTempDir(String.valueOf(v));
+                    logger.info("[Settings] Restored scpTempDir='{}'", this.scpTempDir);
+                } catch (IllegalArgumentException e) {
+                    logger.warn("[Settings] settings.json scpTempDir 값이 허용 형식이 아님 — 기존 값 '{}' 유지: {}", this.scpTempDir, e.getMessage());
+                }
             }
         }
         if (saved.containsKey("scanIntervalSec")) {
@@ -202,29 +237,41 @@ public class RemoteDumpService {
     }
 
     /**
-     * SSH 연결 테스트 — 성공/실패 시 서버 상태 DB 업데이트
+     * SSH 연결 테스트 — 성공/실패 시 서버 상태 DB 업데이트 + 결과 로그.
+     * 종전엔 로그가 한 줄도 없었고, 사유를 stderr 에서만 찾아 SFTP 전용 계정처럼 stdout 으로 거절하는 서버는
+     * 화면에 "SSH 연결 실패: " 만 남았다(2026-12-10, 함정 98).
      */
     public Map<String, Object> testConnection(TargetServer server) {
         Map<String, Object> result = new HashMap<>();
+        String target = server.getSshUser() + "@" + server.getHost() + ":" + server.getPort();
         try {
             String[] cmd = buildSshCommand(server, "echo OK && hostname");
             ProcessResult pr = executeCommand(cmd, SSH_TIMEOUT_SEC);
             if (pr.exitCode == 0 && pr.stdout.contains("OK")) {
+                String hostname = pr.stdout.replace("OK", "").trim();
                 result.put("success", true);
-                result.put("hostname", pr.stdout.replace("OK", "").trim());
+                result.put("hostname", hostname);
                 result.put("message", "연결 성공");
                 updateServerStatus(server, "OK", null);
+                logger.info("[RemoteDump] Connection test OK on {} ({}) hostname={}", server.getName(), target, hostname);
             } else {
-                String errMsg = "SSH 연결 실패: " + cleanSshError(pr.stderr);
+                String code = sshFailureCode(pr.stdout, pr.stderr);
+                String reason = sshFailureReason(pr.exitCode, pr.stdout, pr.stderr);
+                String errMsg = "SSH 연결 실패: " + reason;
                 result.put("success", false);
+                result.put("errorCode", code);
                 result.put("message", errMsg);
                 updateServerStatus(server, "FAIL", errMsg);
+                logger.warn("[RemoteDump] Connection test failed on {} ({}): exit={}, code={}, reason={}",
+                        server.getName(), target, pr.exitCode, code, reason);
             }
         } catch (Exception e) {
             String errMsg = "SSH 연결 오류: " + e.getMessage();
             result.put("success", false);
+            result.put("errorCode", "TEST_EXCEPTION");
             result.put("message", errMsg);
             updateServerStatus(server, "FAIL", errMsg);
+            logger.warn("[RemoteDump] Connection test error on {} ({}): {}", server.getName(), target, e.toString());
         }
         return result;
     }
@@ -339,6 +386,8 @@ public class RemoteDumpService {
                               List<Map<String, Object>> files, Set<String> seenPaths,
                               List<Map<String, Object>> pathErrors, ScanAccumulator acc) {
         for (String dumpPath : paths) {
+            // SFTP 전용 계정은 경로와 무관하게 모든 명령이 거절된다 — 남은 경로(최대 30개)마다 접속·경고 로그를 반복하지 않는다
+            if (acc.sftpOnly) break;
             try {
                 Map<String, Object> single = scanner.scan(server, dumpPath);
                 if (single.containsKey("error")) {
@@ -351,6 +400,7 @@ public class RemoteDumpService {
                         acc.firstFatalError = (String) single.get("error");
                         acc.firstFatalCode = (String) single.get("errorCode");
                     }
+                    if (ERR_SFTP_ONLY.equals(single.get("errorCode"))) acc.sftpOnly = true;
                 } else {
                     acc.successCount++;
                     @SuppressWarnings("unchecked")
@@ -386,6 +436,8 @@ public class RemoteDumpService {
         int successCount;
         String firstFatalError;
         String firstFatalCode;
+        /** 한 경로라도 {@link #ERR_SFTP_ONLY} 로 거절되면 true — 이후 경로는 건너뛴다. */
+        boolean sftpOnly;
     }
 
     private Map<String, Object> scanSinglePath(TargetServer server, String dumpPath) throws Exception {
@@ -420,11 +472,10 @@ public class RemoteDumpService {
             logger.warn("[RemoteDump] Dump path not readable on {} (user={}): {}",
                     server.getName(), server.getSshUser(), dumpPath);
         } else if (pr.exitCode != 0) {
-            String errorMsg = cleanSshError(pr.stderr);
-            if (errorMsg.isEmpty()) errorMsg = "원격 명령 실행 실패 (exit " + pr.exitCode + ")";
-            result.put("errorCode", "SSH_ERROR");
+            String errorMsg = sshFailureReason(pr.exitCode, pr.stdout, pr.stderr);
+            result.put("errorCode", sshFailureCode(pr.stdout, pr.stderr));
             result.put("error", "SSH 오류: " + errorMsg);
-            logger.warn("[RemoteDump] SSH error on {} path={}: exit={}, stderr={}",
+            logger.warn("[RemoteDump] SSH error on {} path={}: exit={}, reason={}",
                     server.getName(), dumpPath, pr.exitCode, errorMsg);
         } else {
             String nonFatal = stripBanners(pr.stderr, 5);
@@ -509,11 +560,10 @@ public class RemoteDumpService {
             result.put("error", "원격 GC 로그 경로 읽기 권한이 없습니다: " + gcPath);
             logger.warn("[RemoteDump] GC log path not readable on {} (user={}): {}", server.getName(), server.getSshUser(), gcPath);
         } else if (pr.exitCode != 0) {
-            String errorMsg = cleanSshError(pr.stderr);
-            if (errorMsg.isEmpty()) errorMsg = "원격 명령 실행 실패 (exit " + pr.exitCode + ")";
-            result.put("errorCode", "SSH_ERROR");
+            String errorMsg = sshFailureReason(pr.exitCode, pr.stdout, pr.stderr);
+            result.put("errorCode", sshFailureCode(pr.stdout, pr.stderr));
             result.put("error", "SSH 오류: " + errorMsg);
-            logger.warn("[RemoteDump] SSH error on {} gclog path={}: exit={}, stderr={}", server.getName(), gcPath, pr.exitCode, errorMsg);
+            logger.warn("[RemoteDump] SSH error on {} gclog path={}: exit={}, reason={}", server.getName(), gcPath, pr.exitCode, errorMsg);
         } else {
             String nonFatal = stripBanners(pr.stderr, 5);
             if (!nonFatal.isEmpty()) logger.info("[RemoteDump] find non-fatal stderr on {} gclog path={}: {}", server.getName(), gcPath, nonFatal);
@@ -585,11 +635,10 @@ public class RemoteDumpService {
             logger.warn("[RemoteDump] Core path not readable on {} (user={}): {}",
                     server.getName(), server.getSshUser(), corePath);
         } else if (pr.exitCode != 0) {
-            String errorMsg = cleanSshError(pr.stderr);
-            if (errorMsg.isEmpty()) errorMsg = "원격 명령 실행 실패 (exit " + pr.exitCode + ")";
-            result.put("errorCode", "SSH_ERROR");
+            String errorMsg = sshFailureReason(pr.exitCode, pr.stdout, pr.stderr);
+            result.put("errorCode", sshFailureCode(pr.stdout, pr.stderr));
             result.put("error", "SSH 오류: " + errorMsg);
-            logger.warn("[RemoteDump] SSH core scan error on {} path={}: exit={}, stderr={}",
+            logger.warn("[RemoteDump] SSH core scan error on {} path={}: exit={}, reason={}",
                     server.getName(), corePath, pr.exitCode, errorMsg);
         } else {
             String nonFatal = stripBanners(pr.stderr, 5);
@@ -1092,7 +1141,7 @@ public class RemoteDumpService {
         File tempFile = new File(scpTempDir,
                 "heapdump_libs_" + java.util.UUID.randomUUID().toString().substring(0, 8) + ".tar.gz");
         String localCmd = buildSshCommandString(server, remoteCmd)
-                + " > '" + tempFile.getAbsolutePath() + "'";
+                + " > " + shellSingleQuote(tempFile.getAbsolutePath());
 
         ProcessResult pr = executeCommand(wrapWithLocalUser(localCmd), LIB_TAR_TIMEOUT_SEC);
         // tar 는 일부 파일 소실 시에도 2 를 반환하지만 아카이브 자체는 유효 — gzip 매직으로 실질 판정
@@ -1411,13 +1460,57 @@ public class RemoteDumpService {
     static final String SSH_COMMON_OPTS =
             " -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o BatchMode=yes -o LogLevel=ERROR";
 
-    /** SSH 원격 명령 문자열 조립 (wrapWithLocalUser 이전 단계). 원격 명령은 큰따옴표로 감싸 로컬 셸 해석 방지. */
+    /**
+     * SSH 원격 명령 문자열 조립 (wrapWithLocalUser 이전 단계).
+     *
+     * <p>원격 명령은 로컬 셸({@code bash -c}/{@code runuser -c})에서 <b>작은따옴표</b>로 감싸 글자 그대로 ssh 에 넘긴다.
+     * 종전엔 큰따옴표로 감싸고 {@code "} 만 이스케이프해서, 원격 명령 안의 {@code $(…)}·백틱이 <b>로컬에서</b> 먼저 실행됐다
+     * — 원격 경로 값과 원격 서버가 돌려준 파일명(코어 {@code file} 일괄 호출)이 원격 명령에 들어가므로 주입 경로였다(보안 조사 S1-001).
+     * 지금 원격 명령들은 {@code $}·백틱·{@code \$} 를 쓰지 않아 두 방식에서 ssh 가 받는 문자열이 같다
+     * ({@code RemoteDumpCommandQuotingTest} 가 실제 bash 로 대조한다).
+     *
+     * <p>{@code user@host} 는 따옴표 없이 붙는 자리라 {@link #validateSshTarget} 를 통과한 값만 쓴다. (CLAUDE.md 함정 100)
+     */
     static String buildSshCommandString(TargetServer server, String remoteCommand) {
+        validateSshTarget(server);
         return "ssh"
                 + SSH_COMMON_OPTS
                 + " -p " + server.getPort()
                 + " " + server.getSshUser() + "@" + server.getHost()
-                + " \"" + remoteCommand.replace("\"", "\\\"") + "\"";
+                + " " + shellSingleQuote(remoteCommand);
+    }
+
+    /** 로컬 셸용 작은따옴표 인용 — 안의 {@code '} 는 {@code '\''} 로 끊어 잇는다. 따옴표 안에서는 아무것도 해석되지 않는다. */
+    static String shellSingleQuote(String s) {
+        return "'" + s.replace("'", "'\\''") + "'";
+    }
+
+    // ── SSH 접속 대상 검증 (보안 조사 S1-001, 2026-12-11) ─────────────
+
+    /** 호스트: 영문·숫자로 시작(옵션으로 읽히는 {@code -} 시작 차단), 이후 영문·숫자·{@code . _ : -}. IPv4·IPv6·호스트명. */
+    private static final java.util.regex.Pattern SSH_HOST_ALLOWED =
+            java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,252}");
+    /** 계정: 영문·숫자·{@code _} 로 시작, 이후 영문·숫자·{@code . _ -}, 최대 32자(리눅스 계정명 규칙). */
+    private static final java.util.regex.Pattern SSH_USER_ALLOWED =
+            java.util.regex.Pattern.compile("[A-Za-z0-9_][A-Za-z0-9._-]{0,31}");
+
+    /**
+     * 서버의 host·sshUser·port 검사 — 둘 다 ssh·scp 명령 문자열에 따옴표 없이 {@code user@host} 로 들어간다.
+     * 종전엔 서버 등록·수정이 값을 검사하지 않아 {@code host} 에 {@code ;}·{@code $(…)} 를 넣으면 로컬 셸 명령이 됐다
+     * (USER 권한, 자동 스캔으로도 실행). 등록 시({@code ServerController})와 명령 조립 시(여기) 두 번 검사한다 — DB 에 이미 들어간 값도 막는다.
+     */
+    public static void validateSshTarget(TargetServer server) {
+        String host = server.getHost();
+        if (host == null || !SSH_HOST_ALLOWED.matcher(host).matches()) {
+            throw new IllegalArgumentException("호스트는 영문·숫자로 시작하고 영문·숫자와 . _ : - 만 쓸 수 있습니다");
+        }
+        String user = server.getSshUser();
+        if (user == null || !SSH_USER_ALLOWED.matcher(user).matches()) {
+            throw new IllegalArgumentException("SSH 계정은 영문·숫자·_ 로 시작하고 영문·숫자와 . _ - 만 쓸 수 있습니다(최대 32자)");
+        }
+        if (server.getPort() < 1 || server.getPort() > 65535) {
+            throw new IllegalArgumentException("포트는 1~65535 사이여야 합니다");
+        }
     }
 
     private String[] buildScpCommand(TargetServer server, String remotePath, String localPath) {
@@ -1437,12 +1530,13 @@ public class RemoteDumpService {
      * 생기지 않는다 — 이 메서드도 같은 검사를 다시 돌려 단독 호출 시에도 안전하다.
      */
     static String scpCommandString(TargetServer server, String remotePath, String localPath) {
+        validateSshTarget(server);
         validateRemotePath(remotePath);
         return "scp"
                 + SSH_COMMON_OPTS
                 + " -P " + server.getPort()
                 + " " + server.getSshUser() + "@" + server.getHost() + ":\"" + escapeForRemoteShell(remotePath) + "\""
-                + " '" + localPath.replace("'", "'\\''") + "'";
+                + " " + shellSingleQuote(localPath);
     }
 
     /**
@@ -1541,6 +1635,45 @@ public class RemoteDumpService {
 
     /** {@link #cleanSshError} 결과 상한(자). 넘으면 앞을 잘라 꼬리를 남긴다. */
     static final int ERROR_MSG_MAX = 300;
+
+    /**
+     * sshd 가 SFTP 전용 계정({@code ForceCommand internal-sftp})에 명령 실행이 들어오면 내는 거절 문구의 일부
+     * (OpenSSH session.c — {@code "This service allows sftp connections only."}). <b>stdout</b> 으로 나오고 exit 1 이며
+     * stderr 는 비어 있다(2026-12-10 로컬 sshd 실측, 함정 98).
+     */
+    static final String SFTP_ONLY_MARKER = "allows sftp connections only";
+
+    /** 원격 명령이 SFTP 전용 계정이라 거절됐을 때의 errorCode — 연결 테스트·스캔 응답, 스캔 결과 패널 제목. */
+    static final String ERR_SFTP_ONLY = "SFTP_ONLY";
+
+    static final String SFTP_ONLY_MESSAGE =
+            "SFTP 전용 계정이라 원격 명령을 실행할 수 없습니다 (서버 응답: This service allows sftp connections only.) — "
+            + "연결 테스트·스캔은 원격에서 명령(find 등)을 실행하므로 셸 로그인이 되는 SSH 계정이 필요합니다.";
+
+    static boolean isSftpOnly(String stdout, String stderr) {
+        return containsIgnoreCase(stdout, SFTP_ONLY_MARKER) || containsIgnoreCase(stderr, SFTP_ONLY_MARKER);
+    }
+
+    private static boolean containsIgnoreCase(String s, String needle) {
+        return s != null && s.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    /**
+     * 원격 명령 실패 사유 — stderr 를 먼저 보고, 비어 있으면 <b>stdout</b> 을 본다. sshd 의 SFTP 전용 거절 문구와
+     * nologin 셸의 {@code This account is currently not available.} 은 stdout 으로 나와, stderr 만 보면 사유가 빈 채
+     * 화면·서버 상태·로그에 남는다(함정 98). SFTP 전용이면 원인을 알 수 있는 안내로 바꾼다.
+     */
+    static String sshFailureReason(int exitCode, String stdout, String stderr) {
+        if (isSftpOnly(stdout, stderr)) return SFTP_ONLY_MESSAGE;
+        String reason = cleanSshError(stderr);
+        if (reason.isEmpty()) reason = cleanSshError(stdout);
+        return reason.isEmpty() ? "원격 명령 실행 실패 (exit " + exitCode + ")" : reason;
+    }
+
+    /** {@link #sshFailureReason} 짝 — SFTP 전용이면 {@link #ERR_SFTP_ONLY}, 아니면 {@code SSH_ERROR}. */
+    static String sshFailureCode(String stdout, String stderr) {
+        return isSftpOnly(stdout, stderr) ? ERR_SFTP_ONLY : "SSH_ERROR";
+    }
 
     /** OpenSSH 가 0x80 이상 바이트를 바꾼 8진 이스케이프({@code \200}~{@code \377}). */
     private static final java.util.regex.Pattern SSH_HIGH_OCTAL = java.util.regex.Pattern.compile("\\\\[23][0-7]{2}");

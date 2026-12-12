@@ -4360,6 +4360,18 @@ function showChatWelcome() {
         + '<span style="font-size:11px;color:#6B7280;margin-top:4px;display:inline-block">'
         + '예: "메모리 누수의 근본 원인이 뭔가요?", "JVM 튜닝 방법을 알려주세요"</span>';
     container.appendChild(div);
+    appendChatUsageNotice(null);
+}
+
+/**
+ * 중요정보 입력 금지 안내(LlmGuard.usageNotice, 2026-12-08). 채팅을 열어 대화를 불러오거나 새 대화를 시작할 때 맨 아래에 붙는다.
+ * 마지막 기록(lastAt)이 오늘과 다른 날이면 오늘 날짜 구분선을 먼저 긋는다 — 같은 날이면 안내만.
+ * 화면 전용이라 _aiChatMessages(LLM 에 보내는 대화)·DB 에 넣지 않는다.
+ */
+function appendChatUsageNotice(lastAt) {
+    if (!window.LlmGuard || typeof LlmGuard.usageNotice !== 'function') return;
+    if (LlmGuard.isOtherDay(lastAt)) appendChatDateSep(LlmGuard.todayLabel());
+    getChatContainer().appendChild(LlmGuard.usageNotice());
 }
 
 // ── 이전 대화 복원 ─────────────────────────────────────
@@ -4444,6 +4456,7 @@ function loadChatMessages(sessionId) {
                 _aiChatMessages = [];
                 appendContextResetNotice();
             }
+            appendChatUsageNotice(messages[messages.length - 1].createdAt);
 
             container.scrollTop = container.scrollHeight;
         })
@@ -4484,10 +4497,11 @@ function appendContextResetNotice() {
     container.appendChild(notice);
 }
 
+/** 날짜 구분선 — 가운데 날짜 + 양옆 1px 선(.ai-chat-date-sep, AI Chat 화면의 .chat-date-sep 과 같은 모양). */
 function appendChatDateSep(dateStr) {
     var container = getChatContainer();
     var sep = document.createElement('div');
-    sep.style.cssText = 'text-align:center;font-size:10px;color:#9CA3AF;padding:6px 0;margin:4px 0';
+    sep.className = 'ai-chat-date-sep';
     sep.textContent = dateStr;
     container.appendChild(sep);
 }

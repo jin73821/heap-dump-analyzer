@@ -51,9 +51,14 @@ public class DataSourceConfig {
             // 그대로 넘기면 HikariCP 인증 실패로만 보여 원인을 알 수 없으므로 여기서 차단한다.
             AesEncryptor.Decrypted d = AesEncryptor.decryptIfEncryptedChecked(rawPassword);
             if (!d.healthy()) {
+                // 키를 넣어 이행한 뒤 키 파일 없이 띄우면(기본 키) 새 키로 봉인된 값이 풀리지 않는다 — 원인을 먼저 짚는다(H6)
+                String keyHint = AesEncryptor.isUsingDefaultKey()
+                        ? " HEAP_ANALYZER_ENCRYPTION_KEY 가 없어 내장 기본 키로 기동했습니다 — security/encryption.key 를 읽는 "
+                          + "restart.sh/run.sh(env.sh)로 기동했는지, 그 파일을 앱 실행 계정이 읽을 수 있는지 먼저 확인하세요."
+                        : "";
                 throw new IllegalStateException(
                         "DB 비밀번호(spring.datasource.password) 복호화 결과가 손상되었습니다 — "
-                        + d.issue() + ". `bash heap_enc.sh \"<비밀번호>\"` 로 재생성해 "
+                        + d.issue() + "." + keyHint + " 키가 맞다면 `bash heap_enc.sh \"<비밀번호>\"` 로 재생성해 "
                         + "application.properties 를 갱신한 뒤 기동하세요.");
             }
             properties.setPassword(d.value());

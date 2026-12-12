@@ -587,6 +587,8 @@ class ThreadDumpTemplateSmokeTest {
         assertFalse(css.contains("--font-sans:") || css.contains("--font-mono:"), "thread-dump.css 가 글꼴 변수를 다시 선언한다");
         assertFalse(css.contains("border-left"), "좌측 색 띠 금지 — 옅은 배경 + 1px 테두리 + 배지로 표현한다");
         assertFalse(css.contains("inset 3px 0") || css.contains("inset 4px 0"), "inset 그림자로 만든 좌측 레일도 금지");
+        // 2026-12-06 — 원문 도구줄의 셀렉트·입력·버튼은 한 높이(높이가 다시 갈라지면 줄이 들쭉날쭉하다)
+        assertTrue(css.contains(".thd-raw-bar .cd-select, .thd-raw-bar .cd-input, .thd-raw-bar .btn { height: 32px;"), "원문 도구줄 컨트롤 높이가 하나로 맞춰져 있지 않다");
         String print = resource("/templates/thread-dump/analyze-print.html");
         assertFalse(print.contains("border-left"), "인쇄 템플릿에도 좌측 색 띠를 쓰지 않는다");
         assertFalse(print.contains("display: flex") || print.contains("display:flex") || print.contains("display: grid"),
@@ -630,6 +632,10 @@ class ThreadDumpTemplateSmokeTest {
             assertTrue(an.contains("window." + fn + " = " + fn + ";"), "템플릿이 부르는 " + fn + " 가 전역에 없다");
         }
         assertTrue(an.contains("setAiBodies(sevHtml, h);"), "요약 탭에는 심각도 띠만, AI 탭에는 전체를 그리지 않는다");
+        // 2026-12-06 — 리포트 확대·축소: 전역 처리기 + 다시 불러와도 배율 유지 + PDF 모드에선 숨김
+        assertTrue(an.contains("window.thdReportZoom = thdReportZoom;"), "템플릿이 부르는 thdReportZoom 이 전역에 없다");
+        assertTrue(an.contains("unbusy(); applyReportZoom(); };"), "리포트를 다시 불러오면 배율이 100% 로 풀린다");
+        assertTrue(an.contains("byId('thdReportZoom').hidden = mode !== 'html';"), "PDF 미리보기에서도 HTML 용 확대·축소가 보인다");
         // 화면이 아는 실패 코드 = 서버가 내는 실패 코드
         for (String code : new String[]{"NOT_THREAD_DUMP", "UNSUPPORTED_FORMAT", "EMPTY", "TOO_LARGE", "TIMEOUT", "CANCELLED", "FILE_MISSING",
                 "IO_ERROR", "OUT_OF_MEMORY", "INTERNAL", "INTERRUPTED"}) {

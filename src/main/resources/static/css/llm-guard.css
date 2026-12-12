@@ -48,6 +48,15 @@
                  background: #EFF6FF; border: 1px solid #BFDBFE; box-sizing: border-box; }
 .lgu-out-badge svg { width: 12px; height: 12px; flex-shrink: 0; }
 
+/* 중요정보 입력 금지 안내 (2026-12-08) — AI Chat·플로팅 채팅을 열 때 대화 맨 아래(다른 날이면 오늘 날짜 구분선 다음)
+   흰 바탕 + 1px 테두리 + 호박색 i 아이콘. 좌측 색 띠·그림자 없음. 부모가 세로 flex(gap)라 align-self 로 가운데 둔다. */
+.lgu-notice { align-self: center; display: flex; align-items: flex-start; gap: 8px; max-width: min(560px, 94%);
+              padding: 9px 12px; border-radius: 8px; box-sizing: border-box; background: #fff; border: 1px solid #E5E7EB;
+              font-family: inherit; font-size: 12px; line-height: 1.6; color: #4B5563; text-align: left; word-break: keep-all; }
+.lgu-notice-icon { flex-shrink: 0; display: inline-flex; margin-top: 2px; color: #B45309; }
+.lgu-notice-icon svg { width: 15px; height: 15px; }
+.lgu-notice-text strong { display: block; font-weight: 700; color: #1F2937; }
+
 /* 토스트 — common.css 가 없는 화면용 자체 스타일 */
 .lgu-toast { position: fixed; right: 20px; bottom: 24px; z-index: 10070; max-width: min(420px, calc(100vw - 40px));
              display: flex; align-items: flex-start; gap: 8px; padding: 10px 14px; border-radius: 10px; box-sizing: border-box;

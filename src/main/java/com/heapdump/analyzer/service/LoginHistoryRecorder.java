@@ -63,16 +63,12 @@ public class LoginHistoryRecorder {
         }
     }
 
+    /**
+     * 클라이언트 IP — 신뢰 프록시가 보낸 헤더만 믿는다({@link com.heapdump.analyzer.util.ClientIp}, 보안 조치 S1-011).
+     * 종전엔 X-Forwarded-For 등을 무조건 믿어 로그인 이력의 IP 를 헤더 한 줄로 위조할 수 있었다.
+     */
     public static String extractIp(HttpServletRequest req) {
-        String[] headers = {"X-Forwarded-For", "X-Real-IP", "Proxy-Client-IP", "WL-Proxy-Client-IP"};
-        for (String h : headers) {
-            String v = req.getHeader(h);
-            if (v != null && !v.isEmpty() && !"unknown".equalsIgnoreCase(v)) {
-                int comma = v.indexOf(',');
-                return comma > 0 ? v.substring(0, comma).trim() : v.trim();
-            }
-        }
-        return req.getRemoteAddr();
+        return com.heapdump.analyzer.util.ClientIp.resolve(req);
     }
 
     public static String truncate(String s, int max) {

@@ -1528,11 +1528,33 @@ public class CoreDumpAnalyzerService {
         return repository.existsByFilename(filename);
     }
 
-    public Map<String, Object> readSourceContext(String locationStr, int contextLines) {
+    // 보안 조사 S1-007(2026-12-11): 종전엔 location 의 경로를 제한 없이 toRealPath 로 열고 context 상한도 없어
+    // USER 가 ?location=/etc/shadow:1&context=99999 로 서버의 아무 파일이나 앱 권한(root)으로 읽을 수 있었다.
+    // 지금은 다섯 겹으로 거른다:
+    //   ① 그 코어 덤프 분석 결과(현재·리비전)에 나온 프레임 위치와 정확히 같을 것
+    //   ② 절대경로일 것 — 상대경로는 앱 작업 디렉토리 기준으로 풀려 앱 파일을 가리킨다
+    //   ③ 소스 확장자일 것 — 요청 경로와 링크를 따라간 실제 경로 둘 다
+    //   ④ 시스템·앱 디렉토리 밖일 것
+    //   ⑤ 일반 파일이고 크기 상한 이내일 것
+    // ①만으로는 부족하다 — 업로드한 코어·실행파일의 디버그 정보(DWARF)가 프레임 위치 문자열을 정하기 때문이다. (CLAUDE.md 함정 101)
+
+    /** 소스 보기에서 대상 줄 앞뒤로 보여 줄 최대 줄 수. 화면은 6·8 을 쓴다. */
+    static final int SOURCE_CONTEXT_MAX = 30;
+    /** 소스 보기로 여는 파일 크기 상한. */
+    static final long SOURCE_FILE_MAX_BYTES = 4L * 1024 * 1024;
+    /** 소스 보기 허용 확장자(소문자 비교) — gdb 가 위치를 내는 C·C++·어셈블리 계열 등. {@code .java}·설정 파일은 넣지 않는다. */
+    static final Set<String> SOURCE_EXTENSIONS = Set.of(
+            "c", "h", "cc", "cp", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "inl", "ipp", "tcc", "tpp", "txx",
+            "s", "asm", "m", "mm", "go", "rs", "f", "f77", "f90", "f95", "for", "y", "l", "def", "inc");
+    /** 소스 보기로 열지 않는 디렉토리(실제 경로 기준). 앱 작업 디렉토리는 실행 시점에 더한다. */
+    static final List<String> SOURCE_DENIED_ROOTS = List.of(
+            "/proc", "/sys", "/dev", "/etc", "/root", "/boot", "/run", "/var/lib", "/var/log");
+
+    public Map<String, Object> readSourceContext(String filename, String locationStr, int contextLines, String who) {
         if (locationStr == null || locationStr.isBlank())
             return Map.of("error", "위치 정보가 없습니다");
         if (locationStr.contains("\0"))
-            return Map.of("error", "유효하지 않은 경로입니다");
+            return sourceDenied(filename, locationStr, "nul", who, "유효하지 않은 경로입니다");
 
         int lastColon = locationStr.lastIndexOf(':');
         if (lastColon <= 0)
@@ -1547,14 +1569,37 @@ public class CoreDumpAnalyzerService {
         }
         if (targetLine < 1) return Map.of("error", "라인 번호는 1 이상이어야 합니다");
 
+        // ① 분석 결과의 프레임 위치인가
+        if (!isFrameLocationOf(filename, locationStr))
+            return sourceDenied(filename, locationStr, "not-a-frame", who, "분석 결과에 없는 위치입니다");
+        // ② 절대경로 — 상대경로(예: ../sysdeps/…)는 이 서버에서 의미가 없다
+        if (!rawPath.startsWith("/"))
+            return Map.of("error", "소스 파일을 찾을 수 없습니다: " + rawPath);
+        // ③ 요청 경로의 확장자
+        if (!hasSourceExtension(rawPath))
+            return sourceDenied(filename, locationStr, "extension", who, "소스 파일(.c·.cpp·.h 등)만 볼 수 있습니다: " + rawPath);
+
         Path path;
         try {
             path = Paths.get(rawPath).toRealPath();
-        } catch (IOException e) {
+        } catch (IOException | InvalidPathException e) {
             return Map.of("error", "소스 파일을 찾을 수 없습니다: " + rawPath);
         }
-        if (!Files.isReadable(path))
+        // ③ 링크를 따라간 실제 경로의 확장자 + ④ 금지 디렉토리
+        if (!hasSourceExtension(path.toString()))
+            return sourceDenied(filename, locationStr, "real-extension", who, "소스 파일(.c·.cpp·.h 등)만 볼 수 있습니다: " + rawPath);
+        if (isUnderDeniedRoot(path))
+            return sourceDenied(filename, locationStr, "denied-root", who, "이 위치의 파일은 볼 수 없습니다: " + rawPath);
+        // ⑤ 일반 파일 + 크기
+        if (!Files.isRegularFile(path) || !Files.isReadable(path))
             return Map.of("error", "소스 파일을 읽을 수 없습니다: " + rawPath);
+        try {
+            if (Files.size(path) > SOURCE_FILE_MAX_BYTES)
+                return Map.of("error", "소스 파일이 너무 큽니다(" + (SOURCE_FILE_MAX_BYTES / 1024 / 1024) + "MB 초과): " + rawPath);
+        } catch (IOException e) {
+            return Map.of("error", "소스 파일을 읽을 수 없습니다: " + rawPath);
+        }
+        contextLines = Math.max(0, Math.min(contextLines, SOURCE_CONTEXT_MAX));
 
         List<String> allLines;
         try {
@@ -1585,6 +1630,51 @@ public class CoreDumpAnalyzerService {
         res.put("filePath",   rawPath);
         res.put("fileName",   path.getFileName().toString());
         return res;
+    }
+
+    /** 위치 문자열이 그 코어 덤프의 현재 결과나 리비전 결과에 나온 프레임 위치인가. */
+    boolean isFrameLocationOf(String filename, String location) {
+        if (loadResult(filename).map(r -> containsFrameLocation(r, location)).orElse(false)) return true;
+        for (CoreDumpRevision rev : listRevisions(filename)) {
+            if (loadRevisionResult(filename, rev.getId()).map(r -> containsFrameLocation(r, location)).orElse(false)) return true;
+        }
+        return false;
+    }
+
+    static boolean containsFrameLocation(CoreDumpAnalysisResult r, String location) {
+        if (r.getMainBacktrace() != null) {
+            for (GdbStackFrame f : r.getMainBacktrace()) if (location.equals(f.getLocation())) return true;
+        }
+        if (r.getAllThreads() != null) {
+            for (GdbThreadInfo t : r.getAllThreads()) {
+                if (t.getBacktrace() == null) continue;
+                for (GdbStackFrame f : t.getBacktrace()) if (location.equals(f.getLocation())) return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean hasSourceExtension(String path) {
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        int dot = name.lastIndexOf('.');
+        return dot > 0 && SOURCE_EXTENSIONS.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
+    static boolean isUnderDeniedRoot(Path realPath) {
+        List<String> roots = new ArrayList<>(SOURCE_DENIED_ROOTS);
+        roots.add(System.getProperty("user.dir", "/nonexistent-app-dir"));
+        for (String root : roots) {
+            if (realPath.startsWith(Paths.get(root))) return true;
+        }
+        return false;
+    }
+
+    /** 소스 보기 거부 — 공격 시도일 수 있어 수행자와 함께 남긴다(로그 위조 방지로 제어문자는 ? 로). */
+    private Map<String, Object> sourceDenied(String filename, String location, String reason, String who, String message) {
+        String loc = location.length() > 300 ? location.substring(0, 300) + "…" : location;
+        logger.warn("[CoreDump] action=source-denied file={} reason={} location='{}' by={}",
+                filename, reason, loc.replaceAll("\\p{Cntrl}", "?"), who);
+        return Map.of("error", message);
     }
 
     // ── AI 크래시 분석 ─────────────────────────────────────────────

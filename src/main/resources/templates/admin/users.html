@@ -694,6 +694,48 @@
             </div>
             <div id="lockPolicyStatus" style="margin-top:2px;padding:8px 14px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;font-size:12.5px;color:#0C4A6E"></div>
         </div>
+
+        <!-- Client IP — 프록시 IP 사용 ON/OFF (2026-12-12 v2.7.13, 보안 조치 S1-011 후속) -->
+        <div class="card card-full" id="proxyIpCard"
+             th:attr="data-enabled=${proxyIpEnabled},data-addresses=${proxyIpAddresses}">
+            <div class="card-title">
+                <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="1"/><rect x="2" y="14" width="20" height="7" rx="1"/><path d="M6 6.5h.01M6 17.5h.01"/></svg>
+                Client IP (Proxy)
+            </div>
+            <div class="setting-row" style="border-bottom:none">
+                <div>
+                    <div class="setting-label">프록시 IP 사용</div>
+                    <div class="setting-desc">
+                        앞단 프록시(역방향 프록시·로드밸런서)가 보낸 <b>X-Forwarded-For</b> 등의 헤더로 실제 접속 IP 를 기록합니다.
+                        아래에 등록한 프록시 주소에서 온 요청의 헤더만 믿습니다. &middot;
+                        끄면 헤더를 무시하고 직접 연결한 주소를 기록합니다. 로그인 이력과 계정 신청 요청 제한에 쓰입니다.
+                    </div>
+                </div>
+                <div>
+                    <input type="checkbox" class="tog" id="proxyIpEnabled"
+                           th:checked="${proxyIpEnabled}" onchange="saveProxyIp()">
+                    <label class="tog-track" for="proxyIpEnabled"></label>
+                </div>
+            </div>
+            <div class="setting-row" style="border-bottom:none">
+                <div>
+                    <div class="setting-label">프록시 IP</div>
+                    <div class="setting-desc">쉼표로 구분한 IP 또는 CIDR (예: <code>10.1.2.3, 10.1.2.0/24</code>). 최대 32개. 모든 주소(<code>/0</code>)는 쓸 수 없습니다.</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;white-space:nowrap;flex-shrink:0">
+                    <input id="proxyIpAddresses" th:value="${proxyIpAddresses}" maxlength="1000"
+                           style="width:260px;padding:6px 9px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px"
+                           placeholder="10.1.2.3, 10.1.2.0/24">
+                    <button class="heap-btn-apply" style="padding:6px 16px;font-size:12.5px" onclick="saveProxyIp()">적용</button>
+                </div>
+            </div>
+            <div id="proxyIpStatus" style="margin-top:2px;padding:8px 14px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;font-size:12.5px;color:#0C4A6E"></div>
+            <div style="margin-top:8px;font-size:12px;color:#6B7280">
+                지금 이 요청 — 직접 연결 주소 <b th:text="${clientIpRemote}">-</b>
+                &middot; 프록시 헤더 <b th:text="${clientIpForwarded}">없음</b>
+                &middot; 기록되는 IP <b id="proxyIpCurrent" th:text="${clientIpResolved}">-</b>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -2210,6 +2252,55 @@ function saveLockPolicy() {
         });
 }
 renderLockPolicyStatus();
+
+// ── Client IP — 프록시 IP 사용 ON/OFF (v2.7.13) ─────
+var _proxyCard = document.getElementById('proxyIpCard');
+var PROXY_ON = (_proxyCard && _proxyCard.getAttribute('data-enabled') === 'true');
+var PROXY_ADDR = (_proxyCard && _proxyCard.getAttribute('data-addresses')) || '';
+
+function renderProxyIpStatus() {
+    var el = document.getElementById('proxyIpStatus');
+    if (!el) return;
+    if (PROXY_ON) {
+        el.textContent = '프록시 IP 사용 중 — ' + PROXY_ADDR + ' 에서 온 요청은 X-Forwarded-For 등의 헤더로 실제 접속 IP 를 기록합니다. '
+            + '다른 주소에서 온 요청의 헤더는 무시합니다.';
+    } else {
+        el.textContent = '프록시 IP 사용 안 함 — 헤더를 무시하고 직접 연결한 주소를 기록합니다. '
+            + '앞단 프록시 뒤에서 운영하면 모든 접속이 프록시 IP 로 기록되니, 켜고 프록시 주소를 등록하세요.';
+    }
+}
+
+function saveProxyIp() {
+    var onEl = document.getElementById('proxyIpEnabled');
+    var addrEl = document.getElementById('proxyIpAddresses');
+    var addr = (addrEl.value || '').trim();
+    if (onEl.checked && !addr) {
+        toast('프록시 IP 를 쓰려면 프록시 주소를 먼저 입력하세요.', 'error');
+        onEl.checked = PROXY_ON;
+        addrEl.focus();
+        return;
+    }
+    var q = '/api/settings/client-ip?enabled=' + onEl.checked + '&addresses=' + encodeURIComponent(addr);
+    Common.fetchJSON(q, { method: 'POST' })
+        .then(function(d) {
+            PROXY_ON = !!d.enabled;
+            PROXY_ADDR = d.addresses || '';
+            onEl.checked = PROXY_ON; addrEl.value = PROXY_ADDR;
+            var cur = document.getElementById('proxyIpCurrent');
+            if (cur && d.currentIp) cur.textContent = d.currentIp;
+            renderProxyIpStatus();
+            toast(d.message || '클라이언트 IP 설정이 저장되었습니다.', 'success');
+        })
+        .catch(function(e) {
+            onEl.checked = PROXY_ON; addrEl.value = PROXY_ADDR;
+            var m = e.message;
+            // 400 은 서버가 사유(잘못된 항목·개수 초과 등)를 message 로 준다 — 'HTTP 400: {...}' 대신 그 문구를 보인다
+            try { var b = JSON.parse(e.body || ''); if (b && b.message) m = b.message; }
+            catch (x) { Common.logIgnored('client-ip 오류 본문 파싱 — JSON 아님, 기본 문구 사용', x); }
+            toast('저장 실패: ' + m, 'error');
+        });
+}
+renderProxyIpStatus();
 </script>
 
 </body>

@@ -4,6 +4,7 @@ import com.heapdump.analyzer.model.HeapAnalysisResult;
 import com.heapdump.analyzer.model.HeapDumpFile;
 import com.heapdump.analyzer.model.LeakSuspect;
 import com.heapdump.analyzer.model.dto.AlertBoardRow;
+import com.heapdump.analyzer.model.dto.AlertDayGroup;
 import com.heapdump.analyzer.model.dto.AlertDomainKpi;
 import com.heapdump.analyzer.model.dto.AlertItem;
 import com.heapdump.analyzer.model.dto.DetectKindSummary;
@@ -26,6 +27,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.util.UriUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -284,6 +287,42 @@ public class AlertBoardService {
     static String label(long epochMs) {
         if (epochMs <= 0) return "—";
         return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(epochMs), ZoneId.systemDefault()).format(LABEL_FMT);
+    }
+
+    private static final DateTimeFormatter DAY_MD = DateTimeFormatter.ofPattern("MM-dd");
+    private static final DateTimeFormatter DAY_YMD = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final DateTimeFormatter TIME_HM = DateTimeFormatter.ofPattern("HH:mm");
+
+    /**
+     * 현황판 처리함의 날짜 묶음(2026-12-06) — 오늘 · 어제 · 이전 순서, 빈 묶음은 뺀다. 알람 순서(최신순)는 묶음 안에서 그대로다.
+     * {@code today} 는 요청 시점 날짜다 — 수집 스냅샷에 넣으면 자정을 넘긴 캐시가 어제 알람을 '오늘' 로 보인다.
+     * 발생 시각이 오늘보다 뒤(시계 어긋남)면 오늘로, 시각을 모르면(epoch 0) 이전으로 둔다.
+     * 이전 묶음은 날짜를 함께 찍는다 — 올해면 MM-dd, 다른 해면 yyyy-MM-dd.
+     */
+    public static List<AlertDayGroup> groupByDay(List<AlertItem> alerts, LocalDate today) {
+        AlertDayGroup t = new AlertDayGroup(AlertDayGroup.TODAY, "오늘 · " + monthDay(today));
+        LocalDate yd = today.minusDays(1);
+        AlertDayGroup y = new AlertDayGroup(AlertDayGroup.YESTERDAY, "어제 · " + monthDay(yd));
+        AlertDayGroup e = new AlertDayGroup(AlertDayGroup.EARLIER, "이전");
+        if (alerts != null) {
+            for (AlertItem a : alerts) {
+                long ep = a.getOccurredAtEpoch();
+                if (ep <= 0) { e.add(a, null, "—"); continue; }
+                LocalDateTime at = LocalDateTime.ofInstant(Instant.ofEpochMilli(ep), ZoneId.systemDefault());
+                LocalDate d = at.toLocalDate();
+                String hm = at.format(TIME_HM);
+                if (!d.isBefore(today)) t.add(a, null, hm);
+                else if (d.equals(yd)) y.add(a, null, hm);
+                else e.add(a, d.getYear() == today.getYear() ? d.format(DAY_MD) : d.format(DAY_YMD), hm);
+            }
+        }
+        List<AlertDayGroup> out = new ArrayList<>(3);
+        for (AlertDayGroup g : new AlertDayGroup[]{t, y, e}) if (!g.getEntries().isEmpty()) out.add(g);
+        return out;
+    }
+
+    static String monthDay(LocalDate d) {
+        return d.getMonthValue() + "월 " + d.getDayOfMonth() + "일";
     }
 
     /** 최신순 — 동률이면 key 순(결정적). */

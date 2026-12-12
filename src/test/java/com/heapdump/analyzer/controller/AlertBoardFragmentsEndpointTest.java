@@ -89,6 +89,7 @@ class AlertBoardFragmentsEndpointTest {
         assertTrue(body.contains("id=\"alertKpi\""), "KPI 조각");
         assertTrue(body.contains("id=\"alertList\"") && body.contains("data-unacked=\"1\"") && body.contains("data-deleted-count=\"0\""), "알람 목록 조각 + 카운터 data-*");
         assertTrue(body.contains("data-key=\"heap:a.hprof:1\"") && body.contains("<b>5</b>"), "모델이 조각에 반영되지 않았다");
+        assertTrue(body.contains("class=\"al-group\" data-group=\"earlier\""), "조각에도 날짜 묶음이 그려져야 한다(컨트롤러가 묶는다)");
         assertTrue(body.contains("id=\"alertRows\"") && body.contains("href=\"/analyze/result/a.hprof\""), "최근 분석 조각");
         assertTrue(body.indexOf("id=\"alertKpi\"") < body.indexOf("id=\"alertList\"")
                 && body.indexOf("id=\"alertList\"") < body.indexOf("id=\"alertRows\""), "조각 순서");
@@ -108,6 +109,6 @@ class AlertBoardFragmentsEndpointTest {
                 .andExpect(status().isOk())
                 .andExpect(view().name("alerts"))
                 .andExpect(model().attribute("unackedCount", 1))
-                .andExpect(model().attributeExists("kpi", "rows", "alerts", "deletedCount", "isAdmin"));
+                .andExpect(model().attributeExists("kpi", "rows", "alerts", "alertGroups", "deletedCount", "isAdmin"));
     }
 }

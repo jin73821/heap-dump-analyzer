@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 @Controller
 public class AuthController {
 
+    static final String EXPIRED_ON_SUBMIT_MESSAGE = "세션이 만료됐습니다. 다시 입력해 주세요.";
+
     private final TwoFactorConfigService twoFactorConfig;
 
     public AuthController(TwoFactorConfigService twoFactorConfig) {
@@ -28,6 +30,10 @@ public class AuthController {
         } else if ("unavailable".equals(error)) {
             // 사용자 조회 실패(InternalAuthenticationServiceException — DB 연결 불가 등). 자격 증명 오류와 분리한다
             model.addAttribute("unavailableMessage", "데이터베이스에 연결할 수 없어 로그인할 수 없습니다.\n잠시 후 다시 시도해 주세요.");
+        } else if ("expired".equals(error)) {
+            // 로그인 화면을 세션 유효 시간보다 오래 열어 두고 제출 → CSRF 토큰 소실(SecurityConfig.onAccessDenied, 함정 99).
+            // 자격 증명 오류가 아니다. (?expired 는 무동작 자동 로그아웃 — 다른 경우라 문구도 다르다)
+            model.addAttribute("expiredMessage", EXPIRED_ON_SUBMIT_MESSAGE);
         } else if (error != null) {
             model.addAttribute("errorMessage", "아이디 또는 비밀번호가 올바르지 않습니다.");
         }

@@ -8,6 +8,7 @@ import com.heapdump.analyzer.repository.DumpTransferLogRepository;
 import com.heapdump.analyzer.repository.TargetServerRepository;
 import com.heapdump.analyzer.service.HeapDumpAnalyzerService;
 import com.heapdump.analyzer.service.RemoteDumpService;
+import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.HttpHeaderValues;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -115,9 +116,9 @@ public class ServerController {
         try {
             TargetServer server = new TargetServer();
             server.setName((String) body.get("name"));
-            server.setHost((String) body.get("host"));
+            server.setHost(trimToNull(body.get("host")));
             server.setPort(body.containsKey("port") ? ((Number) body.get("port")).intValue() : 22);
-            server.setSshUser(body.containsKey("sshUser") ? (String) body.get("sshUser") : "sscuser");
+            server.setSshUser(body.containsKey("sshUser") ? trimToNull(body.get("sshUser")) : "sscuser");
             server.setDumpPath((String) body.get("dumpPath"));
             server.setAutoDetect(body.containsKey("autoDetect") && Boolean.TRUE.equals(body.get("autoDetect")));
             server.setScanIntervalSec(body.containsKey("scanIntervalSec")
@@ -130,6 +131,7 @@ public class ServerController {
             if (body.containsKey("gcLogPath"))      server.setGcLogPath((String) body.get("gcLogPath"));
             server.setEnabled(true);
             checkPathColumns(server);
+            RemoteDumpService.validateSshTarget(server);
             serverRepository.save(server);
             logger.info("[Server] action=create id={} name='{}' host='{}' port={} sshUser='{}' autoDetect={} scanHeap={} scanCore={} scanGcLog={} by={}",
                     server.getId(), server.getName(), server.getHost(), server.getPort(),
@@ -142,6 +144,16 @@ public class ServerController {
                     body.get("name"), body.get("host"), who(auth), e.getMessage());
             return fail(e);
         }
+    }
+
+    /**
+     * host·sshUser 입력 정리 — 앞뒤 공백 제거, 빈 값은 null(검증에서 거부).
+     * 값 자체는 {@link RemoteDumpService#validateSshTarget} 가 검사한다 — ssh·scp 명령에 따옴표 없이 들어가는 자리다(보안 조사 S1-001).
+     */
+    static String trimToNull(Object v) {
+        if (v == null) return null;
+        String t = String.valueOf(v).trim();
+        return t.isEmpty() ? null : t;
     }
 
     /** 경로 컬럼(dump_path·core_dump_path·gc_log_path) 길이 — 엔티티 @Column(length) 와 같다. */
@@ -175,9 +187,9 @@ public class ServerController {
             boolean oldAuto = server.isAutoDetect(), oldEnabled = server.isEnabled();
             List<String> changed = new ArrayList<>();
             if (body.containsKey("name")) { server.setName((String) body.get("name")); changed.add("name"); }
-            if (body.containsKey("host")) { server.setHost((String) body.get("host")); changed.add("host"); }
+            if (body.containsKey("host")) { server.setHost(trimToNull(body.get("host"))); changed.add("host"); }
             if (body.containsKey("port")) { server.setPort(((Number) body.get("port")).intValue()); changed.add("port"); }
-            if (body.containsKey("sshUser")) { server.setSshUser((String) body.get("sshUser")); changed.add("sshUser"); }
+            if (body.containsKey("sshUser")) { server.setSshUser(trimToNull(body.get("sshUser"))); changed.add("sshUser"); }
             if (body.containsKey("dumpPath")) { server.setDumpPath((String) body.get("dumpPath")); changed.add("dumpPath"); }
             if (body.containsKey("autoDetect")) { server.setAutoDetect(Boolean.TRUE.equals(body.get("autoDetect"))); changed.add("autoDetect"); }
             if (body.containsKey("scanIntervalSec")) { server.setScanIntervalSec(((Number) body.get("scanIntervalSec")).intValue()); changed.add("scanIntervalSec"); }
@@ -189,6 +201,7 @@ public class ServerController {
             if (body.containsKey("scanGcLog")) { server.setScanGcLog(Boolean.TRUE.equals(body.get("scanGcLog"))); changed.add("scanGcLog"); }
             if (body.containsKey("gcLogPath")) { server.setGcLogPath((String) body.get("gcLogPath")); changed.add("gcLogPath"); }
             checkPathColumns(server);
+            RemoteDumpService.validateSshTarget(server);
             serverRepository.save(server);
             logger.info("[Server] action=update id={} name='{}'->'{}' host='{}'->'{}' port={}->{} autoDetect={}->{} enabled={}->{} fields={} by={}",
                     id, oldName, server.getName(), oldHost, server.getHost(), oldPort, server.getPort(),
@@ -225,10 +238,13 @@ public class ServerController {
 
     @PostMapping("/api/servers/{id}/test")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> testConnection(@PathVariable Long id) {
+    public ResponseEntity<Map<String, Object>> testConnection(@PathVariable Long id, Authentication auth) {
         TargetServer server = serverRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("서버를 찾을 수 없습니다: " + id));
         Map<String, Object> result = remoteDumpService.testConnection(server);
+        // 종전엔 테스트 결과가 로그에 한 줄도 남지 않았다(2026-12-10) — 실패 사유는 RemoteDumpService 가 같은 시각에 남긴다
+        logger.info("[Server] action=test server='{}' host='{}' success={} error={} by={}", server.getName(), server.getHost(),
+                result.get("success"), result.getOrDefault("errorCode", "-"), who(auth));
         return ResponseEntity.ok(result);
     }
 
@@ -757,10 +773,14 @@ public class ServerController {
 
     @PostMapping("/api/servers/scan-interval")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setScanInterval(@RequestBody Map<String, Object> body) {
-        return applySetting("intervalSec",
+    public ResponseEntity<Map<String, Object>> setScanInterval(@RequestBody Map<String, Object> body, Authentication auth) {
+        ResponseEntity<Map<String, Object>> res = applySetting("intervalSec",
                 () -> remoteDumpService.setScanIntervalSec(((Number) body.get("intervalSec")).intValue()),
                 remoteDumpService::getScanIntervalSec);
+        // value 는 적용 후 서비스에서 다시 읽은 값(실패면 이전 값 그대로)
+        logger.info("[Server] action=scan-interval value={}s ok={} by={}",
+                remoteDumpService.getScanIntervalSec(), res.getStatusCode().is2xxSuccessful(), who(auth));
+        return res;
     }
 
     // ── SCP temp dir ─────────────────────────────────────
@@ -773,10 +793,14 @@ public class ServerController {
 
     @PostMapping("/api/servers/scp-temp-dir")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setScpTempDir(@RequestBody Map<String, String> body) {
-        return applySetting("tempDir",
+    public ResponseEntity<Map<String, Object>> setScpTempDir(@RequestBody Map<String, String> body, Authentication auth) {
+        ResponseEntity<Map<String, Object>> res = applySetting("tempDir",
                 () -> remoteDumpService.setScpTempDir(body.getOrDefault("tempDir", "/tmp")),
                 remoteDumpService::getScpTempDir);
+        // 거부된 값은 남기지 않는다(셸 문자열 자리라 무엇을 넣으려 했는지는 ok=false 로 충분) — 적용된 값만
+        logger.info("[Server] action=scp-temp-dir value={} ok={} by={}",
+                AuthUtil.logSafe(remoteDumpService.getScpTempDir()), res.getStatusCode().is2xxSuccessful(), who(auth));
+        return res;
     }
 
     // ── SSH local user ────────────────────────────────────
@@ -789,10 +813,13 @@ public class ServerController {
 
     @PostMapping("/api/servers/ssh-local-user")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setSshLocalUser(@RequestBody Map<String, String> body) {
-        return applySetting("localUser",
+    public ResponseEntity<Map<String, Object>> setSshLocalUser(@RequestBody Map<String, String> body, Authentication auth) {
+        ResponseEntity<Map<String, Object>> res = applySetting("localUser",
                 () -> remoteDumpService.setSshLocalUser(body.getOrDefault("localUser", "")),
                 remoteDumpService::getSshLocalUser);
+        logger.info("[Server] action=ssh-local-user value={} ok={} by={}",
+                AuthUtil.logSafe(remoteDumpService.getSshLocalUser()), res.getStatusCode().is2xxSuccessful(), who(auth));
+        return res;
     }
 
     // ── Local public key ─────────────────────────────────

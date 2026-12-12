@@ -10,6 +10,9 @@
     <script src="/js/seg-thumb.js?v=2026-09-19"></script>
     <title>현황판 — Heap Dump Analyzer</title>
     <style>
+        /* 현황판 B안(2026-12-06) — 왼쪽 '최우선 알람' 처리함(오늘·어제·이전 묶음) + 오른쪽 '분석 현황', 아래 '최근 분석' 표.
+           카드는 다른 화면(.panel)과 같은 10px·1px 선·그림자 없음. 심각도 = 작은 사각 점 + 글자, 상태 = 글자색,
+           미확인 = 빨간 점 / 확인됨 = 빈 점. 파일명·시각은 고정폭. 좌측 색 띠 없음. */
         body { overflow-x: hidden; }
         .container { max-width: 1500px; margin: 0 auto; padding: 68px 20px 40px;
                      padding-left: calc(var(--banner-w, 220px) + 20px);
@@ -18,130 +21,178 @@
         .topbar-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .topbar-right { flex-shrink: 0; }
         [hidden] { display: none !important; }
+        .num { font-variant-numeric: tabular-nums; }
 
-        .page-hdr { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-        .page-ttl { font-size: 18px; font-weight: 700; }
-        .page-sub { font-size: 12px; color: #6B7280; }
+        .intro { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+        .intro-txt { flex: 1 1 320px; margin: 0; font-size: 12.5px; color: #4B5563; }
+        /* 삭제된 파일 표시 — 관리자 전용 토글 (Files 페이지 'deleted 표시' 와 같은 역할) */
+        .del-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #374151;
+                      cursor: pointer; user-select: none; }
+        .del-toggle input { margin: 0; cursor: pointer; }
+        .del-toggle .del-cnt { color: #6B7280; font-variant-numeric: tabular-nums; }
 
-        .card { background: #fff; border: 1px solid #E5E7EB; border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
-        .card-hdr { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-        .card-ttl { font-size: 14px; font-weight: 700; color: #111827; }
-        .card-cnt { font-size: 11px; font-weight: 700; border-radius: 9px; padding: 1px 8px; background: #F3F4F6; color: #4B5563; }
-        .card-cnt.hot { background: #FEE2E2; color: #B91C1C; }
+        .card { background: #fff; border: 1px solid #E5E7EB; border-radius: 10px; min-width: 0; }
+        .card-hdr { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 18px; }
+        .card-ttl { margin: 0; font-size: 14px; font-weight: 700; color: #111827; }
+        .card-cnt { font-size: 12.5px; color: #4B5563; white-space: nowrap; }
+        .card-cnt b { color: #6B7280; font-variant-numeric: tabular-nums; }
+        .card-cnt.hot b { color: #B91C1C; }
         .card-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .card-note { margin-left: auto; font-size: 12px; color: #6B7280; }
 
-        /* 심각도 — 옅은 배경 + 같은 계열 1px 테두리 + 배지 (좌측 색 띠 없음) */
-        .sev { display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 11px; font-weight: 700; white-space: nowrap;
-               border: 1px solid transparent; }
-        .sev-Critical { background: #FEE2E2; color: #DC2626; border-color: #FECACA; }
-        .sev-High     { background: #FEF9C3; color: #A16207; border-color: #FDE047; }
-        .sev-Medium   { background: #DCFCE7; color: #15803D; border-color: #86EFAC; }
-        .sev-Low      { background: #DBEAFE; color: #1D4ED8; border-color: #93C5FD; }
-        .sev-none     { background: #F3F4F6; color: #9CA3AF; border-color: #E5E7EB; }
+        /* 2단 — 처리함이 넓게, 현황은 340px 부터. 좁으면 현황이 처리함 아래로 내려간다.
+           나란히 있을 때 두 카드는 같은 높이(stretch, 2026-12-06): 처리함은 알람 5건까지만 키를 내밀고(.al-scroll 높이 = JS fitList)
+           나머지는 목록 안에서 스크롤한다. 줄 높이 = max(현황, 처리함 머리 + 5건) — 현황이 더 높으면 목록 칸이 늘어 채우고,
+           낮으면 현황 카드가 늘어난다(.kpi-blocks 가 채운다). 처리함이 더는 길어지지 않으므로 현황 sticky 는 뗐다 */
+        .board-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch; margin-bottom: 14px; }
+        .inbox { flex: 999 1 620px; overflow: hidden; display: flex; flex-direction: column; }
+        .side { flex: 1 1 340px; container-type: inline-size; container-name: side; display: flex; flex-direction: column; }
+        .side > .kpi-blocks { flex: 1 1 auto; }
 
-        /* 도메인 KPI — 카드 폭은 배너 접힘·뷰포트에 따라 달라지므로 컨테이너 쿼리로 접는다 */
-        .kpi-wrap { container-type: inline-size; container-name: kpiwrap; margin-bottom: 16px; }
-        .kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-        @container kpiwrap (max-width: 860px) { .kpi-grid { grid-template-columns: minmax(0, 1fr); } }
-        .kpi-card { background: #fff; border: 1px solid #E5E7EB; border-radius: 12px; padding: 14px 16px; }
-        .kpi-hd { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-        .kpi-name { font-size: 13px; font-weight: 700; color: #111827; }
-        .kpi-total { margin-left: auto; font-size: 12px; color: #6B7280; }
-        .kpi-total b { font-size: 18px; color: #111827; font-variant-numeric: tabular-nums; }
-        .kpi-link { font-size: 11px; color: #2563EB; text-decoration: none; }
-        .kpi-link:hover { text-decoration: underline; }
-        .kpi-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-        .kpi-stat { border: 1px solid #F3F4F6; border-radius: 8px; padding: 7px 4px; text-align: center; background: #FAFAFA; }
-        .kpi-stat-val { font-size: 16px; font-weight: 700; color: #1F2937; font-variant-numeric: tabular-nums; }
-        .kpi-stat-lbl { font-size: 10.5px; color: #6B7280; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .kpi-stat.st-err .kpi-stat-val { color: #DC2626; }
-        .kpi-stat.st-run .kpi-stat-val { color: #2563EB; }
-        .kpi-sevs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
-
-        /* 세그먼트 필터 */
+        /* 세그먼트 필터 — 높이 30px(옆 '전체 확인' 버튼과 같다) */
         .seg { display: inline-flex; gap: 2px; padding: 3px; background: #F3F4F6; border-radius: 8px; }
-        .seg button { padding: 4px 11px; font-size: 12px; line-height: 18px; border-radius: 6px; border: none; background: transparent;
-                      color: #6B7280; font-weight: 500; font-family: inherit; cursor: pointer; white-space: nowrap; }
-        .seg button:hover { color: #1F2937; }
-        .seg button[aria-pressed="true"] { background: #fff; color: #1F2937; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+        .seg button { height: 24px; padding: 0 11px; font-size: 12px; line-height: 22px; border-radius: 6px;
+                      border: 1px solid transparent; background: transparent; color: #4B5563; font-weight: 500;
+                      font-family: inherit; cursor: pointer; white-space: nowrap; }
+        .seg button:hover { color: #111827; }
+        .seg button[aria-pressed="true"] { background: #fff; color: #111827; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
         .seg button:focus-visible { outline: 2px solid #93C5FD; outline-offset: 1px; }
+        .seg .tab-cnt { margin-left: 4px; font-weight: 500; color: #6B7280; font-variant-numeric: tabular-nums; }
 
-        .btn-sm { padding: 5px 12px; font-size: 12px; font-weight: 600; line-height: 18px; border-radius: 6px; font-family: inherit;
-                  border: 1px solid #D1D5DB; background: #fff; color: #374151; cursor: pointer; white-space: nowrap; }
+        .btn-sm { height: 30px; padding: 0 12px; font-size: 12px; font-weight: 600; line-height: 28px; border-radius: 6px;
+                  font-family: inherit; border: 1px solid #D1D5DB; background: #fff; color: #374151; cursor: pointer; white-space: nowrap; }
         .btn-sm:hover:not(:disabled) { background: #F9FAFB; border-color: #9CA3AF; }
         .btn-sm:disabled { opacity: .5; cursor: not-allowed; }
+        .btn-sm:focus-visible { outline: 2px solid #93C5FD; outline-offset: 1px; }
 
-        /* 최우선 알람 */
-        .al-list { display: flex; flex-direction: column; gap: 8px; }
-        .al-item { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 10px;
-                   border: 1px solid #FECACA; background: #FEF2F2; }
-        .al-item.acked { border-color: #E5E7EB; background: #FAFAFA; }
-        .al-main { flex: 1 1 auto; min-width: 0; }
-        .al-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; color: #6B7280; }
-        .al-chip { padding: 1px 7px; border-radius: 8px; font-weight: 700; background: #fff; border: 1px solid #E5E7EB; color: #374151; }
-        .al-ttl { margin-top: 4px; font-size: 13px; font-weight: 600; color: #7F1D1D; word-break: break-word; }
-        .al-item.acked .al-ttl { color: #4B5563; }
-        .al-detail { margin-top: 2px; font-size: 12px; color: #6B7280; }
-        .al-file { margin-top: 3px; font-size: 11.5px; color: #6B7280; font-family: 'JetBrains Mono', 'D2Coding', monospace;
-                   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .al-file a { color: #2563EB; text-decoration: none; }
+        /* 심각도·상태 표기 — 점 색과 글자 색은 같은 계열, 글자가 한 단계 진하다(대비 4.5:1) */
+        .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; flex: none; }
+        .sev { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+        .sev::before { content: ''; width: 8px; height: 8px; border-radius: 2px; background: var(--dot); flex: none; }
+        .sev-Critical, .ds-Critical { --dot: #DC2626; color: #B91C1C; }
+        .sev-High,     .ds-High     { --dot: #D97706; color: #A16207; }
+        .sev-Medium,   .ds-Medium   { --dot: #16A34A; color: #15803D; }
+        .sev-Low,      .ds-Low      { --dot: #2563EB; color: #1D4ED8; }
+        .sev-none { color: #6B7280; font-weight: 400; }
+        .sev-none::before { display: none; }
+        .st { font-size: 12.5px; white-space: nowrap; }
+        .st-SUCCESS { color: #374151; }
+        .st-ERROR { color: #B91C1C; font-weight: 600; }
+        .st-ANALYZING { color: #1D4ED8; font-weight: 600; }
+        .st-NOT_ANALYZED { color: #6B7280; }
+
+        /* ── 최우선 알람 처리함 ── */
+        /* 목록 스크롤 칸 — 카드의 남은 높이를 채우고, 넘치면 여기서 스크롤한다. 높이(5건까지)는 JS 가 style.height 로 준다 */
+        .al-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+        /* 묶음 머리글은 스크롤해도 칸 위에 붙어 있다 — 지금 보는 알람이 오늘·어제·이전 중 어디인지 놓치지 않게 */
+        .al-group-hd { position: sticky; top: 0; z-index: 1;
+                       display: flex; align-items: center; gap: 10px; padding: 7px 18px; background: #FAFAFA;
+                       border-top: 1px solid #E5E7EB; border-bottom: 1px solid #E5E7EB; font-size: 11.5px; }
+        .al-group-ttl { font-weight: 600; color: #374151; }
+        .al-group-cnt { color: #6B7280; font-variant-numeric: tabular-nums; }
+        .al-item { display: grid; grid-template-columns: 56px 8px minmax(0, 1fr) auto; column-gap: 12px; align-items: start;
+                   padding: 11px 18px; border-top: 1px solid #F3F4F6; }
+        .al-item.first { border-top-color: transparent; }   /* 묶음의 첫 행 — 머리글 아래 줄이 두 겹이 되지 않게(JS 가 표시) */
+        .al-when { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .al-date { font-size: 11px; line-height: 16px; color: #6B7280; }
+        .al-time { font-size: 13px; line-height: 20px; font-weight: 500; color: #111827; }
+        .al-mark { width: 8px; height: 8px; margin-top: 6px; border-radius: 2px; background: #DC2626; }
+        .al-item.acked .al-mark { background: #fff; border: 1px solid #9CA3AF; }
+        .al-main { min-width: 0; }
+        .al-ttl { font-size: 13.5px; line-height: 20px; font-weight: 600; color: #111827; word-break: break-word; }
+        .al-item.acked .al-ttl { font-weight: 500; color: #4B5563; }
+        .al-detail { font-size: 12px; color: #6B7280; }
+        .al-meta { display: flex; align-items: center; min-width: 0; margin-top: 3px; font-size: 12px; color: #4B5563; }
+        .al-meta > span { white-space: nowrap; }
+        .al-sep::before { content: '·'; margin: 0 6px; color: #9CA3AF; }
+        /* 긴 서버 이름·파일명은 둘 다 말줄임 — 서버 이름이 줄을 다 먹어 파일명이 사라지지 않게 서버는 45% 까지 */
+        .al-meta > .al-srv { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+        .al-meta > .al-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); }
+        .al-file a { color: #1D4ED8; text-decoration: none; }
         .al-file a:hover { text-decoration: underline; }
-        .al-side { flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
-        .al-ack-info { font-size: 11px; color: #6B7280; white-space: nowrap; }
-        .al-deleted { padding: 1px 7px; border-radius: 8px; font-size: 10.5px; font-weight: 700; background: #F3F4F6; color: #6B7280; }
-        .al-empty { padding: 22px 0; text-align: center; font-size: 13px; color: #6B7280; }
+        .al-deleted { flex: none; margin-left: 8px; padding: 0 5px; border: 1px solid #E5E7EB; border-radius: 4px; background: #F9FAFB;
+                      font-size: 11px; line-height: 16px; font-weight: 600; color: #6B7280; }
+        .al-side { display: flex; align-items: center; gap: 10px; }
+        .al-ack-info { font-size: 12px; color: #6B7280; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .al-ack-info:empty { display: none; }
+        .al-item.acked .al-side .btn-sm { color: #4B5563; font-weight: 500; }
+        .al-empty { padding: 22px 18px; text-align: center; font-size: 13px; color: #6B7280; border-top: 1px solid #E5E7EB; }
         /* 확인·확인 취소 연출 (2026-09-20) — 알람이 목록에서 빠지거나 되살아나는 것을 눈으로 따라갈 수 있게.
-           말풍선(alert-bell.js)의 .ab-item 과 같은 언어다. 자리에 남는 행은 배경·테두리가 옮겨 가고,
-           빠지는 행은 높이까지 접는다 — 음수 margin 이 .al-list 의 flex gap(8px)까지 거둔다. */
-        .al-item { transition: background-color .22s ease, border-color .22s ease,
-                               box-shadow .2s ease, transform .2s cubic-bezier(.4,0,.2,1); }
+           말풍선(alert-bell.js)의 .ab-item 과 같은 언어다. 자리에 남는 행은 빈 점·옅은 제목으로 옮겨 가고,
+           빠지는 행은 높이까지 접는다. 묶음의 마지막 행이면 머리글도 함께 접는다(JS). */
+        .al-item { transition: background-color .18s ease; }
         .al-side .btn-sm { transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
-        /* 마우스를 올린 카드 (2026-10-19) — 살짝 떠오르며 테두리·그림자가 짙어지고, 미확인이면 '확인' 버튼이 눈에 띈다.
-           어느 알람을 가리키고 있는지 목록을 훑으며 따라갈 수 있게 한다. 색은 카드 계열 그대로(좌측 색 띠 없음).
-           hover 가 있는 기기에서만 — 터치에서는 탭한 카드가 떠오른 채 남는다.
-           ⚠ 이 블록은 .leaving 보다 앞에 둘 것 — 같은 명시도라 뒤에 오는 쪽이 이기므로, 빠지는 행의 transform 이 hover 에 덮이면 안 된다. */
+        /* 마우스를 올린 행 (2026-10-19 → 12-06 목록형으로) — 배경이 옅게 깔리고, 미확인이면 '확인' 버튼이 붉은 윤곽으로 눈에 띈다.
+           어느 알람을 가리키고 있는지 목록을 훑으며 따라갈 수 있게 한다. hover 가 있는 기기에서만 — 터치에서는 탭한 행이 칠해진 채 남는다.
+           ⚠ 이 블록은 .leaving 보다 앞에 둘 것 — 같은 명시도라 뒤에 오는 쪽이 이긴다. */
         @media (hover: hover) {
-            .al-item:hover { transform: translateY(-2px); border-color: #FCA5A5; background: #FFF5F5;
-                             box-shadow: 0 10px 20px -12px rgba(185, 28, 28, .45), 0 2px 5px rgba(17, 24, 39, .05); }
-            .al-item.acked:hover { border-color: #D1D5DB; background: #fff;
-                                   box-shadow: 0 10px 20px -12px rgba(17, 24, 39, .28), 0 2px 5px rgba(17, 24, 39, .04); }
+            .al-item:hover { background-color: #F9FAFB; }
             .al-item:not(.acked):hover .al-side .btn-sm:not(:disabled) { border-color: #F87171; color: #B91C1C; }
             .al-item:not(.acked):hover .al-side .btn-sm:hover:not(:disabled) { background: #FEF2F2; }
         }
-        .al-item.leaving { height: 0 !important; padding-top: 0; padding-bottom: 0; margin-bottom: -8px; border-width: 0;
+        .al-item.leaving { height: 0 !important; padding-top: 0; padding-bottom: 0; border-top-width: 0;
                            opacity: 0; transform: translateX(18px); overflow: hidden; pointer-events: none;
                            transition: height .22s cubic-bezier(.4,0,.2,1), padding .22s cubic-bezier(.4,0,.2,1),
-                                       margin .22s cubic-bezier(.4,0,.2,1), border-width .22s, opacity .16s ease,
-                                       transform .22s ease; }
-        /* 확인 취소는 알람을 되살리는 방향이라 사라지지 않는다 — 어느 행이 돌아왔는지 잠깐 강조한다 */
-        .al-item.returning { animation: alBack .5s ease both; }
-        @keyframes alBack { from { box-shadow: 0 0 0 3px rgba(248, 113, 113, .45); }
-                            to   { box-shadow: 0 0 0 3px rgba(248, 113, 113, 0); } }
-        .al-ack-info { transition: opacity .2s ease; }
-        /* 삭제된 파일 표시 — 관리자 전용 토글 (Files 페이지 'deleted 표시' 와 같은 역할) */
-        .del-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #4B5563;
-                      cursor: pointer; user-select: none; padding: 5px 10px; border: 1px solid #E5E7EB; border-radius: 6px; background: #fff; }
-        .del-toggle input { margin: 0; cursor: pointer; }
-        .del-toggle .del-cnt { color: #9CA3AF; font-variant-numeric: tabular-nums; }
+                                       border-width .22s, opacity .16s ease, transform .22s ease; }
+        .al-group-hd.leaving { height: 0 !important; padding-top: 0; padding-bottom: 0; border-width: 0; opacity: 0; overflow: hidden;
+                               transition: height .22s cubic-bezier(.4,0,.2,1), padding .22s cubic-bezier(.4,0,.2,1),
+                                           border-width .22s, opacity .16s ease; }
+        /* 확인 취소는 알람을 되살리는 방향이라 사라지지 않는다 — 어느 행이 돌아왔는지 잠깐 붉게 칠했다가 거둔다 */
+        .al-item.returning { animation: alBack .6s ease both; }
+        @keyframes alBack { from { background-color: #FEE2E2; } to { background-color: transparent; } }
 
-        /* 도메인별 최근 분석 */
-        .tbl-wrap { overflow-x: auto; }
-        .btable { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 720px; }
-        .btable th { text-align: left; font-size: 11px; font-weight: 600; color: #6B7280; padding: 7px 10px; border-bottom: 1px solid #E5E7EB;
-                     white-space: nowrap; background: #FAFAFA; }
-        .btable td { padding: 7px 10px; border-bottom: 1px solid #F3F4F6; vertical-align: middle; }
-        .btable tr:hover td { background: #FAFAFA; }
-        .btable .c-file { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-                          font-family: 'JetBrains Mono', 'D2Coding', monospace; font-size: 12px; }
-        .btable .c-file a { color: #1F2937; text-decoration: none; }
-        .btable .c-file a:hover { color: #2563EB; text-decoration: underline; }
-        .btable .c-dim { color: #6B7280; white-space: nowrap; }
-        .st { display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 11px; font-weight: 700; white-space: nowrap; }
-        .st-SUCCESS { background: #DCFCE7; color: #166534; }
-        .st-ERROR { background: #FEE2E2; color: #B91C1C; }
-        .st-ANALYZING { background: #DBEAFE; color: #1D4ED8; }
-        .st-NOT_ANALYZED { background: #F3F4F6; color: #6B7280; }
-        .dom-tabs { margin-bottom: 12px; }
+        /* ── 분석 현황 ── 좁은 칸이면 세 종류를 위아래로, 넓어지면(처리함 아래로 내려가 전폭일 때) 세 칸으로 */
+        .kpi-blocks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; background: #E5E7EB;
+                      border-top: 1px solid #E5E7EB; border-radius: 0 0 9px 9px; overflow: hidden; }
+        @container side (min-width: 720px) { .kpi-blocks { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+        .kpi-block { display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; background: #fff; }
+        .kpi-hd { display: flex; align-items: baseline; gap: 8px; }
+        .kpi-name { font-size: 13.5px; font-weight: 700; color: #111827; white-space: nowrap; }
+        .kpi-link { font-size: 12px; color: #1D4ED8; text-decoration: none; white-space: nowrap; }
+        .kpi-link:hover { text-decoration: underline; }
+        .kpi-total { margin-left: auto; font-size: 12px; color: #6B7280; white-space: nowrap; }
+        .kpi-total b { font-size: 18px; color: #111827; font-variant-numeric: tabular-nums; }
+        .kpi-bar { display: flex; gap: 2px; height: 8px; border-radius: 2px; overflow: hidden; background: #F3F4F6; }
+        .kpi-bar span { flex: 1 0 0; min-width: 3px; }
+        .kb-ok { background: #4B5563; }
+        .kb-err { background: #DC2626; }
+        .kb-run { background: #2563EB; }
+        .kb-not { background: #D1D5DB; }
+        .kpi-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+        .kpi-stat-lbl { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #6B7280; white-space: nowrap; }
+        .kpi-stat-val { font-size: 16px; font-weight: 700; color: #111827; font-variant-numeric: tabular-nums; }
+        .kpi-stat.err .kpi-stat-val { color: #B91C1C; }
+        .kpi-stat.run .kpi-stat-val { color: #1D4ED8; }
+        .kpi-stat.zero .kpi-stat-val { color: #6B7280; font-weight: 400; }
+        .kpi-sevs { display: flex; flex-wrap: wrap; gap: 6px 14px; padding-top: 9px; border-top: 1px solid #F3F4F6; }
+        .kpi-sev { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #374151; white-space: nowrap; }
+        .kpi-sev::before { content: ''; width: 8px; height: 8px; border-radius: 2px; background: var(--dot); flex: none; }
+        .kpi-sev b { color: #111827; font-variant-numeric: tabular-nums; }
+        .kpi-sev.ds-Critical b { color: #B91C1C; }
+        .kpi-sev.zero, .kpi-sev.zero b { color: #6B7280; font-weight: 400; }
+
+        /* ── 최근 분석 표 ── */
+        .recent { overflow: hidden; }
+        .tbl-wrap { overflow-x: auto; border-top: 1px solid #E5E7EB; margin-bottom: -1px; }   /* 마지막 행의 선이 카드 테두리와 겹치게 */
+        .btable { width: 100%; min-width: 760px; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
+        .btable col.w-server { width: 15%; }
+        .btable col.w-st { width: 84px; }
+        .btable col.w-sev { width: 104px; }
+        .btable col.w-sig { width: 20%; }
+        .btable col.w-time { width: 148px; }
+        .btable th { text-align: left; font-size: 11px; font-weight: 600; color: #6B7280; padding: 8px 12px; background: #FAFAFA;
+                     border-bottom: 1px solid #E5E7EB; white-space: nowrap; }
+        .btable td { height: 36px; padding: 0 12px; border-bottom: 1px solid #F3F4F6; vertical-align: middle; color: #4B5563; }
+        .btable th:first-child, .btable td:first-child { padding-left: 18px; }
+        .btable th:last-child, .btable td:last-child { padding-right: 18px; }
+        .btable tbody tr:hover td { background: #FAFAFA; }
+        .btable .c-ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .c-file-in { display: flex; align-items: center; min-width: 0; }
+        .c-file-in .c-ell { min-width: 0; font-family: var(--font-mono); font-size: 12px; color: #111827; }
+        .c-file-in a.c-ell { text-decoration: none; }
+        .c-file-in a.c-ell:hover { color: #1D4ED8; text-decoration: underline; }
+        .btable .c-time { font-family: var(--font-mono); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .recent .al-empty { border-top: 1px solid #E5E7EB; }
 
         /* 전체 확인 모달 — common.css 는 .modal-ov/.modal-box base 와 버튼 색만 준다. 골격은 페이지 몫 */
         .modal-box { width: 90%; max-width: 400px; text-align: left; animation: modalIn .2s ease; }
@@ -155,8 +206,7 @@
         @keyframes modalOut { to { opacity: 0; transform: translateY(8px); } }
         /* OS '동작 줄이기' — CSS 로 끄고 JS 도 끝 이벤트를 기다리지 않는다(기다리면 화면이 멈춘 것처럼 남는다) */
         @media (prefers-reduced-motion: reduce) {
-            .al-item, .al-item.leaving, .al-ack-info, .al-side .btn-sm { transition: none; }
-            .al-item:hover { transform: none; }   /* 떠오르지 않고 색·그림자만 바뀐다 */
+            .al-item, .al-item.leaving, .al-group-hd.leaving, .al-side .btn-sm { transition: none; }
             .al-item.returning, .modal-box, .modal-ov.open, .modal-ov.closing,
             .modal-ov.closing .modal-box { animation: none; }
         }
@@ -169,14 +219,14 @@
         /* 개별 확인 모달의 대상 알람 — 옅은 배경 + 1px 테두리(좌측 색 띠 없음) */
         .cf-target { margin: 2px 0 12px; padding: 10px 12px; border: 1px solid #FECACA; border-radius: 8px; background: #FEF2F2; }
         .cf-target-ttl { font-size: 13px; font-weight: 600; color: #7F1D1D; word-break: break-word; }
-        .cf-target-meta { margin-top: 3px; font-size: 11.5px; color: #6B7280; font-family: 'JetBrains Mono', 'D2Coding', monospace;
-                          word-break: break-all; }
+        .cf-target-meta { margin-top: 3px; font-size: 11.5px; color: #6B7280; font-family: var(--font-mono); word-break: break-all; }
 
         @media (max-width: 900px) { .container { padding-left: 20px; } }
         @media (max-width: 640px) {
             .container { padding: 60px 14px 32px; }
-            .al-item { flex-direction: column; align-items: stretch; }
-            .al-side { flex-direction: row; align-items: center; justify-content: space-between; }
+            .card-tools { margin-left: 0; }
+            .al-item { grid-template-columns: 48px 8px minmax(0, 1fr); }
+            .al-side { grid-column: 3; justify-content: space-between; padding-top: 8px; }
         }
     </style>
 </head>
@@ -197,103 +247,127 @@
 </div>
 
 <div class="container">
-    <div class="page-hdr">
-        <div class="page-ttl">알림 현황판</div>
-        <div class="page-sub">힙 덤프 · 코어 파일 · GC 로그의 분석 현황과 최우선 알람(Critical · OOM)</div>
+    <div class="intro">
+        <p class="intro-txt">힙 덤프 · 코어 파일 · GC 로그의 분석 현황과 최우선 알람(Critical · OOM)</p>
         <!-- 관리자 전용 — 비관리자에게는 서버가 삭제된 파일의 행·알람을 아예 보내지 않는다 -->
-        <label th:if="${isAdmin}" class="del-toggle" title="삭제된 파일의 분석 기록·알람 표시 여부 (관리자 전용). KPI 는 늘 현존 파일만 셉니다.">
+        <label th:if="${isAdmin}" class="del-toggle" title="삭제된 파일의 분석 기록·알람 표시 여부 (관리자 전용). 분석 현황은 늘 현존 파일만 셉니다.">
             <input type="checkbox" id="showDeletedChk">
             <span>삭제된 파일 표시</span>
             <span class="del-cnt" th:text="'(' + ${deletedCount != null ? deletedCount : 0} + ')'">(0)</span>
         </label>
     </div>
 
-    <!-- ── 도메인별 KPI — 부분 갱신 조각(id = th:fragment, /api/alerts/fragments) ── -->
-    <div class="kpi-wrap" id="alertKpi" th:fragment="alertKpi">
-        <div class="kpi-grid">
-            <div class="kpi-card" th:each="d : ${ {'heap','core','gclog'} }"
-                 th:with="k=${kpi?.get(d)}">
-                <div class="kpi-hd">
-                    <span class="kpi-name" th:text="${d == 'heap'} ? '힙 덤프' : (${d == 'core'} ? '코어 파일' : 'GC 로그')">힙 덤프</span>
-                    <a class="kpi-link" th:href="${d == 'heap'} ? '/files' : (${d == 'core'} ? '/core-dump' : '/gc-log')">목록 →</a>
-                    <span class="kpi-total"><b th:text="${k != null ? k.total : 0}">0</b> 건</span>
-                </div>
-                <div class="kpi-stats">
-                    <div class="kpi-stat"><div class="kpi-stat-val" th:text="${k != null ? k.success : 0}">0</div><div class="kpi-stat-lbl">분석 완료</div></div>
-                    <div class="kpi-stat st-err"><div class="kpi-stat-val" th:text="${k != null ? k.error : 0}">0</div><div class="kpi-stat-lbl">실패</div></div>
-                    <div class="kpi-stat st-run"><div class="kpi-stat-val" th:text="${k != null ? k.analyzing : 0}">0</div><div class="kpi-stat-lbl">분석 중</div></div>
-                    <div class="kpi-stat"><div class="kpi-stat-val" th:text="${k != null ? k.notAnalyzed : 0}">0</div><div class="kpi-stat-lbl">미분석</div></div>
-                </div>
-                <div class="kpi-sevs" title="분석 완료 건의 파일 단위 심각도">
-                    <span class="sev sev-Critical" th:text="'Critical ' + ${k != null ? k.critical : 0}">Critical 0</span>
-                    <span class="sev sev-High" th:text="'High ' + ${k != null ? k.high : 0}">High 0</span>
-                    <span class="sev sev-Medium" th:text="'Medium ' + ${k != null ? k.medium : 0}">Medium 0</span>
-                    <span class="sev sev-Low" th:text="'Low ' + ${k != null ? k.low : 0}">Low 0</span>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ── 최우선 알람 ───────────────────────────────── -->
-    <div class="card">
-        <div class="card-hdr">
-            <span class="card-ttl">최우선 알람</span>
-            <span class="card-cnt" id="unackedCnt" th:classappend="${unackedCount != null and unackedCount > 0} ? 'hot' : ''"
-                  th:text="'미확인 ' + ${unackedCount != null ? unackedCount : 0}">미확인 0</span>
-            <div class="card-tools">
-                <div class="seg" id="ackFilter" role="group" aria-label="확인 상태">
-                    <button type="button" data-ack="unacked" aria-pressed="true">미확인</button>
-                    <button type="button" data-ack="all" aria-pressed="false">전체</button>
-                </div>
-                <div class="seg" id="domFilter" role="group" aria-label="분석 종류">
-                    <button type="button" data-dom="all" aria-pressed="true">전체</button>
-                    <button type="button" data-dom="heap" aria-pressed="false">힙</button>
-                    <button type="button" data-dom="core" aria-pressed="false">코어</button>
-                    <button type="button" data-dom="gclog" aria-pressed="false">GC</button>
-                </div>
-                <button type="button" class="btn-sm" id="ackAllBtn" onclick="openAckAll()"
-                        th:disabled="${unackedCount == null or unackedCount == 0}">전체 확인</button>
-            </div>
-        </div>
-        <!-- 부분 갱신 조각. 미확인 수·삭제 건수는 data-* 로 실어 훅이 #unackedCnt/#ackAllBtn/.del-cnt 를 맞춘다(조각 밖 요소) -->
-        <div class="al-list" id="alertList" th:fragment="alertList"
-             th:attr="data-unacked=${unackedCount != null ? unackedCount : 0},data-deleted-count=${deletedCount != null ? deletedCount : 0}">
-            <div class="al-item" th:each="a : ${alerts}" th:classappend="${a.acked} ? 'acked' : ''" th:hidden="${a.fileDeleted}"
-                 th:attr="data-key=${a.key},data-domain=${a.domain},data-acked=${a.acked},data-deleted=${a.fileDeleted}">
-                <div class="al-main">
-                    <div class="al-top">
-                        <span class="al-chip" th:text="${a.domain == 'heap'} ? '힙 덤프' : (${a.domain == 'core'} ? '코어덤프' : 'GC 로그')">힙 덤프</span>
-                        <span class="sev sev-Critical" th:text="${a.severity}">Critical</span>
-                        <span th:text="${a.occurredAtLabel}">2026-09-19 10:00</span>
-                        <span th:if="${a.serverName != null and !#strings.isEmpty(a.serverName)}" th:text="'· ' + ${a.serverName}">· server</span>
-                        <span class="al-deleted" th:if="${a.fileDeleted}">deleted</span>
+    <div class="board-row">
+        <!-- ── 최우선 알람 처리함 ───────────────────────────── -->
+        <section class="card inbox" aria-labelledby="inboxTtl">
+            <div class="card-hdr">
+                <h2 class="card-ttl" id="inboxTtl">최우선 알람</h2>
+                <span class="card-cnt" id="unackedCnt" th:classappend="${unackedCount != null and unackedCount > 0} ? 'hot' : ''">미확인 <b th:text="${unackedCount != null ? unackedCount : 0}">0</b>건</span>
+                <div class="card-tools">
+                    <div class="seg" id="ackFilter" role="group" aria-label="확인 상태">
+                        <button type="button" data-ack="unacked" aria-pressed="true">미확인</button>
+                        <button type="button" data-ack="all" aria-pressed="false">전체</button>
                     </div>
-                    <div class="al-ttl" th:text="${a.title}">OOM 탐지</div>
-                    <div class="al-detail" th:if="${a.detail != null}" th:text="${a.detail}">상세</div>
-                    <div class="al-file" th:title="${a.filename}">
-                        <a th:if="${a.link != null}" th:href="${a.link}" th:text="${a.filename}">dump.hprof</a>
-                        <span th:if="${a.link == null}" th:text="${a.filename}">dump.hprof</span>
+                    <div class="seg" id="domFilter" role="group" aria-label="분석 종류">
+                        <button type="button" data-dom="all" aria-pressed="true">전체</button>
+                        <button type="button" data-dom="heap" aria-pressed="false">힙</button>
+                        <button type="button" data-dom="core" aria-pressed="false">코어</button>
+                        <button type="button" data-dom="gclog" aria-pressed="false">GC</button>
+                    </div>
+                    <button type="button" class="btn-sm" id="ackAllBtn" onclick="openAckAll()"
+                            th:disabled="${unackedCount == null or unackedCount == 0}">전체 확인</button>
+                </div>
+            </div>
+            <!-- 스크롤 칸 — 조각 밖이라 부분 갱신 뒤에도 스크롤 위치·높이(fitList)가 남는다 -->
+            <div class="al-scroll" id="alertScroll">
+            <!-- 부분 갱신 조각. 미확인 수·삭제 건수는 data-* 로 실어 훅이 #unackedCnt/#ackAllBtn/.del-cnt 를 맞춘다(조각 밖 요소).
+                 묶음(오늘·어제·이전)은 서버가 요청 시점 날짜로 나눈다. 묶음별 건수·빈 묶음 숨김·첫 행 표시는 필터를 건 뒤 JS 가 맞춘다 -->
+            <div class="al-list" id="alertList" th:fragment="alertList"
+                 th:attr="data-unacked=${unackedCount != null ? unackedCount : 0},data-deleted-count=${deletedCount != null ? deletedCount : 0}">
+                <div class="al-group" th:each="g : ${alertGroups}" th:attr="data-group=${g.key}">
+                    <div class="al-group-hd">
+                        <span class="al-group-ttl" th:text="${g.label}">오늘</span>
+                        <span class="al-group-cnt" th:text="${#lists.size(g.entries)} + '건'">0건</span>
+                    </div>
+                    <div class="al-item" th:each="en : ${g.entries}" th:with="a=${en.alert}"
+                         th:classappend="${a.acked} ? 'acked' : ''" th:hidden="${a.fileDeleted}"
+                         th:attr="data-key=${a.key},data-domain=${a.domain},data-acked=${a.acked},data-deleted=${a.fileDeleted}">
+                        <div class="al-when" th:title="${a.occurredAtLabel}">
+                            <div class="al-date" th:if="${en.date != null}" th:text="${en.date}">12-03</div>
+                            <div class="al-time" th:text="${en.time}">10:00</div>
+                        </div>
+                        <span class="al-mark" aria-hidden="true"></span>
+                        <div class="al-main">
+                            <div class="al-ttl" th:text="${a.title}">OOM 탐지</div>
+                            <div class="al-detail" th:if="${a.detail != null}" th:text="${a.detail}">상세</div>
+                            <div class="al-meta">
+                                <span class="al-dom" th:text="${a.domain == 'heap'} ? '힙 덤프' : (${a.domain == 'core'} ? '코어 파일' : 'GC 로그')">힙 덤프</span>
+                                <span class="al-srv al-sep" th:if="${a.serverName != null and !#strings.isEmpty(a.serverName)}" th:text="${a.serverName}" th:title="${a.serverName}">server</span>
+                                <span class="al-file al-sep" th:title="${a.filename}"><a th:if="${a.link != null}" th:href="${a.link}" th:text="${a.filename}">dump.hprof</a><span th:if="${a.link == null}" th:text="${a.filename}">dump.hprof</span></span>
+                                <span class="al-deleted" th:if="${a.fileDeleted}">deleted</span>
+                            </div>
+                        </div>
+                        <div class="al-side">
+                            <span class="al-ack-info" th:text="${a.acked} ? ('확인: ' + ${a.ackedBy} + ' · ' + ${a.ackedAtLabel}) : ''"></span>
+                            <button type="button" class="btn-sm" data-act="toggle-ack" th:text="${a.acked} ? '확인 취소' : '확인'">확인</button>
+                        </div>
                     </div>
                 </div>
-                <div class="al-side">
-                    <span class="al-ack-info" th:text="${a.acked} ? ('ACK: ' + ${a.ackedBy} + ' · ' + ${a.ackedAtLabel}) : ''"></span>
-                    <button type="button" class="btn-sm" data-act="toggle-ack" th:text="${a.acked} ? '확인 취소' : '확인'">확인</button>
+            </div>
+            <div class="al-empty" id="alertEmpty" hidden>표시할 알람이 없습니다.</div>
+            </div>
+        </section>
+
+        <!-- ── 분석 현황 — 부분 갱신 조각(id = th:fragment, /api/alerts/fragments) ── -->
+        <section class="card side" aria-labelledby="kpiTtl">
+            <div class="card-hdr">
+                <h2 class="card-ttl" id="kpiTtl">분석 현황</h2>
+                <span class="card-note" title="삭제된 파일은 세지 않습니다">현존 파일 기준</span>
+            </div>
+            <div class="kpi-blocks" id="alertKpi" th:fragment="alertKpi">
+                <div class="kpi-block" th:each="d : ${ {'heap','core','gclog'} }" th:with="k=${kpi?.get(d)}"
+                     th:attr="data-kpi=${d},data-total=${k != null ? k.total : 0}">
+                    <div class="kpi-hd">
+                        <span class="kpi-name" th:text="${d == 'heap'} ? '힙 덤프' : (${d == 'core'} ? '코어 파일' : 'GC 로그')">힙 덤프</span>
+                        <a class="kpi-link" th:href="${d == 'heap'} ? '/files' : (${d == 'core'} ? '/core-dump' : '/gc-log')">목록 →</a>
+                        <span class="kpi-total"><b th:text="${k != null ? k.total : 0}">0</b> 건</span>
+                    </div>
+                    <!-- 분석 상태 비율 — 칸 폭 = 건수(flex-grow). 0 인 칸은 그리지 않는다 -->
+                    <div class="kpi-bar" role="img"
+                         th:attr="aria-label=${k != null} ? ('분석 상태 비율 — 완료 ' + ${k.success} + ' · 실패 ' + ${k.error} + ' · 분석 중 ' + ${k.analyzing} + ' · 미분석 ' + ${k.notAnalyzed}) : '분석 기록 없음'">
+                        <span class="kb-ok" th:if="${k != null and k.success > 0}" th:style="'flex-grow: ' + ${k.success}"></span>
+                        <span class="kb-err" th:if="${k != null and k.error > 0}" th:style="'flex-grow: ' + ${k.error}"></span>
+                        <span class="kb-run" th:if="${k != null and k.analyzing > 0}" th:style="'flex-grow: ' + ${k.analyzing}"></span>
+                        <span class="kb-not" th:if="${k != null and k.notAnalyzed > 0}" th:style="'flex-grow: ' + ${k.notAnalyzed}"></span>
+                    </div>
+                    <div class="kpi-stats">
+                        <div class="kpi-stat" th:classappend="${k == null or k.success == 0} ? 'zero' : ''"><div class="kpi-stat-lbl"><span class="dot kb-ok"></span>완료</div><div class="kpi-stat-val" th:text="${k != null ? k.success : 0}">0</div></div>
+                        <div class="kpi-stat err" th:classappend="${k == null or k.error == 0} ? 'zero' : ''"><div class="kpi-stat-lbl"><span class="dot kb-err"></span>실패</div><div class="kpi-stat-val" th:text="${k != null ? k.error : 0}">0</div></div>
+                        <div class="kpi-stat run" th:classappend="${k == null or k.analyzing == 0} ? 'zero' : ''"><div class="kpi-stat-lbl"><span class="dot kb-run"></span>분석 중</div><div class="kpi-stat-val" th:text="${k != null ? k.analyzing : 0}">0</div></div>
+                        <div class="kpi-stat" th:classappend="${k == null or k.notAnalyzed == 0} ? 'zero' : ''"><div class="kpi-stat-lbl"><span class="dot kb-not"></span>미분석</div><div class="kpi-stat-val" th:text="${k != null ? k.notAnalyzed : 0}">0</div></div>
+                    </div>
+                    <div class="kpi-sevs" title="분석 완료 건의 파일 단위 심각도">
+                        <span class="kpi-sev ds-Critical" th:classappend="${k == null or k.critical == 0} ? 'zero' : ''">Critical <b th:text="${k != null ? k.critical : 0}">0</b></span>
+                        <span class="kpi-sev ds-High" th:classappend="${k == null or k.high == 0} ? 'zero' : ''">High <b th:text="${k != null ? k.high : 0}">0</b></span>
+                        <span class="kpi-sev ds-Medium" th:classappend="${k == null or k.medium == 0} ? 'zero' : ''">Medium <b th:text="${k != null ? k.medium : 0}">0</b></span>
+                        <span class="kpi-sev ds-Low" th:classappend="${k == null or k.low == 0} ? 'zero' : ''">Low <b th:text="${k != null ? k.low : 0}">0</b></span>
+                    </div>
                 </div>
             </div>
-        </div>
-        <div class="al-empty" id="alertEmpty" hidden>표시할 알람이 없습니다.</div>
+        </section>
     </div>
 
-    <!-- ── 도메인별 최근 분석 ─────────────────────────── -->
-    <div class="card">
+    <!-- ── 종류별 최근 분석 ─────────────────────────── -->
+    <section class="card recent" aria-labelledby="recentTtl">
         <div class="card-hdr">
-            <span class="card-ttl">최근 분석 현황</span>
-            <span class="page-sub">종류별 최근 50건</span>
-        </div>
-        <div class="seg dom-tabs" id="rowTabs" role="group" aria-label="분석 종류">
-            <button type="button" data-tab="heap" aria-pressed="true">힙 덤프</button>
-            <button type="button" data-tab="core" aria-pressed="false">코어 파일</button>
-            <button type="button" data-tab="gclog" aria-pressed="false">GC 로그</button>
+            <h2 class="card-ttl" id="recentTtl">최근 분석</h2>
+            <!-- 탭의 건수 = 분석 현황의 전체 건수(현존 파일). 부분 갱신 뒤 훅이 #alertKpi 의 data-total 로 맞춘다 -->
+            <div class="seg" id="rowTabs" role="group" aria-label="분석 종류">
+                <button type="button" data-tab="heap" aria-pressed="true">힙 덤프<span class="tab-cnt" data-tab-cnt="heap" th:text="${kpi?.get('heap')?.total ?: 0}">0</span></button>
+                <button type="button" data-tab="core" aria-pressed="false">코어 파일<span class="tab-cnt" data-tab-cnt="core" th:text="${kpi?.get('core')?.total ?: 0}">0</span></button>
+                <button type="button" data-tab="gclog" aria-pressed="false">GC 로그<span class="tab-cnt" data-tab-cnt="gclog" th:text="${kpi?.get('gclog')?.total ?: 0}">0</span></button>
+            </div>
+            <span class="card-note">종류별 최근 50건</span>
         </div>
         <!-- 부분 갱신 조각 — 탭(#rowTabs)은 조각 밖. 교체 뒤 훅이 현재 탭 기준으로 hidden 을 다시 맞춘다 -->
         <div id="alertRows" th:fragment="alertRows">
@@ -301,6 +375,7 @@
              th:with="list=${rows?.get(d)}">
             <div class="tbl-wrap" th:if="${list != null and !#lists.isEmpty(list)}">
                 <table class="btable">
+                    <colgroup><col><col class="w-server"><col class="w-st"><col class="w-sev"><col class="w-sig"><col class="w-time"></colgroup>
                     <thead><tr>
                         <th>파일</th>
                         <th th:text="${d == 'core'} ? '실행 파일' : '서버'">서버</th>
@@ -308,18 +383,18 @@
                     </tr></thead>
                     <tbody>
                     <tr th:each="r : ${list}" th:hidden="${r.fileDeleted}" th:attr="data-deleted=${r.fileDeleted}">
-                        <td class="c-file" th:title="${r.filename}">
-                            <a th:if="${r.link != null}" th:href="${r.link}" th:text="${r.filename}">file</a>
-                            <span th:if="${r.link == null}" th:text="${r.filename}">file</span>
+                        <td><div class="c-file-in" th:title="${r.filename}">
+                            <a class="c-ell" th:if="${r.link != null}" th:href="${r.link}" th:text="${r.filename}">file</a>
+                            <span class="c-ell" th:if="${r.link == null}" th:text="${r.filename}">file</span>
                             <span class="al-deleted" th:if="${r.fileDeleted}">deleted</span>
-                        </td>
-                        <td class="c-dim" th:text="${r.serverName != null and !#strings.isEmpty(r.serverName)} ? ${r.serverName} : '—'">—</td>
+                        </div></td>
+                        <td class="c-ell" th:text="${r.serverName != null and !#strings.isEmpty(r.serverName)} ? ${r.serverName} : '—'">—</td>
                         <td><span class="st" th:classappend="'st-' + ${r.status}"
                                   th:text="${r.status == 'SUCCESS'} ? '완료' : (${r.status == 'ERROR'} ? '실패' : (${r.status == 'ANALYZING'} ? '분석 중' : '미분석'))">완료</span></td>
                         <td><span class="sev" th:classappend="${r.severity != null} ? ('sev-' + ${r.severity}) : 'sev-none'"
                                   th:text="${r.severity != null} ? ${r.severity} : '—'">—</span></td>
-                        <td class="c-dim" th:text="${r.keySignal != null} ? ${r.keySignal} : '—'">—</td>
-                        <td class="c-dim" th:text="${r.analyzedAtLabel}">—</td>
+                        <td class="c-ell" th:text="${r.keySignal != null} ? ${r.keySignal} : '—'" th:title="${r.keySignal}">—</td>
+                        <td class="c-time" th:text="${r.analyzedAtLabel}">—</td>
                     </tr>
                     </tbody>
                 </table>
@@ -329,7 +404,7 @@
             <div class="al-empty" data-rows-empty hidden>표시할 분석 기록이 없습니다. (삭제된 파일은 '삭제된 파일 표시' 로 볼 수 있습니다)</div>
         </div>
         </div>
-    </div>
+    </section>
 </div>
 
 <!-- 확인(ACK) 모달 — 전체 확인·개별 확인 공용. 확인은 전체 사용자에게 공유되므로 누르기 전에 한 번 더 묻는다 -->
@@ -351,6 +426,7 @@
     var TAG = '[AlertBoard]';
     var FILTER_KEY = 'alertBoardFilter';
     var list = document.getElementById('alertList');
+    var scroller = document.getElementById('alertScroll');
     var empty = document.getElementById('alertEmpty');
     var cnt = document.getElementById('unackedCnt');
     var ackAllBtn = document.getElementById('ackAllBtn');
@@ -384,11 +460,63 @@
             r.hidden = !ok;
             if (ok) shown++;
         }
+        syncGroups();
         empty.hidden = shown > 0;
         empty.textContent = rows.length === 0 ? '최우선 알람이 없습니다.'
             : (filter.ack === 'unacked' ? '미확인 알람이 없습니다.' : '표시할 알람이 없습니다.');
         press('ackFilter', 'data-ack', filter.ack);
         press('domFilter', 'data-dom', filter.dom);
+        fitList();
+    }
+
+    /** 처리함이 스크롤 없이 보여 주는 알람 수 — 넘으면 목록 칸(#alertScroll) 안에서 스크롤한다 */
+    var FIT_ROWS = 5;
+
+    /**
+     * 목록 칸의 기준 높이 = 보이는 알람 5번째 행의 아래 끝(묶음 머리글 포함). 5건 이하면 비워 둬 내용대로 둔다.
+     * 칸은 flex 로 카드를 채우므로 옆 '분석 현황' 이 더 높으면 그만큼 더 보이고, 낮으면 현황 카드가 이 높이까지 늘어난다
+     * — 두 카드는 늘 같은 높이다. 접히는 중(.leaving)인 행은 세지 않는다(빠진 뒤의 높이로 미리 맞춘다).
+     */
+    function fitList() {
+        var rows = items(), n = 0, fifth = null;
+        for (var i = 0; i < rows.length; i++) {
+            var r = rows[i];
+            if (r.hidden || r.classList.contains('leaving') || !r.getClientRects().length) continue;
+            if (++n === FIT_ROWS) fifth = r;
+        }
+        var h = n > FIT_ROWS ? Math.ceil(fifth.getBoundingClientRect().bottom - list.getBoundingClientRect().top) + 'px' : '';
+        if (scroller.style.height !== h) scroller.style.height = h;
+    }
+    // 폭이 바뀌어 줄바꿈이 달라지거나(창·좌측 배너), 글꼴이 늦게 들어오거나, 행이 접히는 동안에도 다시 잰다.
+    // 다음 프레임으로 미룬다 — 콜백 안에서 높이를 바꾸면 스크롤바가 생기며 폭이 바뀌어 'ResizeObserver loop' 경고가 난다
+    var fitQueued = false;
+    function queueFit() {
+        if (fitQueued) return;
+        fitQueued = true;
+        requestAnimationFrame(function () { fitQueued = false; fitList(); });
+    }
+    if (window.ResizeObserver) new ResizeObserver(queueFit).observe(list);
+    else window.addEventListener('resize', queueFit);
+
+    /** 날짜 묶음 — 보이는 행 수를 머리글에 쓰고, 다 숨겨진 묶음은 감추고, 첫 행에 표시(머리글 아래 선 겹침 방지).
+        빠지는 연출로 접어 둔 머리글도 여기서 원래대로 돌린다(묶음이 감춰진 뒤라 다시 튀어나오지 않는다). */
+    function syncGroups() {
+        var groups = list.querySelectorAll('.al-group');
+        for (var g = 0; g < groups.length; g++) {
+            var grp = groups[g], rs = grp.querySelectorAll('.al-item'), n = 0, first = null;
+            for (var j = 0; j < rs.length; j++) {
+                if (!rs[j].hidden) { n++; if (!first) first = rs[j]; }
+            }
+            for (var k = 0; k < rs.length; k++) {
+                var isFirst = rs[k] === first;
+                if (rs[k].classList.contains('first') !== isFirst) rs[k].classList.toggle('first', isFirst);
+            }
+            grp.hidden = n === 0;
+            var hd = grp.querySelector('.al-group-hd');
+            if (hd && hd.classList.contains('leaving')) { hd.classList.remove('leaving'); hd.style.height = ''; }
+            var c = grp.querySelector('.al-group-cnt');
+            if (c) c.textContent = n + '건';
+        }
     }
 
     function press(boxId, attr, value) {
@@ -402,7 +530,7 @@
     }
 
     function setCount(n) {
-        cnt.textContent = '미확인 ' + n;
+        cnt.querySelector('b').textContent = String(n);
         cnt.classList.toggle('hot', n > 0);
         ackAllBtn.disabled = n === 0;
     }
@@ -417,7 +545,7 @@
     function paint(row, acked, by, at) {
         row.setAttribute('data-acked', String(acked));
         row.classList.toggle('acked', acked);
-        row.querySelector('.al-ack-info').textContent = acked ? 'ACK: ' + by + ' · ' + at : '';
+        row.querySelector('.al-ack-info').textContent = acked ? '확인: ' + by + ' · ' + at : '';
         row.querySelector('[data-act="toggle-ack"]').textContent = acked ? '확인 취소' : '확인';
     }
 
@@ -426,12 +554,29 @@
        끝 이벤트를 기다리면 화면이 멈춘 것처럼 남는다. */
     function motionOff() { return !Common.afterMotion || Common.reduceMotion(); }
 
-    /** 목록에서 빠질 행을 접으며 뺀 뒤 done — 높이를 고정해야 0 으로의 트랜지션이 돈다 */
+    /** 높이를 지금 값으로 고정한 뒤 .leaving 으로 0 까지 접는다 — 고정하지 않으면 auto→0 트랜지션이 돌지 않는다 */
+    function fold(el) {
+        el.style.height = el.offsetHeight + 'px';
+        void el.offsetHeight;
+        el.classList.add('leaving');
+    }
+
+    /** 이 행 말고 묶음에 남아 보일 행이 있는가 — 없으면 머리글도 함께 접는다(행만 접히고 머리글이 뒤늦게 툭 사라지지 않게) */
+    function othersStay(grp, row) {
+        var rs = grp.querySelectorAll('.al-item');
+        for (var i = 0; i < rs.length; i++) {
+            if (rs[i] !== row && !rs[i].hidden && !rs[i].classList.contains('leaving')) return true;
+        }
+        return false;
+    }
+
+    /** 목록에서 빠질 행을 접으며 뺀 뒤 done. 머리글은 syncGroups 가 묶음을 감춘 뒤 원래대로 돌린다 */
     function leaveRow(row, done) {
         if (!row || row.hidden || motionOff()) { done(); return; }
-        row.style.height = row.offsetHeight + 'px';
-        void row.offsetHeight;
-        row.classList.add('leaving');
+        var grp = row.closest('.al-group');
+        var hd = grp ? grp.querySelector('.al-group-hd') : null;
+        if (hd && !hd.classList.contains('leaving') && !othersStay(grp, row)) fold(hd);
+        fold(row);
         // 가장 오래 걸리는 속성(height)에서 끝낸다 — 투명도에서 끝내면 접힘이 잘린다
         Common.afterMotion(row, 'transitionend', 320, function () {
             row.classList.remove('leaving');
@@ -446,7 +591,7 @@
         row.classList.remove('returning');
         void row.offsetWidth;   // 연속으로 눌러도 다시 재생되게
         row.classList.add('returning');
-        Common.afterMotion(row, 'animationend', 700, function () { row.classList.remove('returning'); });
+        Common.afterMotion(row, 'animationend', 800, function () { row.classList.remove('returning'); });
     }
 
     /**
@@ -460,17 +605,18 @@
             leaveRow(row, function () { paint(row, true, by, at); if (done) done(); });
             return;
         }
-        paint(row, true, by, at);         // 전체 보기 — 자리에 남아 '확인됨' 으로 옮겨 간다
+        paint(row, true, by, at);         // 전체 보기 — 자리에 남아 '확인됨'(빈 점·옅은 제목)으로 옮겨 간다
         if (done) done();
     }
 
+    // 사용자가 필터를 바꾸면 목록을 맨 위부터 보여 준다(부분 갱신은 스크롤 위치를 그대로 둔다)
     document.getElementById('ackFilter').addEventListener('click', function (ev) {
         var b = ev.target.closest('button'); if (!b) return;
-        filter.ack = b.getAttribute('data-ack'); saveFilter(); applyFilter();
+        filter.ack = b.getAttribute('data-ack'); saveFilter(); applyFilter(); scroller.scrollTop = 0;
     });
     document.getElementById('domFilter').addEventListener('click', function (ev) {
         var b = ev.target.closest('button'); if (!b) return;
-        filter.dom = b.getAttribute('data-dom'); saveFilter(); applyFilter();
+        filter.dom = b.getAttribute('data-dom'); saveFilter(); applyFilter(); scroller.scrollTop = 0;
     });
 
     /* ── 확인(ACK) 모달 — 전체 확인·개별 확인 공용 ─────────────────
@@ -552,7 +698,7 @@
                 okLabel: '확인 처리',
                 trigger: b,
                 bodyHtml: '<div class="cf-target"><div class="cf-target-ttl">' + Common.escHtml(textOf(row, '.al-ttl')) + '</div>'
-                    + '<div class="cf-target-meta">' + Common.escHtml(textOf(row, '.al-chip')) + ' · ' + Common.escHtml(textOf(row, '.al-file'))
+                    + '<div class="cf-target-meta">' + Common.escHtml(textOf(row, '.al-dom')) + ' · ' + Common.escHtml(textOf(row, '.al-file'))
                     + '</div></div>이 알람을 확인 처리합니다. 확인은 전체 사용자에게 공유되어 모든 사용자의 알림에서 빠집니다.'
                     + '<br><span style="color:#6B7280">(현황판에서 확인을 취소할 수 있습니다)</span>',
                 run: function () {
@@ -629,6 +775,15 @@
         if (window.SegThumb) SegThumb.slideIn(document.querySelectorAll('[data-rows="' + tab + '"]'), dir);
     });
 
+    /** 탭 건수 = 분석 현황의 전체 건수 — 탭은 조각 밖이라 KPI 조각이 바뀌면 여기서 맞춘다(폭이 바뀌면 SegThumb 가 따라간다) */
+    function syncTabCounts() {
+        var ks = document.querySelectorAll('#alertKpi [data-kpi]');
+        for (var i = 0; i < ks.length; i++) {
+            var c = document.querySelector('#rowTabs [data-tab-cnt="' + ks[i].getAttribute('data-kpi') + '"]');
+            if (c && c.textContent !== ks[i].getAttribute('data-total')) c.textContent = ks[i].getAttribute('data-total');
+        }
+    }
+
     /* 토글 3종의 미끄러지는 선택 표시 — aria-pressed 변화를 모듈이 따라간다 */
     if (window.SegThumb) {
         ['ackFilter', 'domFilter', 'rowTabs'].forEach(function (id) {
@@ -658,12 +813,13 @@
         catch (e) { Common.logIgnored(TAG + ' 삭제 표시 설정 저장 실패', e); }
         applyDeletedRows();
         applyFilter();
+        scroller.scrollTop = 0;
     });
 
     applyDeletedRows();
     applyFilter();
 
-    /* ── 부분 갱신(설정 주기) — KPI·알람 목록·최근 분석 표. 필터·탭·모달은 조각 밖이라 그대로 남는다 ──
+    /* ── 부분 갱신(설정 주기) — 분석 현황·알람 목록·최근 분석 표. 필터·탭·모달은 조각 밖이라 그대로 남는다 ──
        ACK 모달이 열려 있거나 처리 중·연출 중이면 건너뛴다(행 참조가 죽지 않게). */
     window._alertLive = window.LiveRefresh ? LiveRefresh.start({
         url: '/api/alerts/fragments',
@@ -679,6 +835,7 @@
                 var dc = document.querySelector('.del-cnt');
                 if (dc) dc.textContent = '(' + (list.getAttribute('data-deleted-count') || '0') + ')';
             }
+            if (ids.indexOf('alertKpi') >= 0) syncTabCounts();
             if (ids.indexOf('alertRows') >= 0) {
                 var blocks = document.querySelectorAll('[data-rows]');
                 for (var i = 0; i < blocks.length; i++) blocks[i].hidden = blocks[i].getAttribute('data-rows') !== curTab;

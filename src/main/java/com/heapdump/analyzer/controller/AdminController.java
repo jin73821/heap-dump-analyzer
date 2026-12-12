@@ -47,12 +47,38 @@ public class AdminController {
         return auth != null ? auth.getName() : "unknown";
     }
 
+    /**
+     * 실패 감사 로그의 사유 — 검증 실패(IllegalArgumentException)는 서비스가 만든 안내 문구라 그대로(한 줄로) 남기고,
+     * 그 밖의 예외는 클래스명만 남긴다. DB 예외 메시지에는 SQL·바인딩 값(비밀번호 해시 등)이 섞일 수 있다.
+     */
+    /**
+     * 화면에 보여 줄 프록시 헤더 요약 — 값은 클라이언트가 지어낼 수 있으므로 IP 에 쓰이는 문자(숫자·영문 a-f·{@code . : , [ ]}·공백)만
+     * 남기고 120자로 자른다. 헤더가 없으면 "없음".
+     */
+    static String forwardedSummary(HttpServletRequest request) {
+        for (String h : new String[]{"X-Forwarded-For", "X-Real-IP", "Proxy-Client-IP", "WL-Proxy-Client-IP"}) {
+            String v = request.getHeader(h);
+            if (v == null || v.isBlank()) continue;
+            String clean = v.replaceAll("[^0-9A-Fa-f.:,\\[\\] ]", "?").trim();
+            if (clean.length() > 120) clean = clean.substring(0, 120) + "…";
+            return h + ": " + clean;
+        }
+        return "없음";
+    }
+
+    private static String failReason(Exception e) {
+        return e instanceof IllegalArgumentException
+                ? com.heapdump.analyzer.util.AuthUtil.logSafe(e.getMessage())
+                : e.getClass().getSimpleName();
+    }
+
     private final UserService userService;
     private final LoginHistoryRepository loginHistoryRepository;
     private final JdbcTemplate jdbcTemplate;
     private final com.heapdump.analyzer.service.PasswordPolicyConfigService passwordPolicy;
     private final com.heapdump.analyzer.service.TwoFactorConfigService twoFactorConfig;
     private final com.heapdump.analyzer.service.AccountLockPolicyConfigService accountLockPolicy;
+    private final com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig;
 
     @Autowired(required = false)
     private FindByIndexNameSessionRepository<? extends Session> sessionRepository;
@@ -62,17 +88,19 @@ public class AdminController {
                            JdbcTemplate jdbcTemplate,
                            com.heapdump.analyzer.service.PasswordPolicyConfigService passwordPolicy,
                            com.heapdump.analyzer.service.TwoFactorConfigService twoFactorConfig,
-                           com.heapdump.analyzer.service.AccountLockPolicyConfigService accountLockPolicy) {
+                           com.heapdump.analyzer.service.AccountLockPolicyConfigService accountLockPolicy,
+                           com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig) {
         this.userService = userService;
         this.loginHistoryRepository = loginHistoryRepository;
         this.jdbcTemplate = jdbcTemplate;
         this.passwordPolicy = passwordPolicy;
         this.twoFactorConfig = twoFactorConfig;
         this.accountLockPolicy = accountLockPolicy;
+        this.clientIpConfig = clientIpConfig;
     }
 
     @GetMapping("/admin/users")
-    public String usersPage(org.springframework.ui.Model model) {
+    public String usersPage(org.springframework.ui.Model model, jakarta.servlet.http.HttpServletRequest request) {
         // 사용자 행은 /api/admin/users 로 JS 가 채운다 (서버 렌더 th:each 제거 — 필터 정합성)
         // 설정 탭(2차인증 / 비밀번호 만료 — General 에서 이동)용 모델
         model.addAttribute("twoFactorMode", twoFactorConfig.getTwoFactorMode());
@@ -86,6 +114,12 @@ public class AdminController {
         model.addAttribute("accountLockoutEnabled", accountLockPolicy.isEnabled());
         model.addAttribute("accountLockoutThreshold", accountLockPolicy.getThreshold());
         model.addAttribute("accountLockoutAdminExempt", accountLockPolicy.isAdminExempt());
+        // 클라이언트 IP 카드 — 프록시 IP 사용 ON/OFF + 지금 이 요청이 어떻게 보이는지(관리자가 프록시 주소를 알아내는 단서)
+        model.addAttribute("proxyIpEnabled", clientIpConfig.isProxyEnabled());
+        model.addAttribute("proxyIpAddresses", clientIpConfig.getProxyAddresses());
+        model.addAttribute("clientIpRemote", request.getRemoteAddr());
+        model.addAttribute("clientIpForwarded", forwardedSummary(request));
+        model.addAttribute("clientIpResolved", com.heapdump.analyzer.util.ClientIp.resolve(request));
         return "admin/users";
     }
 
@@ -161,7 +195,8 @@ public class AdminController {
 
     @PostMapping("/api/admin/users")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> createUser(@RequestBody Map<String, String> body) {
+    public ResponseEntity<Map<String, Object>> createUser(@RequestBody Map<String, String> body,
+                                                          org.springframework.security.core.Authentication auth) {
         Map<String, Object> result = new HashMap<>();
         try {
             String username = body.get("username");
@@ -171,10 +206,15 @@ public class AdminController {
             User.Role role = User.Role.valueOf(roleStr);
 
             User user = userService.createUser(username, password, displayName, role);
+            // 비밀번호는 남기지 않는다. username 은 서비스가 형식 검증을 마친 값
+            logger.info("[User] action=create target={} id={} role={} by={}",
+                    com.heapdump.analyzer.util.AuthUtil.logSafe(username), user.getId(), role, who(auth));
             result.put("success", true);
             result.put("userId", user.getId());
             return ResponseEntity.ok(result);
         } catch (Exception e) {
+            logger.warn("[User] action=create FAILED target={} by={} — {}",
+                    com.heapdump.analyzer.util.AuthUtil.logSafe(body.get("username")), who(auth), failReason(e));
             result.put("success", false);
             result.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(result);
@@ -184,17 +224,31 @@ public class AdminController {
     @PutMapping("/api/admin/users/{id}")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> updateUser(@PathVariable Long id,
-                                                          @RequestBody Map<String, String> body) {
+                                                          @RequestBody Map<String, String> body,
+                                                          org.springframework.security.core.Authentication auth) {
         Map<String, Object> result = new HashMap<>();
         try {
             String displayName = body.get("displayName");
             User.Role role = body.containsKey("role") ? User.Role.valueOf(body.get("role")) : null;
             Boolean enabled = body.containsKey("enabled") ? Boolean.valueOf(body.get("enabled")) : null;
 
-            userService.updateUser(id, displayName, role, enabled);
+            // 변경 전 값은 먼저 원시값으로 잡는다 — open-in-view 로 같은 엔티티가 update 에서 바뀐다
+            User before = userService.findById(id).orElse(null);
+            String target = before != null ? before.getUsername() : String.valueOf(id);
+            Object roleBefore = before != null ? before.getRole() : null;
+            Object enabledBefore = before != null ? before.isEnabled() : null;
+            String nameBefore = before != null ? before.getDisplayName() : null;
+
+            User after = userService.updateUser(id, displayName, role, enabled);
+            // 표시 이름은 자유 입력이라 바뀌었는지만 남긴다
+            logger.info("[User] action=update target={} role={}->{} enabled={}->{} displayNameChanged={} by={}",
+                    target, roleBefore, after != null ? after.getRole() : role,
+                    enabledBefore, after != null ? (Object) after.isEnabled() : enabled,   // (Object) — boolean/Boolean 삼항은 null 언박싱 NPE
+                    displayName != null && !displayName.equals(nameBefore), who(auth));
             result.put("success", true);
             return ResponseEntity.ok(result);
         } catch (Exception e) {
+            logger.warn("[User] action=update FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
             result.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(result);
@@ -284,13 +338,18 @@ public class AdminController {
 
     @DeleteMapping("/api/admin/users/{id}")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> deleteUser(@PathVariable Long id) {
+    public ResponseEntity<Map<String, Object>> deleteUser(@PathVariable Long id,
+                                                          org.springframework.security.core.Authentication auth) {
         Map<String, Object> result = new HashMap<>();
         try {
+            // 지운 뒤에는 이름을 알 수 없으므로 먼저 잡는다
+            String target = userService.findById(id).map(User::getUsername).orElse(String.valueOf(id));
             userService.deleteUser(id);
+            logger.info("[User] action=delete target={} id={} by={}", target, id, who(auth));
             result.put("success", true);
             return ResponseEntity.ok(result);
         } catch (Exception e) {
+            logger.warn("[User] action=delete FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
             result.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(result);
