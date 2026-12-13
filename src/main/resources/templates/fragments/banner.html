@@ -335,7 +335,7 @@ body.banner-no-transition .gb-nav-sub { transition: none !important; }
         </div>
         <div class="gb-header-text">
             <div class="gb-header-title">Heap Dump Analyzer</div>
-            <div class="gb-header-sub">v2.7.13 · MAT CLI</div>
+            <div class="gb-header-sub">v2.7.14 · MAT CLI</div>
         </div>
     </a>
 
@@ -980,8 +980,15 @@ function getCacheAge() {
 function fetchBannerStatus(cb) {
     fetch('/api/system/status', { credentials: 'same-origin' }).then(function(r) {
         if (r.status === 401 || r.status === 403) {
-            if (window.SessionTimeout) window.SessionTimeout.notifyExpired('banner-poll');
-            return null;
+            // 401 본문의 ended — 관리자 조치·본인 변경으로 끊긴 이유(역할 변경 등). 있으면 그 문구로 로그인 화면에 보낸다
+            return r.text().then(function(t) {
+                if (window.SessionTimeout) window.SessionTimeout.notifyExpired('banner-poll',
+                        window.SessionTimeout.endedCodeOf ? window.SessionTimeout.endedCodeOf(t) : null);
+                return null;
+            }, function() {
+                if (window.SessionTimeout) window.SessionTimeout.notifyExpired('banner-poll');
+                return null;
+            });
         }
         // 프록시나 설정 변경으로 로그인 HTML 이 200 으로 돌아오는 경우까지 막는다 (함정 27)
         if (r.redirected && r.url.indexOf('/login') !== -1) {

@@ -76,8 +76,8 @@ class AdminChangeAuditActorTest {
             new String[]{"com/heapdump/analyzer/service/AccountRequestService.java", "[AccountRequest] approved "},
             "AccountRequestController#reject",
             new String[]{"com/heapdump/analyzer/service/AccountRequestService.java", "[AccountRequest] rejected "},
-            "AdminController#terminateSession",   // 단건·일괄 공용 헬퍼 terminateOne 이 남긴다
-            new String[]{"com/heapdump/analyzer/controller/AdminController.java", "[Session] action=terminate target="});
+            "AdminController#terminateSession",   // 단건·일괄 공용 — 2026-12-13 부터 UserSessionService.terminate 가 남긴다(S2-002)
+            new String[]{"com/heapdump/analyzer/service/UserSessionService.java", "[Session] action=terminate target="});
 
     @Test
     @DisplayName("관리·변경 핸들러는 모두 Principal/Authentication 을 받는다")

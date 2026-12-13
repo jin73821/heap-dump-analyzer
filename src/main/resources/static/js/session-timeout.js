@@ -63,11 +63,14 @@
     var KEEPALIVE_URL     = '/api/session/keepalive';
     var LOGOUT_URL        = '/logout';
     var EXPIRED_URL       = '/login?expired=true';
+    var ENDED_URL_PREFIX  = '/login?ended=';   // 계정 변경으로 끊긴 세션 — 서버가 401 본문 ended 로 이유 코드를 준다
+    var ENDED_CODE_RE     = /^[a-z]{1,16}$/;   // 서버 고정 코드(role·disabled·password·otp·deleted)만 주소에 싣는다
     var BANNER_CACHE_KEY  = 'bannerStatusCache';   // 401 본문이 섞여 오염될 수 있어 만료 시 제거
 
     /* ── 내부 상태 ───────────────────────────────────────── */
     var ST = {};
     var _mode        = 'navigate';   // 'navigate' | 'memo'
+    var _endedCode   = null;         // 계정 변경으로 끊긴 이유 코드 — 있으면 일반 만료 대신 /login?ended= 로 보낸다
     var _timeoutMs   = DEFAULT_TIMEOUT_SEC * 1000;
     var _guards      = [];           // 진행 중 작업 술어
     var _expireHooks = [];
@@ -281,7 +284,10 @@
         _pingInFlight = true;
         global.fetch(KEEPALIVE_URL, { credentials: 'same-origin' })
             .then(function (r) {
-                if (r.status === 401 || r.status === 403) { ST.notifyExpired('keepalive'); return null; }
+                if (r.status === 401 || r.status === 403) {
+                    return r.text().then(function (t) { ST.notifyExpired('keepalive', ST.endedCodeOf(t)); return null; },
+                                         function () { ST.notifyExpired('keepalive'); return null; });
+                }
                 if (!r.ok) return null;
                 ST.noteServerTouch();
                 return r.json().catch(function () { return null; });
@@ -393,9 +399,26 @@
 
     /* ── 만료 ────────────────────────────────────────────
        서버가 이미 401 을 준 경우(앱 재시작 / 관리자 강제 종료 / CSRF 불일치)의 진입점. */
-    ST.notifyExpired = function (source) {
+    ST.notifyExpired = function (source, endedCode) {
+        noteEndedCode(endedCode);
         ST._expire(source || 'server');
     };
+
+    /** 401 본문(JSON 문자열)에서 끊긴 이유 코드를 꺼낸다. 일반 만료·JSON 아님은 null. */
+    ST.endedCodeOf = function (text) {
+        if (!text) return null;
+        try {
+            var b = JSON.parse(text);
+            return (b && typeof b.ended === 'string' && ENDED_CODE_RE.test(b.ended)) ? b.ended : null;
+        } catch (e) {
+            ignored('401 본문 파싱 — JSON 아님, 일반 만료로 안내', e);
+            return null;
+        }
+    };
+
+    function noteEndedCode(code) {
+        if (typeof code === 'string' && ENDED_CODE_RE.test(code)) _endedCode = code;
+    }
 
     ST._expire = function (reason) {
         if (_expiring) return;
@@ -405,11 +428,12 @@
         try {
             var s = readState();
             s.expiredAt = now();
+            if (_endedCode) s.endedCode = _endedCode;   // BC 를 놓친 탭도 같은 이유로 보낸다
             writeState(s);
         } catch (e) {
             ignored('만료 시각 공유 상태 기록 실패(localStorage 차단)', e);
         }
-        post('expired', { reason: reason });
+        post('expired', { reason: reason, endedCode: _endedCode });
 
         // 2) 만료 훅 — 메모 페이지는 여기서 localStorage 백업을 남긴다.
         //    이동보다 **먼저** 돌려야 작성 중이던 내용이 보존된다.
@@ -463,7 +487,8 @@
         _navigated = true;
         clearState();
         // replace: 뒤로가기로 죽은 페이지에 돌아가지 않게
-        try { global.location.replace(EXPIRED_URL); } catch (e) { global.location.href = EXPIRED_URL; }
+        var url = _endedCode ? ENDED_URL_PREFIX + _endedCode : EXPIRED_URL;
+        try { global.location.replace(url); } catch (e) { global.location.href = url; }
     }
 
     /* ── 판정 루프 ───────────────────────────────────────── */
@@ -472,7 +497,7 @@
 
         var s = readState();
         // 다른 탭이 만료를 선언했다 (BC 를 놓쳤어도 여기서 잡힌다)
-        if (s.expiredAt) { ST._expire('peer'); return; }
+        if (s.expiredAt) { noteEndedCode(s.endedCode); ST._expire('peer'); return; }
 
         // 진행 중 작업이 있으면 유휴 시계를 멈춘다(=계속 활동 중인 것으로 본다).
         if (ST.hasActiveWork()) {
@@ -532,7 +557,7 @@
             _bc.onmessage = function (ev) {
                 var d = ev && ev.data;
                 if (!d) return;
-                if (d.type === 'expired') { ST._expire('peer'); }
+                if (d.type === 'expired') { noteEndedCode(d.endedCode); ST._expire('peer'); }
                 else if (d.type === 'activity' || d.type === 'extend') { hideWarn(); evaluate(); }
             };
         }

@@ -45,7 +45,7 @@ class LiveRefreshSessionContractTest {
         assertTrue(js.contains("SessionTimeout.managedInterval(tick, interval)"), "managedInterval 을 쓰지 않는다");
         assertTrue(js.contains("UI_REFRESH_SECONDS"), "설정 주기를 읽지 않는다");
         assertTrue(js.contains("'X-Requested-With': 'LiveRefresh'"), "접속 로그 식별 헤더");
-        assertTrue(js.contains("r.status === 401 || r.status === 403") && js.contains("notifyExpired('live-refresh')"), "만료 처리");
+        assertTrue(js.contains("r.status === 401 || r.status === 403") && js.contains("notifyExpired('live-refresh'"), "만료 처리");   // 2026-12-13 부터 끊긴 이유 코드를 둘째 인자로 넘긴다
     }
 
     @Test

@@ -670,7 +670,9 @@
             <input type="checkbox" id="deleteAiChatChk">
             AI Chat 기록도 함께 삭제
         </label>
-        <div class="modal-chk-desc">이 파일에 연결된 AI 채팅 세션 및 메시지를 삭제합니다.</div>
+        <!-- AI 채팅은 사용자별 비공개 — USER 는 본인 채팅만 지워진다(보안 조치 S2-004) -->
+        <div class="modal-chk-desc" th:if="${isAdmin}">이 파일에 연결된 모든 사용자의 AI 채팅 세션 및 메시지를 삭제합니다.</div>
+        <div class="modal-chk-desc" th:unless="${isAdmin}">이 파일에 연결된 내 AI 채팅 세션 및 메시지를 삭제합니다. 다른 사용자의 채팅은 남습니다.</div>
         <div class="modal-warn">⚠ 이 작업은 되돌릴 수 없습니다.</div>
         <div class="modal-btns">
             <button class="mbtn-cancel" onclick="closeDeleteModal()">취소</button>
@@ -702,7 +704,8 @@
             <input type="checkbox" id="bulkDelAiChatChk">
             AI Chat 기록도 함께 삭제
         </label>
-        <div class="modal-chk-desc">선택한 파일에 연결된 AI 채팅 세션 및 메시지를 삭제합니다.</div>
+        <div class="modal-chk-desc" th:if="${isAdmin}">선택한 파일에 연결된 모든 사용자의 AI 채팅 세션 및 메시지를 삭제합니다.</div>
+        <div class="modal-chk-desc" th:unless="${isAdmin}">선택한 파일에 연결된 내 AI 채팅 세션 및 메시지를 삭제합니다. 다른 사용자의 채팅은 남습니다.</div>
         <div class="modal-warn">⚠ 이 작업은 되돌릴 수 없습니다.</div>
         <div class="modal-btns">
             <button class="mbtn-cancel" onclick="closeBulkDeleteModal()">취소</button>

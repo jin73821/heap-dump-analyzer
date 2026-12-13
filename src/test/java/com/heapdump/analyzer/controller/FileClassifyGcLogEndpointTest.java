@@ -82,7 +82,7 @@ class FileClassifyGcLogEndpointTest {
         Mockito.verify(gc).adoptFile(new File(heapDir, "gc.log"), "unknown", "was01");
         Mockito.verify(heap).deleteHistoryRecordOnly("gc.log");
         Mockito.verify(heap).removeFileClassification("gc.log");
-        Mockito.verify(heap, Mockito.never()).deleteHistory(anyString(), Mockito.anyBoolean(), Mockito.anyBoolean());
+        Mockito.verify(heap, Mockito.never()).deleteHistory(anyString(), Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.nullable(String.class));
         Mockito.verify(heap, Mockito.never()).saveFileClassification(anyString(), anyString());
     }
 

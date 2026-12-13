@@ -31,7 +31,7 @@ class AccountLayoutTest {
     }
 
     private static UserService service(UserRepository repo) {
-        return new UserService(repo, mock(PasswordEncoder.class), mock(MemoHistoryService.class));
+        return new UserService(repo, mock(PasswordEncoder.class), mock(MemoHistoryService.class), mock(com.heapdump.analyzer.repository.AiChatSessionRepository.class), mock(com.heapdump.analyzer.repository.AiChatMessageRepository.class));
     }
 
     // ── 해석 ────────────────────────────────────────────

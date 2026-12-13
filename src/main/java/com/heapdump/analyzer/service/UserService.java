@@ -1,11 +1,14 @@
 package com.heapdump.analyzer.service;
 
 import com.heapdump.analyzer.model.entity.User;
+import com.heapdump.analyzer.repository.AiChatMessageRepository;
+import com.heapdump.analyzer.repository.AiChatSessionRepository;
 import com.heapdump.analyzer.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;
@@ -23,32 +26,107 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     /** 메모 덮어쓰기 직전 스냅샷 기록 — 의존은 단방향(MemoHistoryService 는 UserService 를 모른다). */
     private final MemoHistoryService memoHistory;
+    /** 사용자 삭제 시 그 사용자의 AI 채팅을 함께 지운다(보안 조치 S2-011). */
+    private final AiChatSessionRepository aiChatSessions;
+    private final AiChatMessageRepository aiChatMessages;
 
     public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder,
-                       MemoHistoryService memoHistory) {
+                       MemoHistoryService memoHistory,
+                       AiChatSessionRepository aiChatSessions, AiChatMessageRepository aiChatMessages) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.memoHistory = memoHistory;
+        this.aiChatSessions = aiChatSessions;
+        this.aiChatMessages = aiChatMessages;
     }
 
+    /** 자동 생성한 기본 관리자 비밀번호를 적는 파일 이름 — 데이터 디렉터리(settings.json 옆)에 권한 600 으로 만든다. */
+    public static final String INITIAL_ADMIN_PASSWORD_FILE = "initial-admin-password.txt";
+
+    /** 데이터 디렉터리 — 초기 비밀번호 파일 위치. 테스트가 생성자로 만들 때는 비어 있을 수 있다(그때는 기본 경로). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.heapdump.analyzer.config.HeapDumpConfig heapDumpConfig;
+
+    /**
+     * 기본 관리자(admin) 생성 — 새로 설치할 때만 돈다(보안 조치 S2-007, 2026-12-13).
+     *
+     * <ul>
+     *   <li><b>첫 로그인 때 비밀번호를 바꾸게 한다</b> — {@code password_change_required} 를 켠다. 관리자 '비밀번호 초기화' 와 같은
+     *       게이트(로그인 뒤 닫을 수 없는 변경 모달)를 그대로 쓴다. 환경변수로 정한 비밀번호도 같다.</li>
+     *   <li><b>자동 생성한 비밀번호를 로그에 쓰지 않는다</b> — 종전엔 WARN 로그(권한 644)에 평문으로 남았다. 이제 데이터 디렉터리의
+     *       {@value #INITIAL_ADMIN_PASSWORD_FILE}(권한 600)에만 쓰고 로그에는 그 경로만 남긴다. 파일을 못 쓰면 계정을 만들지 않는다 —
+     *       아무도 모르는 비밀번호로 만들면 관리자 없이 남는다. 그때는 HEAP_ADMIN_DEFAULT_PASSWORD 를 주거나 권한을 고쳐 재기동한다.</li>
+     *   <li>admin 이 비밀번호를 바꾼 뒤(표시가 꺼진 뒤) 기동하면 남은 파일을 지운다.</li>
+     * </ul>
+     */
     @PostConstruct
     public void initDefaultAdmin() {
-        if (!userRepository.existsByUsername("admin")) {
-            String defaultPassword = System.getenv("HEAP_ADMIN_DEFAULT_PASSWORD");
-            if (defaultPassword == null || defaultPassword.isEmpty()) {
-                defaultPassword = UUID.randomUUID().toString();
-                logger.warn("[UserService] HEAP_ADMIN_DEFAULT_PASSWORD 환경변수가 설정되지 않았습니다.");
-                logger.warn("[UserService] 자동 생성된 기본 관리자 비밀번호: {}", defaultPassword);
-                logger.warn("[UserService] 이 비밀번호를 기록한 후, 로그인하여 즉시 변경하세요.");
+        java.nio.file.Path pwFile = initialPasswordFile();
+        if (userRepository.existsByUsername("admin")) {
+            removeStaleInitialPasswordFile(pwFile);
+            return;
+        }
+        String defaultPassword = System.getenv("HEAP_ADMIN_DEFAULT_PASSWORD");
+        boolean generated = defaultPassword == null || defaultPassword.isEmpty();
+        if (generated) {
+            defaultPassword = UUID.randomUUID().toString();
+            try {
+                writeOwnerOnly(pwFile, "admin 초기 비밀번호 (첫 로그인 때 새 비밀번호로 바꿔야 합니다. 바꾼 뒤 재기동하면 이 파일은 지워집니다)\n"
+                        + defaultPassword + "\n");
+            } catch (Exception e) {
+                logger.error("[UserService] 기본 관리자 계정을 만들지 않았습니다 — 초기 비밀번호 파일을 쓰지 못했습니다({}: {}). "
+                        + "HEAP_ADMIN_DEFAULT_PASSWORD 환경변수를 주거나 디렉터리 권한을 고친 뒤 재기동하세요.",
+                        pwFile, e.toString());
+                return;
             }
-            User admin = new User();
-            admin.setUsername("admin");
-            admin.setPassword(passwordEncoder.encode(defaultPassword));
-            admin.setDisplayName("관리자");
-            admin.setRole(User.Role.ADMIN);
-            admin.setEnabled(true);
-            userRepository.save(admin);
-            logger.info("[UserService] 기본 관리자 계정 생성: admin");
+        }
+        User admin = new User();
+        admin.setUsername("admin");
+        admin.setPassword(passwordEncoder.encode(defaultPassword));
+        admin.setDisplayName("관리자");
+        admin.setRole(User.Role.ADMIN);
+        admin.setEnabled(true);
+        admin.setPasswordChangeRequired(Boolean.TRUE);   // 첫 로그인 때 새 비밀번호를 정하게 한다
+        userRepository.save(admin);
+        if (generated) {
+            logger.warn("[UserService] 기본 관리자 계정 생성: admin — 자동 생성한 초기 비밀번호는 {} (권한 600)에 있습니다. "
+                    + "로그인하면 새 비밀번호를 정해야 합니다.", pwFile);
+        } else {
+            logger.info("[UserService] 기본 관리자 계정 생성: admin (HEAP_ADMIN_DEFAULT_PASSWORD) — 첫 로그인 때 새 비밀번호를 정해야 합니다.");
+        }
+    }
+
+    private java.nio.file.Path initialPasswordFile() {
+        String dir = heapDumpConfig != null ? heapDumpConfig.getDataDirectory() : "/opt/heapdumps/data";
+        return java.nio.file.Path.of(dir, INITIAL_ADMIN_PASSWORD_FILE);
+    }
+
+    /** 처음부터 권한 600 으로 만든다(만든 뒤 권한을 줄이면 그 사이에 읽힐 수 있다). POSIX 가 아니면 기본 권한. */
+    static void writeOwnerOnly(java.nio.file.Path file, String content) throws java.io.IOException {
+        java.nio.file.Files.createDirectories(file.getParent());
+        java.nio.file.Files.deleteIfExists(file);
+        try {
+            java.nio.file.Files.createFile(file, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
+        } catch (UnsupportedOperationException e) {
+            logger.debug("[UserService] POSIX 권한을 지원하지 않는 파일 시스템 — 기본 권한으로 만든다: {}", e.toString());
+            java.nio.file.Files.createFile(file);
+        }
+        java.nio.file.Files.writeString(file, content, StandardCharsets.UTF_8);
+    }
+
+    /** admin 이 초기 비밀번호를 바꿨으면(표시가 꺼졌으면) 남은 파일을 지운다. */
+    private void removeStaleInitialPasswordFile(java.nio.file.Path pwFile) {
+        try {
+            if (!java.nio.file.Files.exists(pwFile)) return;
+            boolean stillInitial = userRepository.findByUsername("admin")
+                    .map(User::isPasswordChangeRequiredFlag).orElse(false);
+            if (!stillInitial) {
+                java.nio.file.Files.delete(pwFile);
+                logger.info("[UserService] admin 이 비밀번호를 바꿔 초기 비밀번호 파일을 지웠습니다: {}", pwFile);
+            }
+        } catch (Exception e) {
+            logger.warn("[UserService] 초기 비밀번호 파일 정리 실패 — 직접 지우세요: {} ({})", pwFile, e.toString());
         }
     }
 
@@ -79,6 +157,56 @@ public class UserService {
         }
     }
 
+    /**
+     * 복잡도 검사 + 사용자명 포함 금지(보안 조치 S2-008). 사용자명이 3자 이상이면 대소문자를 가리지 않고 비밀번호 안에 들어 있으면 거부한다.
+     * 계정을 만들거나 비밀번호를 정하는 경로는 모두 이것을 쓴다(1인자 판은 사용자명을 모르는 곳의 복잡도 검사만).
+     */
+    public static void validatePassword(String password, String username) {
+        validatePassword(password);
+        if (username != null && username.length() >= 3
+                && password.toLowerCase(java.util.Locale.ROOT).contains(username.toLowerCase(java.util.Locale.ROOT))) {
+            throw new IllegalArgumentException("비밀번호에 사용자명을 넣을 수 없습니다.");
+        }
+    }
+
+    /** 다시 쓸 수 없는 최근 비밀번호 개수 — 지금 비밀번호 포함(보안 조치 S2-008). */
+    public static final int PASSWORD_REUSE_LIMIT = 5;
+
+    /** 지금 비밀번호 또는 최근 이력과 같으면 거부한다. 지금 비밀번호와 같을 때는 호출자가 정한 문구를 쓴다. */
+    private void checkNotReused(User user, String newPassword, String sameAsCurrentMessage) {
+        if (passwordEncoder.matches(newPassword, user.getPassword())) {
+            throw new IllegalArgumentException(sameAsCurrentMessage);
+        }
+        for (String old : historyOf(user)) {
+            if (passwordEncoder.matches(newPassword, old)) {
+                throw new IllegalArgumentException("최근에 사용한 비밀번호는 다시 쓸 수 없습니다(최근 "
+                        + PASSWORD_REUSE_LIMIT + "개).");
+            }
+        }
+    }
+
+    private static List<String> historyOf(User user) {
+        String h = user.getPasswordHistory();
+        if (h == null || h.isBlank()) return List.of();
+        List<String> out = new java.util.ArrayList<>();
+        for (String line : h.split("\n")) {
+            if (!line.isBlank()) out.add(line.trim());
+        }
+        return out;
+    }
+
+    /** 새 해시를 넣고, 지금 해시는 이력 맨 앞으로 옮긴다(최근 {@link #PASSWORD_REUSE_LIMIT}-1 개만 남긴다). */
+    private static void applyNewPassword(User user, String encodedNew) {
+        List<String> next = new java.util.ArrayList<>();
+        if (user.getPassword() != null && !user.getPassword().isEmpty()) next.add(user.getPassword());
+        for (String old : historyOf(user)) {
+            if (next.size() >= PASSWORD_REUSE_LIMIT - 1) break;
+            if (!next.contains(old)) next.add(old);
+        }
+        user.setPasswordHistory(next.isEmpty() ? null : String.join("\n", next));
+        user.setPassword(encodedNew);
+    }
+
     public static void validateUsername(String username) {
         if (username == null || username.trim().isEmpty()) {
             throw new IllegalArgumentException("사용자명을 입력하세요.");
@@ -96,7 +224,7 @@ public class UserService {
         if (userRepository.existsByUsername(username)) {
             throw new IllegalArgumentException("이미 존재하는 사용자명입니다: " + username);
         }
-        validatePassword(password);
+        validatePassword(password, username);
         User user = new User();
         user.setUsername(username);
         user.setPassword(passwordEncoder.encode(password));
@@ -148,8 +276,10 @@ public class UserService {
     public void resetPassword(Long id, String newPassword) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다: " + id));
-        validatePassword(newPassword);
-        user.setPassword(passwordEncoder.encode(newPassword));
+        validatePassword(newPassword, user.getUsername());
+        // 관리자가 정해도 사용자의 최근 비밀번호로 되돌리지 못한다(S2-008)
+        checkNotReused(user, newPassword, "새 비밀번호는 지금 비밀번호와 달라야 합니다.");
+        applyNewPassword(user, passwordEncoder.encode(newPassword));
         user.setPasswordChangedAt(LocalDateTime.now());   // 관리자 초기화 → 만료 카운트 리셋
         user.setPasswordFailCount(0);                     // 새 비밀번호 → 반복 실패 누적도 리셋
         user.setPasswordChangeRequired(null);             // 관리자가 비밀번호를 정했다 → '초기화' 표시 해제
@@ -179,11 +309,9 @@ public class UserService {
         if (!user.isPasswordChangeRequiredFlag()) {
             throw new IllegalArgumentException("비밀번호 초기화 상태가 아닙니다. 다시 로그인하세요.");
         }
-        validatePassword(newPassword);
-        if (passwordEncoder.matches(newPassword, user.getPassword())) {
-            throw new IllegalArgumentException("새 비밀번호는 기존 비밀번호와 달라야 합니다.");
-        }
-        user.setPassword(passwordEncoder.encode(newPassword));
+        validatePassword(newPassword, username);
+        checkNotReused(user, newPassword, "새 비밀번호는 기존 비밀번호와 달라야 합니다.");
+        applyNewPassword(user, passwordEncoder.encode(newPassword));
         user.setPasswordChangedAt(LocalDateTime.now());
         user.setPasswordFailCount(0);
         user.setPasswordChangeRequired(null);
@@ -196,13 +324,27 @@ public class UserService {
         return userRepository.findByUsername(username).map(User::isPasswordChangeRequiredFlag).orElse(false);
     }
 
-    public void deleteUser(Long id) {
+    /** 사용자 삭제에 딸려 지운 건수 — 감사 로그용. */
+    public record DeletedUserData(int chatSessions, int chatMessages, int memoHistory) { }
+
+    /**
+     * 사용자 삭제 — 그 사용자의 AI 채팅(세션·메시지)과 메모 이력도 함께 지운다(보안 조치 S2-011, 2026-12-13).
+     * 채팅·메모 이력은 username 으로만 묶여 있어(외래 키 없음) 남겨 두면 같은 이름으로 다시 만든 계정이 그대로 물려받았다.
+     * 한 트랜잭션이라 중간에 실패하면 계정도 남는다. 로그인 이력·민감정보 탐지 이력은 감사 기록이라 지우지 않는다.
+     */
+    @Transactional
+    public DeletedUserData deleteUser(Long id) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다: " + id));
         if ("admin".equals(user.getUsername())) {
             throw new IllegalArgumentException("기본 관리자 계정은 삭제할 수 없습니다.");
         }
+        String username = user.getUsername();
+        int messages = aiChatMessages.deleteAllByUsername(username);   // 메시지 먼저 — 세션 id 로 찾는다
+        int sessions = aiChatSessions.deleteAllByUsername(username);
+        int memos = memoHistory.deleteAllOfDeletedUser(username);
         userRepository.deleteById(id);
+        return new DeletedUserData(sessions, messages, memos);
     }
 
     // ── 계정 잠금 관리 (OTP 반복 실패 / 비밀번호 반복 실패 공통) ────
@@ -245,11 +387,9 @@ public class UserService {
         if (!passwordEncoder.matches(currentPassword, user.getPassword())) {
             throw new IllegalArgumentException("현재 비밀번호가 일치하지 않습니다.");
         }
-        validatePassword(newPassword);
-        if (passwordEncoder.matches(newPassword, user.getPassword())) {
-            throw new IllegalArgumentException("새 비밀번호는 현재 비밀번호와 달라야 합니다.");
-        }
-        user.setPassword(passwordEncoder.encode(newPassword));
+        validatePassword(newPassword, username);
+        checkNotReused(user, newPassword, "새 비밀번호는 현재 비밀번호와 달라야 합니다.");
+        applyNewPassword(user, passwordEncoder.encode(newPassword));
         user.setPasswordChangedAt(LocalDateTime.now());   // 만료 카운트 리셋 (강제 변경 포함)
         user.setPasswordFailCount(0);                     // 새 비밀번호 → 반복 실패 누적도 리셋
         user.setPasswordChangeRequired(null);             // 관리자 '초기화' 표시도 해제 (접속 중 배너 모달 경로)

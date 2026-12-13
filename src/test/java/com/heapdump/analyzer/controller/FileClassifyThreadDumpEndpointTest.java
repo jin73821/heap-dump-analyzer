@@ -87,7 +87,7 @@ class FileClassifyThreadDumpEndpointTest {
         order.verify(td).adoptFile(eq(new File(heapDir, "catalina.out")), anyString(), eq("was-01"));
         order.verify(heap).deleteHistoryRecordOnly("catalina.out");
         order.verify(heap).removeFileClassification("catalina.out");
-        Mockito.verify(heap, Mockito.never()).deleteHistory(anyString(), Mockito.anyBoolean(), Mockito.anyBoolean());   // 이름 접두로 형제 파일까지 지우는 삭제는 쓰지 않는다
+        Mockito.verify(heap, Mockito.never()).deleteHistory(anyString(), Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.nullable(String.class));   // 이름 접두로 형제 파일까지 지우는 삭제는 쓰지 않는다
     }
 
     @Test

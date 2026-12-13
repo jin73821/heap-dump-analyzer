@@ -51,12 +51,15 @@ class AdminActiveSessionsTerminateTest {
     void setUp() {
         jdbc = Mockito.mock(JdbcTemplate.class);
         repo = Mockito.mock(FindByIndexNameSessionRepository.class);
+        // 세션 삭제는 UserSessionService 로 옮겨졌다(2026-12-13, S2-002) — 실제 서비스에 가짜 저장소를 꽂아 그대로 검증한다
+        com.heapdump.analyzer.service.UserSessionService sessions = new com.heapdump.analyzer.service.UserSessionService(jdbc, new com.heapdump.analyzer.service.EndedSessionRegistry());
+        ReflectionTestUtils.setField(sessions, "sessionRepository", repo);
         AdminController controller = new AdminController(Mockito.mock(UserService.class),
                 Mockito.mock(LoginHistoryRepository.class), jdbc,
                 Mockito.mock(PasswordPolicyConfigService.class), Mockito.mock(TwoFactorConfigService.class),
                 Mockito.mock(AccountLockPolicyConfigService.class),
-                Mockito.mock(com.heapdump.analyzer.service.ClientIpConfigService.class));
-        ReflectionTestUtils.setField(controller, "sessionRepository", repo);
+                Mockito.mock(com.heapdump.analyzer.service.ClientIpConfigService.class),
+                sessions);
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
         Mockito.when(jdbc.queryForList(eq(OWNER_SQL), eq(String.class), anyString())).thenReturn(List.of("alice"));
     }

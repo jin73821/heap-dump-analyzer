@@ -4,7 +4,6 @@ import com.heapdump.analyzer.model.entity.LoginHistory;
 import com.heapdump.analyzer.model.entity.User;
 import com.heapdump.analyzer.repository.LoginHistoryRepository;
 import com.heapdump.analyzer.service.UserService;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -13,8 +12,6 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.session.FindByIndexNameSessionRepository;
-import org.springframework.session.Session;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
 
@@ -79,9 +76,7 @@ public class AdminController {
     private final com.heapdump.analyzer.service.TwoFactorConfigService twoFactorConfig;
     private final com.heapdump.analyzer.service.AccountLockPolicyConfigService accountLockPolicy;
     private final com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig;
-
-    @Autowired(required = false)
-    private FindByIndexNameSessionRepository<? extends Session> sessionRepository;
+    private final com.heapdump.analyzer.service.UserSessionService userSessions;
 
     public AdminController(UserService userService,
                            LoginHistoryRepository loginHistoryRepository,
@@ -89,7 +84,8 @@ public class AdminController {
                            com.heapdump.analyzer.service.PasswordPolicyConfigService passwordPolicy,
                            com.heapdump.analyzer.service.TwoFactorConfigService twoFactorConfig,
                            com.heapdump.analyzer.service.AccountLockPolicyConfigService accountLockPolicy,
-                           com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig) {
+                           com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig,
+                           com.heapdump.analyzer.service.UserSessionService userSessions) {
         this.userService = userService;
         this.loginHistoryRepository = loginHistoryRepository;
         this.jdbcTemplate = jdbcTemplate;
@@ -97,6 +93,21 @@ public class AdminController {
         this.twoFactorConfig = twoFactorConfig;
         this.accountLockPolicy = accountLockPolicy;
         this.clientIpConfig = clientIpConfig;
+        this.userSessions = userSessions;
+    }
+
+    /**
+     * 계정 변경 뒤 대상 사용자의 로그인 세션을 끊는다(보안 조치 S2-002). 세션에 저장된 권한은 요청마다 다시 읽히지 않으므로
+     * 끊지 않으면 비활성·삭제·강등된 사용자가 유휴 만료까지 옛 권한으로 계속 쓴다.
+     * {@code keepCurrentIfSelf} 면 관리자가 자기 계정의 비밀번호·OTP 를 바꾼 경우 지금 세션은 남긴다.
+     * 응답에 끊은 세션 수({@code sessionsTerminated}, 실패 시 -1)를 싣는다.
+     */
+    private void endSessions(String target, String reason, boolean keepCurrentIfSelf,
+                             HttpServletRequest request, org.springframework.security.core.Authentication auth,
+                             Map<String, Object> result) {
+        boolean self = auth != null && target != null && target.equals(auth.getName());
+        String keep = (keepCurrentIfSelf && self) ? currentSessionId(request) : null;
+        result.put("sessionsTerminated", userSessions.terminateAllFor(target, keep, reason, who(auth)));
     }
 
     @GetMapping("/admin/users")
@@ -225,6 +236,7 @@ public class AdminController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> updateUser(@PathVariable Long id,
                                                           @RequestBody Map<String, String> body,
+                                                          HttpServletRequest request,
                                                           org.springframework.security.core.Authentication auth) {
         Map<String, Object> result = new HashMap<>();
         try {
@@ -245,6 +257,15 @@ public class AdminController {
                     target, roleBefore, after != null ? after.getRole() : role,
                     enabledBefore, after != null ? (Object) after.isEnabled() : enabled,   // (Object) — boolean/Boolean 삼항은 null 언박싱 NPE
                     displayName != null && !displayName.equals(nameBefore), who(auth));
+            // 역할이 바뀌었거나 비활성화됐으면 그 사용자의 세션을 모두 끊는다 — 세션의 옛 권한이 남지 않게(S2-002).
+            // 자기 역할을 바꾼 관리자도 지금 세션까지 끊어 다시 로그인하게 한다(강등 뒤 남은 세션으로 되올리는 것 방지)
+            if (after != null) {
+                boolean roleChanged = roleBefore != null && roleBefore != after.getRole();
+                boolean disabled = Boolean.TRUE.equals(enabledBefore) && !after.isEnabled();
+                if (roleChanged || disabled) {
+                    endSessions(after.getUsername(), disabled ? "disabled" : "role-change", false, request, auth, result);
+                }
+            }
             result.put("success", true);
             return ResponseEntity.ok(result);
         } catch (Exception e) {
@@ -260,13 +281,16 @@ public class AdminController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> resetPassword(@PathVariable Long id,
                                                              @RequestBody Map<String, String> body,
+                                                             HttpServletRequest request,
                                                              org.springframework.security.core.Authentication auth) {
         Map<String, Object> result = new HashMap<>();
         try {
             String newPassword = body.get("password");
             userService.resetPassword(id, newPassword);
-            logger.info("[User] action=password-set target={} by={}",
-                    userService.findById(id).map(User::getUsername).orElse(String.valueOf(id)), who(auth));
+            String target = userService.findById(id).map(User::getUsername).orElse(String.valueOf(id));
+            logger.info("[User] action=password-set target={} by={}", target, who(auth));
+            // 옛 비밀번호로 열린 세션(탈취 의심 포함)을 끊는다(S2-002)
+            endSessions(target, "password-set", true, request, auth, result);
             result.put("success", true);
             return ResponseEntity.ok(result);
         } catch (Exception e) {
@@ -283,11 +307,14 @@ public class AdminController {
     @PostMapping("/api/admin/users/{id}/require-password-change")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> requirePasswordChange(@PathVariable Long id,
+                                                                     HttpServletRequest request,
                                                                      org.springframework.security.core.Authentication auth) {
         Map<String, Object> result = new HashMap<>();
         try {
             User user = userService.requirePasswordChange(id);
             logger.info("[User] action=password-reset-required target={} by={}", user.getUsername(), who(auth));
+            // 접속 중 모달은 화면 쪽 차단일 뿐이라 세션을 끊어 다음 요청부터 로그인 게이트(새 비밀번호 설정)를 타게 한다(S2-002)
+            endSessions(user.getUsername(), "password-reset-required", true, request, auth, result);
             result.put("success", true);
             result.put("username", user.getUsername());
             return ResponseEntity.ok(result);
@@ -321,11 +348,13 @@ public class AdminController {
     @PostMapping("/api/admin/users/{id}/otp-reset")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> resetOtp(@PathVariable Long id,
+                                                        HttpServletRequest request,
                                                         org.springframework.security.core.Authentication auth) {
         Map<String, Object> result = new HashMap<>();
         try {
             User user = userService.resetOtp(id);
             logger.info("[User] action=otp-reset target={} by={}", user.getUsername(), who(auth));
+            endSessions(user.getUsername(), "otp-reset", true, request, auth, result);   // S2-002
             result.put("success", true);
             result.put("username", user.getUsername());
             return ResponseEntity.ok(result);
@@ -339,13 +368,16 @@ public class AdminController {
     @DeleteMapping("/api/admin/users/{id}")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> deleteUser(@PathVariable Long id,
+                                                          HttpServletRequest request,
                                                           org.springframework.security.core.Authentication auth) {
         Map<String, Object> result = new HashMap<>();
         try {
             // 지운 뒤에는 이름을 알 수 없으므로 먼저 잡는다
             String target = userService.findById(id).map(User::getUsername).orElse(String.valueOf(id));
-            userService.deleteUser(id);
-            logger.info("[User] action=delete target={} id={} by={}", target, id, who(auth));
+            UserService.DeletedUserData removed = userService.deleteUser(id);
+            logger.info("[User] action=delete target={} id={} chatSessions={} chatMessages={} memoHistory={} by={}",
+                    target, id, removed.chatSessions(), removed.chatMessages(), removed.memoHistory(), who(auth));
+            endSessions(target, "delete", false, request, auth, result);   // S2-002
             result.put("success", true);
             return ResponseEntity.ok(result);
         } catch (Exception e) {
@@ -551,27 +583,8 @@ public class AdminController {
         return request.getSession(false) != null ? request.getSession(false).getId() : null;
     }
 
-    /**
-     * 세션 1건 종료 — 단건·일괄 공용. 이미 없는 세션이면 false.
-     * 소유자는 삭제 전에 잡아 감사 로그에 남긴다. 세션 ID 는 그 자체가 자격이므로 로그에 쓰지 않는다.
-     */
+    /** 세션 1건 종료 — 단건·일괄 공용. 이미 없는 세션이면 false. 실제 처리는 {@link com.heapdump.analyzer.service.UserSessionService}. */
     private boolean terminateOne(String sessionId, String by) {
-        List<String> owner = jdbcTemplate.queryForList(
-                "SELECT PRINCIPAL_NAME FROM SPRING_SESSION WHERE SESSION_ID = ?", String.class, sessionId);
-        if (owner.isEmpty()) return false;
-
-        if (sessionRepository != null) {
-            // Spring Session 표준 경로 (속성 테이블까지 정합성 유지)
-            sessionRepository.deleteById(sessionId);
-        } else {
-            // 폴백: 직접 삭제 (자식 → 부모 순)
-            jdbcTemplate.update(
-                    "DELETE FROM SPRING_SESSION_ATTRIBUTES WHERE SESSION_PRIMARY_ID IN " +
-                            "(SELECT PRIMARY_ID FROM SPRING_SESSION WHERE SESSION_ID = ?)",
-                    sessionId);
-            jdbcTemplate.update("DELETE FROM SPRING_SESSION WHERE SESSION_ID = ?", sessionId);
-        }
-        logger.info("[Session] action=terminate target={} by={}", owner.get(0), by);
-        return true;
+        return userSessions.terminate(sessionId, by);
     }
 }

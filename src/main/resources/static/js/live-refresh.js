@@ -139,8 +139,12 @@
             return global.fetch(cfg.url, { credentials: 'same-origin', headers: { 'X-Requested-With': 'LiveRefresh' } })
                 .then(function (r) {
                     if (r.status === 401 || r.status === 403) {
-                        if (global.SessionTimeout && global.SessionTimeout.notifyExpired) global.SessionTimeout.notifyExpired('live-refresh');
-                        throw new Error('세션 만료(HTTP ' + r.status + ')');
+                        // 401 본문의 ended(계정 변경으로 끊긴 이유)를 넘겨 로그인 화면이 그 문구를 보이게 한다
+                        return r.text().catch(function () { return ''; }).then(function (t) {
+                            var ST = global.SessionTimeout;
+                            if (ST && ST.notifyExpired) ST.notifyExpired('live-refresh', ST.endedCodeOf ? ST.endedCodeOf(t) : null);
+                            throw new Error('세션 만료(HTTP ' + r.status + ')');
+                        });
                     }
                     if (!r.ok) {
                         return r.text().then(function (t) {

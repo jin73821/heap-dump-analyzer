@@ -1,0 +1,107 @@
+package com.heapdump.analyzer.service;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.session.FindByIndexNameSessionRepository;
+import org.springframework.session.Session;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+/**
+ * 로그인 세션 종료 — 관리자의 활성 세션 종료(단건·일괄)와 계정 변경 시 사용자 세션 일괄 종료가 함께 쓴다.
+ *
+ * <p>Spring Security 는 로그인할 때 만든 SecurityContext(사용자명·권한)를 세션에 저장해 두고 요청마다 그대로 쓴다.
+ * 그래서 계정을 비활성화·삭제하거나 역할·비밀번호·OTP 를 바꿔도 이미 열린 세션은 유휴 만료까지 옛 권한으로 동작했다
+ * (보안 조치 S2-002, 2026-12-13). 계정 변경 경로는 변경을 저장한 <b>뒤</b> {@link #terminateAllFor} 를 부른다.
+ *
+ * <p>세션 ID 는 그 자체가 자격이므로 로그에 쓰지 않는다(AUTH_SECURITY.md 함정 2).
+ */
+@Service
+public class UserSessionService {
+
+    private static final Logger logger = LoggerFactory.getLogger(UserSessionService.class);
+
+    static final String OWNER_SQL = "SELECT PRINCIPAL_NAME FROM SPRING_SESSION WHERE SESSION_ID = ?";
+    static final String SESSIONS_OF_SQL = "SELECT SESSION_ID FROM SPRING_SESSION WHERE PRINCIPAL_NAME = ?";
+
+    private final JdbcTemplate jdbcTemplate;
+    /** 끊긴 이유 — 사용자가 일반 만료로 오해하지 않게 다음 요청에서 알린다. */
+    private final EndedSessionRegistry endedSessions;
+
+    /** Spring Session JDBC 가 있으면 표준 경로로 지운다(속성 테이블 정합성). 없으면 직접 DELETE. */
+    @Autowired(required = false)
+    private FindByIndexNameSessionRepository<? extends Session> sessionRepository;
+
+    public UserSessionService(JdbcTemplate jdbcTemplate, EndedSessionRegistry endedSessions) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.endedSessions = endedSessions;
+    }
+
+    /**
+     * 세션 1건 종료. 이미 없는 세션이면 false.
+     * 소유자는 삭제 전에 잡아 감사 로그에 남긴다.
+     */
+    public boolean terminate(String sessionId, String by) {
+        List<String> owner = jdbcTemplate.queryForList(OWNER_SQL, String.class, sessionId);
+        if (owner.isEmpty()) return false;
+        delete(sessionId);
+        logger.info("[Session] action=terminate target={} by={}", owner.get(0), by);
+        return true;
+    }
+
+    /**
+     * 사용자의 로그인 세션을 모두 종료한다. {@code keepSessionId} 가 있으면 그 세션은 남긴다
+     * (본인이 자기 비밀번호·OTP 를 바꾼 경우 — 지금 쓰는 화면은 유지하고 다른 곳의 세션만 끊는다).
+     *
+     * <p>계정 변경은 이미 저장된 뒤라 여기서 실패해도 변경을 되돌리지 않는다 — 실패는 WARN 으로 남기고 -1 을 돌려준다
+     * (관리자는 활성 세션 화면에서 수동으로 끊을 수 있다).
+     *
+     * @param reason 감사 로그용 사유(disabled·role-change·password-set·password-reset-required·otp-reset·delete·
+     *               own-password-change·own-otp-reset·forced-password-change)
+     * @return 끊은 세션 수, 실패 시 -1
+     */
+    public int terminateAllFor(String username, String keepSessionId, String reason, String by) {
+        if (username == null || username.isEmpty()) return 0;
+        try {
+            List<String> ids = jdbcTemplate.queryForList(SESSIONS_OF_SQL, String.class, username);
+            String endedCode = EndedSessionRegistry.codeFor(reason);
+            int terminated = 0, failed = 0;
+            boolean kept = false;
+            for (String id : ids) {
+                if (id.equals(keepSessionId)) { kept = true; continue; }
+                try {
+                    // 지우기 전에 기억한다 — 지운 직후 도착한 요청도 이유를 받게
+                    endedSessions.remember(id, endedCode);
+                    delete(id);
+                    terminated++;
+                } catch (Exception e) {
+                    failed++;
+                    logger.warn("[Session] action=terminate-user 세션 1건 삭제 실패 target={} by={}: {}", username, by, e.toString());
+                }
+            }
+            logger.info("[Session] action=terminate-user target={} reason={} terminated={} failed={} keptCurrent={} by={}",
+                    username, reason, terminated, failed, kept, by);
+            return failed == 0 ? terminated : -1;
+        } catch (Exception e) {
+            logger.warn("[Session] action=terminate-user FAILED target={} reason={} by={} — 활성 세션 화면에서 수동 종료 필요: {}",
+                    username, reason, by, e.toString());
+            return -1;
+        }
+    }
+
+    private void delete(String sessionId) {
+        if (sessionRepository != null) {
+            sessionRepository.deleteById(sessionId);
+        } else {
+            // 폴백: 직접 삭제 (자식 → 부모 순)
+            jdbcTemplate.update(
+                    "DELETE FROM SPRING_SESSION_ATTRIBUTES WHERE SESSION_PRIMARY_ID IN " +
+                            "(SELECT PRIMARY_ID FROM SPRING_SESSION WHERE SESSION_ID = ?)",
+                    sessionId);
+            jdbcTemplate.update("DELETE FROM SPRING_SESSION WHERE SESSION_ID = ?", sessionId);
+        }
+    }
+}

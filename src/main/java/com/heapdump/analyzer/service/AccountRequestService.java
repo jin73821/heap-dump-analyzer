@@ -34,11 +34,49 @@ public class AccountRequestService {
         this.passwordEncoder = passwordEncoder;
     }
 
+    /** 처리 대기 신청 총량 상한 — 넘으면 새 신청을 받지 않는다(보안 조치 S2-009). IP 당 분당 5건 제한만으로는 여러 주소·긴 시간에 걸친 누적을 못 막는다. */
+    public static final int MAX_PENDING = 50;
+    /** 열 길이(display_name 100 · reason 500)와 같다. 넘으면 저장 예외가 '처리 중 오류' 로 바뀌던 것을 먼저 막는다. */
+    public static final int MAX_DISPLAY_NAME = 100;
+    public static final int MAX_REASON = 500;
+
+    /** 대기 신청이 상한에 닿아 받지 않음 — 컨트롤러가 429 로 바꾼다. 사용자명과 무관한 응답이라 계정 존재를 드러내지 않는다. */
+    public static class PendingLimitException extends RuntimeException {
+        public PendingLimitException() { super("pending-limit"); }
+    }
+
+    /** 표시 이름·신청 사유 검사(S2-009). 사유는 줄바꿈·탭만 허용하고, 표시 이름은 제어 문자를 받지 않는다. */
+    static void validateDetails(String displayName, String reason) {
+        if (displayName != null) {
+            if (displayName.length() > MAX_DISPLAY_NAME) {
+                throw new IllegalArgumentException("표시 이름은 " + MAX_DISPLAY_NAME + "자까지 입력할 수 있습니다.");
+            }
+            if (displayName.chars().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException("표시 이름에 쓸 수 없는 문자가 들어 있습니다.");
+            }
+        }
+        if (reason != null) {
+            if (reason.length() > MAX_REASON) {
+                throw new IllegalArgumentException("신청 사유는 " + MAX_REASON + "자까지 입력할 수 있습니다.");
+            }
+            if (reason.chars().anyMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t')) {
+                throw new IllegalArgumentException("신청 사유에 쓸 수 없는 문자가 들어 있습니다.");
+            }
+        }
+    }
+
     @Transactional
     public AccountRequest submit(String username, String password, String displayName,
                                  String reason, String requestIp) {
         UserService.validateUsername(username);
-        UserService.validatePassword(password);
+        UserService.validatePassword(password, username);
+        validateDetails(displayName, reason);
+        // 상한 판정은 사용자명 존재 확인보다 앞이다 — 꽉 찼을 때는 누구에게나 같은 응답이라 존재 여부가 드러나지 않는다
+        long pending = repository.countByStatus(AccountRequest.Status.PENDING);
+        if (pending >= MAX_PENDING) {
+            logger.warn("[AccountRequest] 대기 신청 상한({}) 도달 — 새 신청을 받지 않음. 관리자가 신청 탭에서 처리해야 합니다.", MAX_PENDING);
+            throw new PendingLimitException();
+        }
 
         String encoded = passwordEncoder.encode(password);
 

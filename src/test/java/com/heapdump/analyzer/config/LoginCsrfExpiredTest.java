@@ -99,12 +99,12 @@ class LoginCsrfExpiredTest {
     void loginPageMessage() throws IOException {
         AuthController c = new AuthController(Mockito.mock(TwoFactorConfigService.class));
         ExtendedModelMap model = new ExtendedModelMap();
-        assertEquals("login", c.loginPage("expired", null, null, null, model));
+        assertEquals("login", c.loginPage("expired", null, null, null, null, model));
         assertEquals("세션이 만료됐습니다. 다시 입력해 주세요.", model.get("expiredMessage"));
         assertNull(model.get("errorMessage"), "'아이디 또는 비밀번호가 올바르지 않습니다' 로 보이면 안 된다");
 
         ExtendedModelMap idle = new ExtendedModelMap();
-        c.loginPage(null, null, "true", null, idle);
+        c.loginPage(null, null, "true", null, null, idle);
         assertTrue(String.valueOf(idle.get("expiredMessage")).startsWith("세션이 만료되어 자동으로 로그아웃"), "?expired(무동작 로그아웃)는 그대로");
 
         String login = Files.readString(Path.of("src/main/resources/templates/login.html"), StandardCharsets.UTF_8);

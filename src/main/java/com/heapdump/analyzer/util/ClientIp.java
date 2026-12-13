@@ -110,6 +110,20 @@ public final class ClientIp {
         return remote;
     }
 
+    /**
+     * 이 요청을 브라우저가 https 로 보냈는가 — Secure 쿠키가 켜진 서버에 http 로 들어와 로그인이 막힌 경우를 로그로 알리는 데 쓴다(S2-006, 함정 105).
+     * Tomcat 이 직접 TLS 를 받았거나, 프록시 IP 사용이 켜져 있고 <b>등록한 프록시</b>가 {@code X-Forwarded-Proto: https} 를 보냈을 때만 참이다.
+     * 다른 주소가 보낸 헤더는 믿지 않는다({@link #resolve} 와 같은 기준).
+     */
+    public static boolean isHttps(HttpServletRequest req) {
+        if (req.isSecure()) return true;
+        State st = state;
+        if (!st.enabled() || !isTrusted(st, req.getRemoteAddr())) return false;
+        List<String> proto = headerValues(req, "X-Forwarded-Proto");
+        // 프록시가 여러 단이면 쉼표로 이어진다 — 브라우저 쪽(맨 왼쪽) 값을 본다
+        return !proto.isEmpty() && "https".equalsIgnoreCase(proto.get(0).trim());
+    }
+
     /** 프록시 목록에 드는 주소인가 — 사용 여부와 무관하게 목록만 본다. */
     static boolean isTrusted(String ip) {
         return isTrusted(state, ip);

@@ -21,6 +21,7 @@ public class AuthController {
     public String loginPage(@RequestParam(value = "error", required = false) String error,
                             @RequestParam(value = "logout", required = false) String logout,
                             @RequestParam(value = "expired", required = false) String expired,
+                            @RequestParam(value = "ended", required = false) String ended,
                             @RequestParam(value = "ssoNotice", required = false) String ssoNotice,
                             Model model) {
         if ("disabled".equals(error)) {
@@ -42,6 +43,12 @@ public class AuthController {
         }
         if (expired != null) {
             model.addAttribute("expiredMessage", "세션이 만료되어 자동으로 로그아웃 되었습니다.\n다시 로그인해 주세요.");
+        }
+        // 관리자 조치·본인 변경으로 끊긴 세션(S2-002 후속) — 코드로 고정 문구만 고른다. 모르는 코드는 무시(주소창 조작 방어).
+        // 다른 탭이 일반 만료(?expired)로 함께 와도 이유가 있으면 이유를 보인다
+        String endedMessage = com.heapdump.analyzer.service.EndedSessionRegistry.messageOf(ended);
+        if (endedMessage != null) {
+            model.addAttribute("expiredMessage", endedMessage);
         }
         if (ssoNotice != null) {
             model.addAttribute("logoutMessage", "SSO 연동은 사내 가이드 확인 후 제공 예정입니다. ID/PW 로그인을 이용해 주세요.");

@@ -90,7 +90,7 @@ class DbOutageDisplaySmokeTest {
     void loginShowsUnavailableSeparately() {
         AuthController c = new AuthController(Mockito.mock(TwoFactorConfigService.class));
         ExtendedModelMap model = new ExtendedModelMap();
-        assertEquals("login", c.loginPage("unavailable", null, null, null, model));
+        assertEquals("login", c.loginPage("unavailable", null, null, null, null, model));
         assertTrue(String.valueOf(model.get("unavailableMessage")).contains("데이터베이스에 연결할 수 없어"));
         assertNull(model.get("errorMessage"), "DB 장애가 '아이디 또는 비밀번호 오류' 로 보이면 안 된다");
 

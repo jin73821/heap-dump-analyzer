@@ -718,9 +718,18 @@ public class HeapDumpViewController {
                                 Authentication authentication) {
         filename = FilenameValidator.validate(filename);
         String who = AuthUtil.who(authentication);
+        boolean admin = AuthUtil.isAdmin(authentication);
         logger.info("[DeleteHistory] Request received: filename={}, deleteHeapDump={}, deleteAiChat={}, by={}", filename, deleteHeapDump, deleteAiChat, who);
+        // 덤프가 이미 지워진 기록의 영구 삭제는 ADMIN 만 — 화면('기록 영구 삭제 (관리자)')과 같은 기준(보안 조치 S2-001)
+        if (!admin && !analyzerService.isDumpFilePresent(filename)) {
+            logger.warn("[DeleteHistory] action=purge-record DENIED file={} reason=not-admin by={}", filename, who);
+            redirectAttributes.addFlashAttribute("error", "이미 삭제된 파일의 분석 기록은 관리자만 지울 수 있습니다.");
+            return (referer != null && referer.contains("/files")) ? "redirect:/files" : "redirect:/history";
+        }
         try {
-            analyzerService.deleteHistory(filename, deleteHeapDump, deleteAiChat);
+            // AI 채팅은 사용자별 비공개 — USER 는 본인 채팅만, ADMIN 은 모든 사용자 채팅을 지운다(보안 조치 S2-004)
+            analyzerService.deleteHistory(filename, deleteHeapDump, deleteAiChat,
+                    admin ? null : (authentication != null ? authentication.getName() : ""));
             logger.info("[DeleteHistory] Success: {} (deleteHeapDump={}, by={})", filename, deleteHeapDump, who);
             redirectAttributes.addFlashAttribute("success", "히스토리 삭제 완료: " + filename);
         } catch (IOException e) {

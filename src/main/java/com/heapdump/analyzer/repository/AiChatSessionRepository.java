@@ -25,10 +25,23 @@ public interface AiChatSessionRepository extends JpaRepository<AiChatSession, Lo
     List<AiChatSession> findByFilenameOrderByUpdatedAtDesc(String filename);
     // (username 만 ADMIN 필터링은 기존 findByUsernameOrderByUpdatedAtDesc 재사용)
 
+    /** 파일에 연결된 <b>모든 사용자</b>의 채팅 세션 — ADMIN 의 기록 삭제에서만 쓴다(보안 조치 S2-004). */
     @Modifying
     @Transactional
     @Query("DELETE FROM AiChatSession s WHERE s.filename = :filename")
     void deleteByFilename(@Param("filename") String filename);
+
+    /** 파일에 연결된 채팅 중 그 사용자 것만 — USER 의 기록 삭제(S2-004). 메시지를 먼저 지울 것. */
+    @Modifying
+    @Transactional
+    @Query("DELETE FROM AiChatSession s WHERE s.filename = :filename AND s.username = :username")
+    int deleteByFilenameAndUsername(@Param("filename") String filename, @Param("username") String username);
+
+    /** 사용자의 모든 채팅 세션 — 사용자 삭제 시(S2-011). 메시지를 먼저 지울 것. */
+    @Modifying
+    @Transactional
+    @Query("DELETE FROM AiChatSession s WHERE s.username = :username")
+    int deleteAllByUsername(@Param("username") String username);
 
     // 모든 채팅 작성자 username 의 distinct 목록 (admin 사용자 셀렉트 옵션용)
     @org.springframework.data.jpa.repository.Query(

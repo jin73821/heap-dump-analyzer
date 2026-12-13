@@ -57,6 +57,14 @@ public class User {
     @Column(name = "password_change_required")
     private Boolean passwordChangeRequired;
 
+    /**
+     * 최근에 쓴 비밀번호 해시(지금 비밀번호 제외, 최신이 앞, 줄바꿈 구분) — 재사용 금지 판정(보안 조치 S2-008, 2026-12-13).
+     * 지금 비밀번호와 합쳐 최근 {@code UserService.PASSWORD_REUSE_LIMIT} 개를 다시 쓸 수 없다.
+     * null = 이력 없음(기존 계정 무중단 — ddl-auto 가 nullable 로 추가). 응답·화면에 내보내지 않는다.
+     */
+    @Column(name = "password_history", length = 512)
+    private String passwordHistory;
+
     /** 초기화 표시가 있어 새 비밀번호를 정해야 하는가. */
     public boolean isPasswordChangeRequiredFlag() {
         return Boolean.TRUE.equals(passwordChangeRequired);

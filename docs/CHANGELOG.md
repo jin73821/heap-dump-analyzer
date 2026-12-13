@@ -1,5 +1,118 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2026-12-13] 보안 조치 S1-009 · S2-005 · S2-006 · S2-007 · S2-008 · S2-009 — 설정 파일 줄 주입 · 로그인 실패 응답 · Secure 쿠키(properties 전용) · 기본 관리자 · 비밀번호 재사용 · 계정 신청 상한
+
+**요청:** S1-009·S2-005·S2-007·S2-008·S2-009 "개선 진행하세요", S2-006 "쿠키에 Secure를 추가하세요"(S1-012 는 S3 에서 확인). 진행 중 사용자 결정: Secure 쿠키는 **설정 ON/OFF**(이 서버·사내망이 http 라 항상 붙이면 로그인 불가) → 같은 날 "application.properties로만 정하도록하세요. 화면 스위치는 위험부담이 큽니다." 로 **화면 스위치를 걷어내고 properties 전용**, 잠김·비활성 안내는 **비밀번호가 맞을 때만**.
+
+**버전:** **2.7.14**(사용자 지시 "2.7.14로 재기동하세요" — `pom.xml`·`banner.html`·`index.html`·`progress.html`·CLAUDE.md 실행 예) · `mvn test` 1591건 통과(새 31건)
+· **2026-12-14 00:12 운영(18080) 재기동** — 기동 16.9초, `ERROR` 없음. 확인: `[SessionCookie] secure-cookie=false` 기동 로그 · `GET /login` 200 + `Set-Cookie: SESSION=…; Path=/; HttpOnly; SameSite=Lax`(Secure 없음, 종전과 같음) · 로그인 화면 새 비밀번호 안내 · `/api/system/status` 401 · 인증 제공자 구성 WARN 없음 · `users.password_history` 열은 기동 때 `SecretRekeyService` 가 `User` 엔티티 전체를 읽고(otpResealed=0) 오류가 없어 추가된 것으로 판단(DB 직접 조회는 안 함)
+
+### S1-009 — application.properties 줄 주입 차단
+- `util/PropertiesLines.java`(신규) — `replaceValues(lines, updates)` 가 값의 `\`·제어 문자·앞 공백을 properties 형식으로 이스케이프해 줄을 바꾼다. 일반 값의 파일 모양은 그대로, Spring 이 다시 읽으면 원래 값.
+- `service/HeapDumpAnalyzerService.java` `syncApplicationProperties`, `controller/HeapSystemApiController.java` `saveDatabaseSettings` — 직접 `key=value` 연결을 위 유틸로 교체.
+- `controller/HeapSystemApiController.java` — `validateDbTarget(host, port, database, username)` 추가, DB 설정 저장·연결 시험 모두 앞에서 검사(호스트 이름/IP, 포트 1~65535, DB 이름 `[A-Za-z0-9_$]{1,64}`, 계정 제어 문자·80자). JDBC URL 에 `?allowLoadLocalInfile=…` 같은 옵션을 끼우지 못한다. 거부는 `[Settings] action=database(-test) result=REJECTED … by=`.
+- 문서: BACKEND_NOTES.md 'Settings 영속화' + **함정 107**.
+
+### S2-005 — 로그인 실패 응답으로 잠긴·비활성 계정을 알 수 없게
+- `config/SecurityConfig.java` — `daoAuthenticationProvider` 빈(사전 검사 비움, 사후 검사 `AccountStatusUserDetailsChecker`). 틀린 비밀번호는 계정 상태와 무관하게 `error=true`, 맞았을 때만 `error=locked`·`error=disabled`. `HttpSecurity` 의 `.userDetailsService()` 를 지움(지역·전역 이중 검사 제거 — **함정 106**).
+- `service/LoginAttemptService.java` — 비활성 계정은 실패 횟수를 세지 않는다(이제 틀린 비밀번호가 여기로 온다).
+- `application.properties` — Spring 이 'AuthenticationProvider 빈이 있다' 고 기동마다 남기는 WARN 로거를 ERROR 로.
+
+### S2-006 — 세션 쿠키 Secure 속성 (application.properties 전용)
+- `config/SessionCookieConfig.java`(신규) — `CookieSerializer` 빈. 기동할 때 `security.session.secure-cookie` 를 한 번 읽어 true 면 항상 Secure, false(기본)면 종전대로 https 로 직접 받은 요청에만. 쿠키 모양(`SESSION`, `Path=/`, `HttpOnly`, `SameSite=Lax`)은 그대로. 기동 로그 `[SessionCookie] secure-cookie=…`.
+- `application.properties` — 기본값 줄 + 바꾸는 법(줄을 고쳐 재빌드·재기동, 또는 `env.local.sh` 에 `export SECURITY_SESSION_SECURECOOKIE=…` 후 재기동 — 환경변수 우선을 Spring `Environment` 로 확인).
+- `config/SecurityConfig.java` `onAccessDenied` — true 인데 http 로 온 요청이 CSRF 로 막히면 일반 만료 로그 옆에 `[Security] action=csrf-denied hint=secure-cookie-over-http` WARN(화면엔 만료 문구만 되풀이돼 원인을 찾기 어렵다). `util/ClientIp.java` `isHttps(req)` — 직접 TLS, 또는 프록시 IP 사용 ON + 등록 프록시의 `X-Forwarded-Proto: https`.
+- **걷어낸 것(같은 날, 사용자 결정):** 처음엔 계정 관리 → 설정 탭 **Session Cookie** 스위치 + `POST /api/settings/session-cookie`(https 요청에서만 켜기) + settings.json 영속화(`SessionCookieConfigService`, 함정 40 의 5곳)로 만들었다. https 로 켠 뒤 http 로 들어오거나 프록시를 걷어내면 관리자도 로그인할 수 없어 위험 부담이 크다는 지적으로 모두 지웠다(운영 반영 전이라 settings.json 에 남은 키 없음).
+- 헤드리스 Chrome 128 실측(별도 시험 서버): http 로 받은 Secure 쿠키를 `192.168.56.4` 에선 버리고 `127.0.0.1`·`localhost` 에선 저장한다.
+- 문서: AUTH_SECURITY.md '세션 쿠키 Secure 속성' + **함정 105**(http 접속이면 로그인 불가 · 화면 스위치를 다시 만들지 말 것 · 환경변수로 복구).
+
+### S2-007 — 기본 관리자 초기 비밀번호
+- `service/UserService.java` `initDefaultAdmin` — 자동 생성 비밀번호를 로그 대신 데이터 디렉토리 `initial-admin-password.txt`(처음부터 권한 600)에 쓰고 로그엔 경로만. 파일을 못 쓰면 계정을 만들지 않는다. 환경변수 비밀번호 포함 `password_change_required` 를 켜 첫 로그인 때 바꾸게 한다. admin 이 바꾼 뒤 기동하면 파일을 지운다. 운영 서버(admin 있음)에는 영향 없음.
+
+### S2-008 — 비밀번호 재사용·사용자명 포함 금지
+- `model/entity/User.java` — `password_history`(VARCHAR 512, NULL 허용 — **재기동 때 ddl-auto 가 열을 추가**).
+- `service/UserService.java` — `PASSWORD_REUSE_LIMIT=5`(지금 것 포함). 본인 변경·초기화 뒤 새 비밀번호·관리자 '비밀번호 수정' 모두 최근 5개와 비교, `validatePassword(pw, username)` 로 사용자명 포함 금지(계정 생성·`AccountRequestService` 신청 포함). 지금 비밀번호와 같을 때의 종전 문구는 유지.
+- `templates/login.html`·`account.html`·`login-password-expired.html` — 비밀번호 규칙 안내에 '사용자명 포함 불가'·'최근 5개 재사용 불가'.
+
+### S2-009 — 계정 신청 공개 API 상한
+- `service/AccountRequestService.java` — 대기 신청 50건(`MAX_PENDING`)이면 `PendingLimitException`(사용자명 확인보다 앞 — 존재 여부 비노출 유지), 표시 이름 100자·사유 500자·제어 문자 검사(사유는 줄바꿈·탭 허용).
+- `controller/AccountRequestController.java` — 상한이면 429 + 안내, `[AccountRequest] action=submit result=FULL`.
+
+### 테스트 (+34)
+- `PropertiesLinesTest` 5 · `DatabaseSettingsValidationTest` 4 · `LoginStatusDisclosureTest` 2(실제 필터 체인 + bcrypt) · `AccountLockoutPolicyTest.disabledNotCounted` 1 · `SessionCookieSecureTest` 8(직렬화기 3 · https 판정 2 · http 접속 진단 WARN 2 · 화면·API·settings.json 연결 금지 1) · `DefaultAdminInitTest` 3 · `PasswordReuseTest` 4 · `AccountRequestLimitTest` 4.
+- 작성 중 `SessionCookieSecureTest` 가 `DefaultCookieSerializer.setUseSecureCookie(null)` NPE(기동 실패가 됐을 결함)를 잡아 고쳤다(지금 구조에선 false 면 아예 호출하지 않는다 — `setUseSecureCookie(false)` 는 https 에서도 Secure 를 빼므로 다르다).
+
+### 문서
+- `docs/guide/AUTH_SECURITY.md` — Secure 쿠키·기본 계정·로그인 실패 응답·비밀번호 규칙·계정 신청 상한 절, 세션 만료 '60분' → 실제 3시간으로 정정, 함정 105·106.
+- `docs/guide/BACKEND_NOTES.md` — 함정 107. `CLAUDE.md` — 함정 색인·공통 규칙 2줄·테스트 건수. `docs/guide/TEST_INVENTORY.md` — 1591건.
+- `docs/security/S1_ATTACK_SURFACE.md`(S1-009 조치됨) · `S2_AUTHN_AUTHZ.md`(8절 2차 조치) · `SECURITY_REVIEW_PLAN.md`(상태 줄·진행표·결정 사항).
+
+## [2026-12-13] 보안 조치 S2-001 · S2-002 · S2-004 · S2-011 — 관리자 전용 삭제 · 계정 변경 시 세션 종료 · 본인 채팅만 삭제 · 사용자 삭제 시 채팅·메모 이력 삭제
+
+**요청:** "S2-001은 관리자만 수행할 수 있도록 하세요. S2-002, S2-004 개선 진행하세요. 사용자를 삭제시 이전채팅, 메모 이력을 같이 삭제하도록 개선하세요."
+
+**버전:** 2.7.13 유지 · 2026-12-13 18:20 운영(18080) 재기동(사용자 지시 "2.7.13 그대로 재기동") — 기동 16.7초, 비인증 확인(`/login` 200, `/api/system/status` 401, `/login?ended=` 코드 5종 문구·모르는 코드 무시)
+
+### S2-001 — 'Clear All Results'·지운 파일 기록 삭제를 ADMIN 만
+- `config/SecurityConfig.java` — `POST /api/results/clear`·`/api/cache/clear` 를 `hasRole("ADMIN")` 규칙에 추가(종전엔 화면만 잠갔고 USER 가 직접 호출하면 모든 힙 덤프의 결과가 지워졌다).
+- `controller/HeapDumpViewController.java` `POST /history/delete/{f}`, `controller/HeapHistoryApiController.java` `POST /api/history/bulk-delete` — 덤프가 이미 지워진 기록(파일 목록의 '기록 영구 삭제 (관리자)')은 USER 요청이면 지우지 않는다. 판정은 `HeapDumpAnalyzerService.isDumpFilePresent`/`presentDumpFileNames`(파일 목록 화면과 같은 `listFiles()` 기준, 일괄은 한 번만 읽는다). 단건은 flash 오류, 일괄은 그 파일만 `failed`·`errors` 로 넣고 계속. 감사 `action=purge-record DENIED … by=`.
+
+### S2-002 — 계정을 바꾸면 그 사용자의 세션을 끊는다
+- `service/UserSessionService.java`(신규) — `terminate(sessionId, by)`(활성 세션 화면의 단건·일괄 종료, `AdminController` 에서 옮김) + `terminateAllFor(username, keepSessionId, reason, by)`(`SPRING_SESSION.PRINCIPAL_NAME` 으로 찾아 모두 삭제, keep 은 남김, 실패해도 예외 없이 -1 + WARN). 감사 `[Session] action=terminate-user target= reason= terminated= failed= keptCurrent= by=`.
+- `controller/AdminController.java` — 역할 변경(승격 포함)·비활성화(`role-change`·`disabled`, 자기 역할을 바꾼 관리자도 지금 세션까지 끊는다), 비밀번호 수정·초기화·OTP 초기화(`password-set`·`password-reset-required`·`otp-reset`, 자기 계정이면 지금 세션 유지), 삭제(`delete`). 응답에 `sessionsTerminated`. 표시 이름만·활성화·잠금 해제는 끊지 않는다.
+- `controller/AccountController.java` — 본인 비밀번호 변경·OTP 초기화 뒤 지금 세션만 남기고 끊는다(`own-password-change`·`own-otp-reset`, 응답 `otherSessionsTerminated`).
+- `controller/PasswordChangeController.java` — 강제 변경 화면(`/login/password`) 성공 뒤 다른 세션을 끊는다(`forced-password-change`).
+
+### S2-004 — 기록 삭제의 'AI Chat 기록도 함께 삭제'는 USER 면 본인 채팅만
+- `service/HeapDumpAnalyzerService.java` `deleteHistory(filename, deleteHeapDump, deleteAiChat, chatOwner)` — `chatOwner=null` 이면 모든 사용자(ADMIN), 아니면 그 사용자 채팅만. 두 호출부가 역할에 따라 넘긴다.
+- `repository/AiChatSessionRepository.java`·`AiChatMessageRepository.java` — `deleteByFilenameAndUsername` 추가.
+- `templates/history.html` — 단건·일괄 삭제 모달 설명을 역할별로 나눔("모든 사용자의 AI 채팅" / "내 AI 채팅 … 다른 사용자의 채팅은 남습니다").
+
+### S2-011 — 사용자 삭제 시 AI 채팅·메모 이력도 삭제
+- `service/UserService.java` `deleteUser` — `@Transactional`, 채팅 메시지 → 채팅 세션 → 메모 이력 → 계정 순으로 지우고 `DeletedUserData(chatSessions, chatMessages, memoHistory)` 를 돌려준다. `AdminController` 감사 로그에 건수. 로그인 이력·민감정보 탐지 이력·계정 신청 기록은 감사 기록이라 남긴다.
+- `repository/AiChatSessionRepository.java`·`AiChatMessageRepository.java` — `deleteAllByUsername`, `service/MemoHistoryService.java` — `deleteAllOfDeletedUser`.
+
+### 끊긴 이유 안내 (같은 날 사용자 지정 문구)
+- **요청:** 끊긴 사용자에게 "계정의 역할이 변경되었습니다. 재로그인 하세요." / "계정이 비활성화 되었습니다. 관리자에게 문의하세요" / "비밀번호가 수정/초기화 되었습니다. 재로그인 하세요" / "OTP 인증정보가 초기화 되었습니다. 재로그인 하세요" / "계정이 삭제 되었습니다. 관리자에게 문의하세요." 를 보인다(끝 마침표는 통일).
+- `service/EndedSessionRegistry.java`(신규) — 세션 ID → 이유 코드(`role`·`disabled`·`password`·`otp`·`deleted`)를 메모리에 7일·최대 1만 건 기억, 코드 → 고정 문구. `UserSessionService.terminateAllFor` 가 세션을 지우기 **전에** 기록한다. 본인 비밀번호·OTP 변경·강제 변경 화면은 각각 password·otp 문구.
+- `config/SecurityConfig.java` — `/api/**` 미인증 진입점은 401 본문에 `ended`·문구(code 는 SESSION_EXPIRED 그대로), 화면 진입점은 `/login?ended=코드`, CSRF 실패 처리(`onAccessDenied`)도 같은 판정(지워진 세션의 토큰 없는 폼·API POST 가 여기로 온다).
+- `controller/AuthController.java`·`templates/login.html` — `?ended=코드` 면 고정 문구(일반 만료보다 우선, 모르는 코드는 무시), 새로고침 때 주소 정리에 `ended` 추가.
+- `static/js/session-timeout.js` — `notifyExpired(source, endedCode)`·`endedCodeOf(text)`, `/login?ended=` 로 이동, 다른 탭(BC·공유 상태)에도 코드 전달, keep-alive 401 도 코드 전달. `fragments/banner.html` 배너 폴링·`static/js/live-refresh.js` 부분 갱신이 401 본문의 코드를 넘긴다. `static/js/common.js` `fetchJSON` 401 오류 문구도 그 문구.
+- 활성 세션 화면에서 관리자가 직접 끊은 세션은 이유를 남기지 않는다(일반 만료 문구).
+
+### 테스트 (1523 → 1560건)
+- 신규 `UserSessionServiceTest` 9 · `AccountChangeSessionTerminationTest` 11 · `UserDeleteCascadeTest` 3 · `HistoryDeleteScopeTest` 3 · `EndedSessionRegistryTest` 7 · `SecurityFilterChainTest.clearAllResults` 1 · `SecurityFilterChainTest.EndedSessionNotice` 3.
+- 갱신: `PasswordResetRequiredTest`(강제 변경 세션 종료 단언), `AdminActiveSessionsTerminateTest`(서비스 주입), `AdminChangeAuditActorTest`(종료 로그 위치), `LiveRefreshSessionContractTest`(notifyExpired 둘째 인자), `LoginCsrfExpiredTest`·`DbOutageDisplaySmokeTest`(loginPage 인자), 생성자 변경에 따른 `AdminUsersLastLoginTest`·`AccountRecentLoginTest`·`MemoHistoryDeleteEndpointTest`·`PasswordExpiryTest`·`AccountLayoutTest`·`AccountLockoutPolicyTest`, `deleteHistory` 시그니처 변경에 따른 `FileClassifyGcLogEndpointTest`·`FileClassifyThreadDumpEndpointTest`.
+
+### 문서
+- `docs/guide/AUTH_SECURITY.md` — ADMIN 전용(S2-001)·계정 변경 시 세션 종료 표(S2-002)·계정별 격리(S2-004·S2-011)·비밀번호 초기화 ⚠ 문장 갱신, **함정 104**(세션의 권한은 요청마다 다시 읽히지 않는다). `CLAUDE.md` 색인·규칙·테스트 건수, `docs/guide/TEST_INVENTORY.md`, `docs/security/S2_AUTHN_AUTHZ.md` 7절·상태, `docs/security/SECURITY_REVIEW_PLAN.md`.
+
+### 바뀌는 동작
+- 관리자가 역할(승격 포함)·비밀번호·OTP 를 바꾸거나 비활성화·삭제하면 그 사용자는 즉시 로그아웃되고 위 문구를 본다(화면을 열어 두고 있으면 배너 폴링 주기 — 운영 30초 — 안에 자동 이동). 본인 비밀번호·OTP 변경은 다른 브라우저의 세션을 끊는다.
+- 남은 것: GC 로그·스레드 덤프의 '기록 영구 삭제 (관리자)' 는 일반 삭제와 같은 DELETE 라 서버 판정을 넣지 않았다(S1-006 답과 함께).
+
+## [2026-12-13] 보안 조사 S2 — 인증·인가·세션·계정 (문서만, 코드 변경 없음)
+
+**요청:** 로그인 후 기능 확인을 마쳤다. S2 를 진행한다. 검증용 계정 3개 승인은 보류한다.
+
+**대상:** `docs/security/S2_AUTHN_AUTHZ.md`(신규), `docs/security/data/authz-matrix.csv`(신규, 332행), `docs/security/SECURITY_REVIEW_PLAN.md`(진행표·H1·H2·H9·H15·10절), `docs/security/S9_0_URGENT.md`(5.3 로그인 후 스모크 완료)
+
+### 방법
+- S1 생성기에 현재 인가·CSRF 규칙(12-12 조치 반영)을 넣어 엔드포인트 표를 다시 뽑았다(332행, `POST /api/settings/client-ip` 추가). 행마다 기대 역할·판정·발견 ID 를 붙였다.
+- 검증용 계정이 없어 운영에서 로그인 상태로 시험하지 않았다. 대신 실제 `SecurityConfig` 필터 체인에 같은 경로의 더미 컨트롤러를 붙인 스크래치 MockMvc 로 증명했다(저장소 밖).
+- 운영에는 비인증 GET 만 보냈다(12-13 16:34, 127.0.0.1): `/login` 쿠키 속성, `/sso/login`·`/sso/callback`, `/api/system/status`.
+- 독립 에이전트 교차 검토 1회 → 새 항목 3건(S2-004·010·011)과 정보 항목을 코드로 확인해 더했다.
+
+### 결과 (상 0 · 중 4 · 하 7 · 정보 2, 정책 결정 21행)
+- **S2-001 [중]** 설정 화면이 USER 에게 잠근 'Clear All Results'(`POST /api/results/clear`·`/api/cache/clear`)를 서버는 USER 에게 허용한다. 모든 힙 분석 결과(MAT 산출물·DB 상세)가 지워진다. 이미 지운 파일의 기록 영구 삭제도 화면만 ADMIN 전용이다.
+- **S2-002 [중]** 계정 비활성·삭제·강등·비밀번호 수정/초기화·OTP 초기화 뒤에도 그 사용자의 기존 세션이 유지된다. 강등된 관리자는 남은 세션으로 스스로 다시 올라갈 수 있다.
+- **S2-003 [중]** USER 비밀번호 대입에 횟수 제한이 없다(잠금 정책 기본값·운영값 OFF). OTP 미등록 계정은 비밀번호를 맞힌 공격자가 OTP 를 등록한다. 운영 설정에서 잠금만 켜도 해소된다.
+- **S2-004 [중]** 분석 기록 삭제의 'AI 채팅도 삭제' 가 그 파일의 모든 사용자 비공개 채팅을 지운다.
+- 하: S2-005 잠김·비활성 계정 열거 · S2-006 세션 3시간·동시 세션 무제한 · S2-007 기본 관리자 비밀번호 로그 평문 · S2-008 비밀번호 재사용 제한 직전 1개 · S2-009 계정 신청 전역 상한·길이 검사 없음(H15) · S2-010 세션으로 현재 비밀번호 무제한 대입 · S2-011 삭제한 사용자명 재사용 시 채팅·메모 이력 승계
+- 정보: S2-012 'SSO' 모드는 지금 비밀번호 한 겹 · S2-013 기타(OTP 동시 제출 경합 추정, 접근 로그 `_csrf`, `/api/history` 지운 기록, 이름 선점)
+- 양호: CSRF 전 경로 보호(H1 회귀 없음), ADMIN 규칙, 채팅·메모·비교 이력 소유자 확인, 부분 인증 경계, TOTP 구현, SSO 스텁
+- S1-006 정책 결정 대기: 남의 파일·결과 삭제 14행, 원격 서버 관리 7행
+
 ## [2026-12-12] v2.7.13 — 암호화 키 파일(security/encryption.key) 적용 · 프록시 IP 사용 ON/OFF · WAS 배포
 
 **요청:** 암호화 키는 `/opt/genspark/webapp_dump/security` 에 저장한다. 프록시 IP 는 ON/OFF 기능을 추가한다. WAS 배포는 2.7.13 으로 한다.

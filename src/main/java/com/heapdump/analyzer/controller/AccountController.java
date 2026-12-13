@@ -40,15 +40,28 @@ public class AccountController {
     private final MemoHistoryService memoHistoryService;
     private final com.heapdump.analyzer.service.PasswordPolicyConfigService passwordPolicy;
     private final LoginHistoryRepository loginHistoryRepository;
+    private final com.heapdump.analyzer.service.UserSessionService userSessions;
 
     public AccountController(UserService userService,
                             MemoHistoryService memoHistoryService,
                             com.heapdump.analyzer.service.PasswordPolicyConfigService passwordPolicy,
-                            LoginHistoryRepository loginHistoryRepository) {
+                            LoginHistoryRepository loginHistoryRepository,
+                            com.heapdump.analyzer.service.UserSessionService userSessions) {
         this.userService = userService;
         this.memoHistoryService = memoHistoryService;
         this.passwordPolicy = passwordPolicy;
         this.loginHistoryRepository = loginHistoryRepository;
+        this.userSessions = userSessions;
+    }
+
+    /**
+     * 본인 비밀번호·OTP 를 바꾼 뒤 <b>지금 쓰는 세션은 남기고</b> 다른 곳의 세션을 모두 끊는다(보안 조치 S2-002) —
+     * 탈취된 세션이나 다른 PC 에 열어 둔 세션이 옛 자격으로 남지 않게. 응답에 끊은 수를 싣는다(실패 시 -1).
+     */
+    private void endOtherSessions(Principal principal, String reason, HttpServletRequest request, Map<String, Object> res) {
+        String keep = request.getSession(false) != null ? request.getSession(false).getId() : null;
+        res.put("otherSessionsTerminated",
+                userSessions.terminateAllFor(principal.getName(), keep, reason, AuthUtil.who(principal)));
     }
 
     // ── 페이지 ────────────────────────────────────────────────
@@ -144,7 +157,7 @@ public class AccountController {
     @PostMapping("/api/account/password")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> changePassword(@RequestBody Map<String, String> body,
-                                                              Principal principal) {
+                                                              Principal principal, HttpServletRequest request) {
         String current = body.get("currentPassword");
         String next    = body.get("newPassword");
         String confirm = body.get("confirmPassword");
@@ -161,6 +174,7 @@ public class AccountController {
         }
         logger.info("[Account] action=password-change result=OK by={}", AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
+        endOtherSessions(principal, "own-password-change", request, res);
         res.put("success", true);
         return ResponseEntity.ok(res);
     }
@@ -170,7 +184,7 @@ public class AccountController {
     @PostMapping("/api/account/otp-reset")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> resetOwnOtp(@RequestBody Map<String, String> body,
-                                                           Principal principal) {
+                                                           Principal principal, HttpServletRequest request) {
         try {
             userService.resetOwnOtp(principal.getName(), body.get("currentPassword"));
         } catch (IllegalArgumentException e) {
@@ -180,6 +194,7 @@ public class AccountController {
         }
         logger.info("[Account] action=otp-reset result=OK by={}", AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
+        endOtherSessions(principal, "own-otp-reset", request, res);
         res.put("success", true);
         return ResponseEntity.ok(res);
     }

@@ -244,6 +244,19 @@ class AccountLockoutPolicyTest {
         }
 
         @Test
+        @DisplayName("비활성 계정: 세지 않는다 — S2-005 뒤로 틀린 비밀번호가 여기 오며, 세면 다시 활성화해도 잠겨 있다")
+        void disabledNotCounted() {
+            User u = user(User.Role.USER, 2, false);
+            u.setEnabled(false);
+            UserRepository repo = repoFor(u);
+            LoginAttemptService svc = new LoginAttemptService(repo, policy(true, 3, true));
+
+            assertEquals(LoginAttemptService.Outcome.IGNORED, svc.recordFailure("alice").outcome());
+            assertFalse(u.isAccountLocked());
+            verify(repo, never()).incrementPasswordFailCount(anyLong());
+        }
+
+        @Test
         @DisplayName("로그인 성공: 누적 카운트가 0 으로 리셋된다")
         void successResetsCount() {
             User u = user(User.Role.USER, 4, false);
@@ -300,7 +313,7 @@ class AccountLockoutPolicyTest {
         UserRepository repo = mock(UserRepository.class);
         when(repo.findById(u.getId())).thenReturn(Optional.of(u));
         when(repo.save(u)).thenReturn(u);
-        UserService svc = new UserService(repo, mock(PasswordEncoder.class), mock(MemoHistoryService.class));
+        UserService svc = new UserService(repo, mock(PasswordEncoder.class), mock(MemoHistoryService.class), mock(com.heapdump.analyzer.repository.AiChatSessionRepository.class), mock(com.heapdump.analyzer.repository.AiChatMessageRepository.class));
 
         User unlocked = svc.unlockUser(u.getId());
 

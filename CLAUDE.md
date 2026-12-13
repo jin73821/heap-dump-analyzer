@@ -29,8 +29,8 @@ Always respond in Korean (한국어). Code and technical identifiers remain in E
 | 문서 | 함정 번호 |
 |---|---|
 | `FRONTEND.md` | 4 · 6 · 7 · 8 · 11 · 12 · 13 · 14 · 17 · 18 · 19 · 22 · 23 · 26 · 30 · 33 · 35 · 36 · 59 · 65 · 92 · 96 · 97 · 102 |
-| `AUTH_SECURITY.md` | 1 · 2 · 3 · 15 · 21 · 27 · 38 · 47 · 69 · 70 · 93 · 99 |
-| `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 · 98 · 100 · 101 · 103 |
+| `AUTH_SECURITY.md` | 1 · 2 · 3 · 15 · 21 · 27 · 38 · 47 · 69 · 70 · 93 · 99 · 104 · 105 · 106 |
+| `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 · 98 · 100 · 101 · 103 · 107 |
 | `LLM_RAG.md` | 31 · 32 · 39 · 40 · 41 · 42 · 43 · 44 · 81 · 82 · 83 · 84 · 85 · 86 · 87 · 88 · 89 · 94 |
 | `GC_LOG.md` | 49 · 50 · 51 · 52 · 53 · 54 · 55 · 57 · 58 · 60 · 61 · 62 · 63 · 64 · 66 · 67 · 68 |
 | `THREAD_DUMP.md` | 72 · 73 · 74 · 75 · 76 · 77 · 78 · 79 · 80 · 90 · 91 · 95 |
@@ -57,11 +57,11 @@ Java Spring Boot **4.1.3** + Java **17** (런타임 OpenJDK 21) 웹앱. 분석 �
 
 ```bash
 mvn clean package -DskipTests           # 빌드 (10~13초)
-mvn test                                 # 단위 테스트 전체 1523건 (라이브 4건 기본 skip, 약 35초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
+mvn test                                 # 단위 테스트 전체 1591건 (라이브 4건 기본 skip, 약 35초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
 mvn test -Dtest=HttpHeaderValuesTest     # 단일 클래스
 mvn test -Dtest='HttpHeaderValuesTest#메서드명'   # 단일 메서드
 mvn test -Dtest=ChromaLiveIntegrationTest -Dchroma.live=true   # Chroma 라이브 통합 (실행 중인 Chroma 스택 필요)
-java -jar target/heap-analyzer-2.7.13.jar   # 버전은 pom.xml <version>과 항상 일치
+java -jar target/heap-analyzer-2.7.14.jar   # 버전은 pom.xml <version>과 항상 일치
 bash restart.sh                          # 운영(18080) 재기동
 ```
 
@@ -105,12 +105,15 @@ Spring MVC + JPA + MariaDB. **하이브리드 저장**: 메타데이터 + 분석
 
 - **운영 MariaDB 는 읽기 전용으로 검증한다.** UNIQUE 키에 `ON DUPLICATE KEY UPDATE` 금지 (함정 20).
 - **재기동은 JAR 이름이 들어가지 않은 단독 명령으로 실행한다.** `stop_app` 이 JAR 이름이 든 명령줄의 프로세스를 호출 셸까지 죽인다 (함정 45).
+- **계정 상태·권한·자격을 바꾸는 새 경로는 저장 뒤 `UserSessionService.terminateAllFor` 로 대상 세션을 끊는다.** 세션의 권한은 요청마다 다시 읽히지 않는다 (함정 104).
 - **새 ADMIN 변경 API:** `SecurityConfig` authorize 에 넣는다. CSRF 는 2026-12-12 부터 POST/PUT/PATCH/DELETE 전부에 저절로 걸린다 — **GET 인데 작업을 시작하는 경로만 `STATE_CHANGING_GET_PATHS` 에 추가**한다. 관리·변경 작업은 `[Domain] action=… by={who}` 감사 로그를 남긴다(AUTH_SECURITY.md 'CSRF').
 - **새 업로드(MultipartFile) API 는 `MultipartGuardFilter.UPLOAD_PATHS` 에도 넣는다.** 안 넣으면 415 로 막힌다 (AUTH_SECURITY.md 'multipart 가드').
 - **클라이언트 IP 는 `ClientIp.resolve(req)` 로만 얻는다.** `X-Forwarded-For` 를 직접 읽지 말 것. 프록시 뒤 배포는 계정 관리 → 설정 → "Client IP (Proxy)" 에서 프록시 IP 사용을 켜고 프록시 주소를 넣는다(기본 OFF).
 - **파일 조작(업로드·삭제·다운로드·분류·페어링·전송·분석 시작/취소) 핸들러는 `Authentication`/`Principal` 을 받아 `by=AuthUtil.who(…)` 를 남긴다.** 별도 스레드에서 끝나는 작업은 요청 스레드에서 수행자를 잡아 넘긴다. `FileOpAuditActorTest` 가 파일 컨트롤러 7종의 POST/DELETE·다운로드 핸들러를 검사한다.
 - **빈 catch 금지.** JS 는 `Common.logIgnored`/`logError`, Java 는 `logger.debug`/`warn` 을 쓴다.
-- **런타임 설정 추가는 5곳 동기화** (`HeapDumpConfig` `@Value` · `init()` · 3-hook). 변경은 `HeapDumpAnalyzerService` setter 를 거친다 (함정 40).
+- **런타임 설정 추가는 5곳 동기화** (`HeapDumpConfig` `@Value` · `init()` · 3-hook). 변경은 `HeapDumpAnalyzerService` setter 를 거친다 (함정 40). `application.properties` 에 기본값 줄도 넣는다 — 동기화는 있는 줄만 바꾼다.
+- **`application.properties` 에 값을 쓰는 코드는 `PropertiesLines.replaceValues` 를 거친다.** `key + "=" + value` 로 이으면 줄바꿈으로 다른 속성 줄이 생긴다 (함정 107).
+- **ID/PW 인증 제공자는 `SecurityConfig.daoAuthenticationProvider` 빈 하나다.** `HttpSecurity` 에 따로 등록하지 말 것 — 잠김 검사가 비밀번호 앞으로 돌아온다 (함정 106).
 - **새 MAT 호출은 `runMatSingleQuery`/`runMatCliWithProgress` 경유,** 새 LLM 호출은 `acquireGate` + `Lease` 를 거친다.
 - **새 배경 폴러는 `SessionTimeout.managedInterval` 경유,** 자동 갱신에 `location.reload()` 금지 (함정 38·69).
 - **파일명을 응답 헤더·`redirect:` 에 직접 붙이지 말고 `HttpHeaderValues` 를 쓴다** (함정 71).

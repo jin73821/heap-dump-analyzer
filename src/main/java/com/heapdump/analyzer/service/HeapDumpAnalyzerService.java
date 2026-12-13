@@ -2175,21 +2175,8 @@ public class HeapDumpAnalyzerService {
             clientIpConfig.collectApplicationProperties(updates);
             llmGuard.collectApplicationProperties(updates);
             remoteDumpService.collectApplicationProperties(updates);
-            List<String> newLines = new ArrayList<>();
-            for (String line : lines) {
-                String trimmed = line.trim();
-                boolean replaced = false;
-                for (Map.Entry<String, String> entry : updates.entrySet()) {
-                    if (trimmed.startsWith(entry.getKey() + "=")) {
-                        newLines.add(entry.getKey() + "=" + entry.getValue());
-                        replaced = true;
-                        break;
-                    }
-                }
-                if (!replaced) {
-                    newLines.add(line);
-                }
-            }
+            // 값은 properties 형식으로 이스케이프한다 — 줄바꿈이 든 관리자 설정값이 새 속성 줄을 만들지 못하게(보안 조치 S1-009)
+            List<String> newLines = com.heapdump.analyzer.util.PropertiesLines.replaceValues(lines, updates);
             Files.write(propsFile.toPath(), newLines, java.nio.charset.StandardCharsets.UTF_8);
             logger.info("[Settings] application.properties 동기화 완료: {}", propsFile.getAbsolutePath());
         } catch (IOException e) {
@@ -2651,11 +2638,29 @@ public class HeapDumpAnalyzerService {
     }
 
     /**
+     * 덤프 파일이 아직 있는가 — 파일 목록 화면의 '삭제된 파일' 판정({@link HeapHistoryAggregator#buildHistory} 가
+     * {@link #listFiles()} 에 없으면 삭제됨으로 본다)과 같은 기준. 지운 파일의 기록 영구 삭제는 ADMIN 만(보안 조치 S2-001).
+     */
+    public boolean isDumpFilePresent(String filename) {
+        return presentDumpFileNames().contains(new File(filename).getName());
+    }
+
+    /** 지금 있는 덤프 파일 이름 — 일괄 처리에서 {@link #isDumpFilePresent} 를 파일마다 부르면 디렉터리를 매번 훑으므로 한 번만 읽는다. */
+    public Set<String> presentDumpFileNames() {
+        Set<String> names = new HashSet<>();
+        for (HeapDumpFile f : listFiles()) names.add(f.getName());
+        return names;
+    }
+
+    /**
      * 히스토리 삭제: 분석 결과 디렉토리 + 인덱스 파일 + 메모리 캐시 삭제
      * @param deleteHeapDump true이면 힙덤프 파일도 함께 삭제
+     * @param deleteAiChat   true이면 이 파일에 연결된 AI 채팅도 삭제
+     * @param chatOwner      채팅 삭제 범위 — {@code null} 이면 <b>모든 사용자</b>의 채팅(ADMIN 전용), 아니면 그 사용자 것만.
+     *                       채팅은 사용자별 비공개 자원이라 USER 요청은 반드시 본인 이름을 넘긴다(보안 조치 S2-004).
      */
     @Transactional
-    public void deleteHistory(String filename, boolean deleteHeapDump, boolean deleteAiChat) throws IOException {
+    public void deleteHistory(String filename, boolean deleteHeapDump, boolean deleteAiChat, String chatOwner) throws IOException {
         String safe = new File(filename).getName();
         logger.info("[DeleteHistory] Started: filename={}, deleteHeapDump={}", safe, deleteHeapDump);
 
@@ -2736,9 +2741,16 @@ public class HeapDumpAnalyzerService {
         }
         if (deleteAiChat) {
             try {
-                aiChatMessageRepository.deleteByFilename(safe);
-                aiChatSessionRepository.deleteByFilename(safe);
-                logger.info("[DeleteHistory] DB ai_chat_messages/sessions deleted: {}", safe);
+                if (chatOwner == null) {
+                    aiChatMessageRepository.deleteByFilename(safe);
+                    aiChatSessionRepository.deleteByFilename(safe);
+                    logger.info("[DeleteHistory] DB ai_chat_messages/sessions deleted: {} scope=all-users", safe);
+                } else {
+                    aiChatMessageRepository.deleteByFilenameAndUsername(safe, chatOwner);
+                    int sessions = aiChatSessionRepository.deleteByFilenameAndUsername(safe, chatOwner);
+                    logger.info("[DeleteHistory] DB ai_chat_messages/sessions deleted: {} scope=owner({}) sessions={}",
+                            safe, chatOwner, sessions);
+                }
             } catch (Exception e) {
                 logger.warn("[DeleteHistory] Failed to delete AI chat data for '{}': {}", safe, e.getMessage());
             }

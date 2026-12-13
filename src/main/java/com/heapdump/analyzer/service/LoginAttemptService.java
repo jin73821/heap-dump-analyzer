@@ -78,8 +78,10 @@ public class LoginAttemptService {
             resetIfNeeded(user);
             return AttemptResult.ignored();
         }
-        // 이미 잠긴 계정은 LockedException 경로라 여기 오지 않지만, 방어적으로 카운트를 올리지 않는다
-        if (user.isAccountLocked()) {
+        // 잠긴 계정은 카운트를 올리지 않는다. 2026-12-13(S2-005) 부터 잠김 검사가 비밀번호 확인 뒤라
+        // 잠긴 계정의 틀린 비밀번호도 BadCredentials 로 여기 온다 — 실제로 지나는 경로다.
+        // 비활성 계정도 같은 이유로 여기 온다. 세면 비활성 동안 잠겨, 다시 활성화해도 로그인되지 않는다.
+        if (user.isAccountLocked() || !user.isEnabled()) {
             return AttemptResult.ignored();
         }
 

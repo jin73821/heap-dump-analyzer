@@ -144,6 +144,10 @@ public class HeapHistoryApiController {
         boolean deleteHeapDump = Boolean.TRUE.equals(body.get("deleteHeapDump"));
         boolean deleteAiChat   = Boolean.TRUE.equals(body.get("deleteAiChat"));
         String by = who(auth);
+        boolean admin = AuthUtil.isAdmin(auth);
+        // AI 채팅은 사용자별 비공개 — USER 는 본인 채팅만, ADMIN 은 모든 사용자 채팅을 지운다(보안 조치 S2-004)
+        String chatOwner = admin ? null : (auth != null ? auth.getName() : "");
+        Set<String> present = admin ? Collections.emptySet() : analyzerService.presentDumpFileNames();
         logger.info("[BulkDeleteHistory] action=bulk-delete requested={} deleteHeapDump={} deleteAiChat={} by={}",
                 filenames.size(), deleteHeapDump, deleteAiChat, by);
         int success = 0, failed = 0;
@@ -151,7 +155,14 @@ public class HeapHistoryApiController {
         for (String raw : filenames) {
             try {
                 String safe = FilenameValidator.validate(raw);
-                analyzerService.deleteHistory(safe, deleteHeapDump, deleteAiChat);
+                // 덤프가 이미 지워진 기록의 영구 삭제는 ADMIN 만 — 화면과 같은 기준(보안 조치 S2-001)
+                if (!admin && !present.contains(safe)) {
+                    failed++;
+                    errors.add(safe + ": 이미 삭제된 파일의 분석 기록은 관리자만 지울 수 있습니다.");
+                    logger.warn("[BulkDeleteHistory] action=purge-record DENIED file={} reason=not-admin by={}", safe, by);
+                    continue;
+                }
+                analyzerService.deleteHistory(safe, deleteHeapDump, deleteAiChat, chatOwner);
                 logger.info("[BulkDeleteHistory] action=delete file={} deleteHeapDump={} by={}", safe, deleteHeapDump, by);
                 success++;
             } catch (Exception e) {

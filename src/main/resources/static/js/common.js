@@ -179,9 +179,18 @@
                     // 재로그인 유도가 아니라 '잠시 후 다시' 안내여야 한다(docs/DB_OUTAGE_DISPLAY_PLAN.md ④)
                     var dbDown = Common.isDbUnavailable(r.status, t);
                     if (dbDown) msg = Common.DB_UNAVAILABLE_MESSAGE;
+                    // 계정 변경으로 끊긴 세션이면 서버가 이유 문구(error)와 코드(ended)를 준다 — 그 문구를 그대로 보인다
+                    var endedMsg = null, endedCode = null;
+                    if (expired) {
+                        try {
+                            var eb = JSON.parse(t) || {};
+                            if (typeof eb.ended === 'string' && eb.error) { endedCode = eb.ended; endedMsg = eb.error; }
+                        } catch (e) { ignored('401 응답 본문 파싱 — JSON 아님, 기본 문구 사용', e); }
+                    }
                     var err = new Error(expired
-                        ? '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.'
+                        ? (endedMsg || '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.')
                         : ((limited || dbDown) ? msg : 'HTTP ' + r.status + ': ' + (t || r.statusText)));
+                    if (endedCode) err.endedCode = endedCode;
                     err.status = r.status;
                     err.body = t;
                     if (expired) err.sessionExpired = true;

@@ -64,7 +64,7 @@ class SecurityFilterChainTest {
     @Configuration
     @EnableWebMvc
     @EnableWebSecurity
-    @Import({SecurityConfig.class, DummyEndpoints.class})
+    @Import({SecurityConfig.class, DummyEndpoints.class, com.heapdump.analyzer.service.EndedSessionRegistry.class})
     static class TestConfig {
         @Bean
         CustomUserDetailsService customUserDetailsService() {
@@ -86,6 +86,10 @@ class SecurityFilterChainTest {
         @PostMapping("/api/servers/scan-interval") String scanInterval() { return "ok"; }
         @GetMapping("/api/mat/heap") String matHeapGet() { return "ok"; }
         @PostMapping("/api/mat/heap") String matHeapPost() { return "ok"; }
+        @PostMapping("/api/results/clear") String resultsClear() { return "ok"; }
+        @GetMapping("/history") String historyPage() { return "ok"; }
+        @GetMapping("/api/system/status") String systemStatus() { return "ok"; }
+        @PostMapping("/api/cache/clear") String cacheClear() { return "ok"; }
         @GetMapping("/api/settings/rag/learning/export") String learningExport() { return "ok"; }
         @GetMapping("/api/settings/rag/knowledge/export") String knowledgeExport() { return "ok"; }
         @GetMapping("/api/settings/rag/learning/docs") String learningDocs() { return "ok"; }
@@ -141,6 +145,61 @@ class SecurityFilterChainTest {
 
     private static MockHttpServletRequestBuilder withToken(MockHttpServletRequestBuilder b) {
         return b.header("X-CSRF-TOKEN", maskedToken());
+    }
+
+    // ── S2-002 후속 — 계정 변경으로 끊긴 세션의 이유 안내 ─────────────
+
+    @Nested
+    @DisplayName("S2-002 후속 — 끊긴 세션은 일반 만료 대신 이유를 알린다")
+    class EndedSessionNotice {
+
+        /** 쿠키로 온 세션 ID(저장소에는 없음 — 지워진 세션). */
+        private org.springframework.test.web.servlet.request.RequestPostProcessor staleCookie(String id) {
+            return r -> { r.setRequestedSessionId(id); r.setRequestedSessionIdValid(false); return r; };
+        }
+
+        @Test
+        @DisplayName("API: 401 의 code 는 SESSION_EXPIRED 그대로, ended 코드와 사용자 지정 문구를 싣는다")
+        void apiCarriesReason() throws Exception {
+            wac.getBean(com.heapdump.analyzer.service.EndedSessionRegistry.class).remember("dead-role", "role");
+
+            mvc.perform(get("/api/system/status").with(staleCookie("dead-role")))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value("SESSION_EXPIRED"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.ended").value("role"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.error")
+                            .value("계정의 역할이 변경되었습니다. 재로그인 하세요."));
+        }
+
+        @Test
+        @DisplayName("화면: /login?ended=코드 로 보낸다. 토큰 없는 API·폼 POST(CSRF 실패 경로)도 이유를 알린다")
+        void pageRedirectsWithReason() throws Exception {
+            wac.getBean(com.heapdump.analyzer.service.EndedSessionRegistry.class).remember("dead-off", "disabled");
+
+            mvc.perform(get("/history").with(staleCookie("dead-off")))
+                    .andExpect(status().isFound())
+                    .andExpect(redirectedUrl("/login?ended=disabled"));
+            mvc.perform(post("/api/files/bulk-delete").with(staleCookie("dead-off")))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.ended").value("disabled"));
+            // 화면 폼 제출(토큰도 세션과 함께 사라짐 → CSRF 실패 경로) — 일반 '세션이 만료됐습니다' 대신 이유로
+            mvc.perform(post("/history/delete/a.hprof").with(staleCookie("dead-off")))
+                    .andExpect(status().isFound())
+                    .andExpect(redirectedUrl("/login?ended=disabled"));
+        }
+
+        @Test
+        @DisplayName("모르는 세션·쿠키 없음은 종전 그대로 — 일반 만료 문구·/login")
+        void unknownStaysGeneric() throws Exception {
+            mvc.perform(get("/api/system/status").with(staleCookie("dead-unknown")))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.ended").doesNotExist())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.error")
+                            .value("로그인 세션이 만료되었습니다. 다시 로그인해 주세요."));
+            mvc.perform(get("/history"))
+                    .andExpect(status().isFound())
+                    .andExpect(redirectedUrl("/login"));
+        }
     }
 
     // ── S1-004 · S1-008 ─────────────────────────────────────────
@@ -223,6 +282,21 @@ class SecurityFilterChainTest {
                     .andExpect(status().isOk());
             mvc.perform(get("/api/mat/heap").session(session("USER")))
                     .andExpect(status().isOk());
+        }
+
+        @Test
+        @DisplayName("전체 분석 결과 삭제(Clear All Results) — USER 403, ADMIN 통과 (S2-001)")
+        void clearAllResults() throws Exception {
+            // {경로, 첫 글자를 퍼센트 인코딩한 같은 경로} — 디코딩 전 경로로 규칙을 비껴가지 못하는지도 본다
+            String[][] paths = {{"/api/results/clear", "/api/%72esults/clear"}, {"/api/cache/clear", "/api/%63ache/clear"}};
+            for (String[] p : paths) {
+                mvc.perform(withToken(post(p[0])).session(session("USER")))
+                        .andExpect(status().isForbidden());
+                mvc.perform(withToken(post(URI.create(p[1]))).session(session("USER")))
+                        .andExpect(status().isForbidden());
+                mvc.perform(withToken(post(p[0])).session(session("ADMIN")))
+                        .andExpect(status().isOk());
+            }
         }
 
         @Test

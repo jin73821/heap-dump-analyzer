@@ -53,7 +53,7 @@ class PasswordResetRequiredTest {
     @DisplayName("초기화: 표시만 켜고 비밀번호·변경 시각은 그대로 둔다")
     void requireKeepsPassword() {
         UserRepository repo = mock(UserRepository.class);
-        UserService svc = new UserService(repo, mock(PasswordEncoder.class), mock(MemoHistoryService.class));
+        UserService svc = new UserService(repo, mock(PasswordEncoder.class), mock(MemoHistoryService.class), mock(com.heapdump.analyzer.repository.AiChatSessionRepository.class), mock(com.heapdump.analyzer.repository.AiChatMessageRepository.class));
         User u = user(User.Role.USER);
         LocalDateTime changedAt = u.getPasswordChangedAt();
         when(repo.findById(1L)).thenReturn(Optional.of(u));
@@ -86,7 +86,7 @@ class PasswordResetRequiredTest {
     void setNewAfterReset() {
         UserRepository repo = mock(UserRepository.class);
         PasswordEncoder enc = mock(PasswordEncoder.class);
-        UserService svc = new UserService(repo, enc, mock(MemoHistoryService.class));
+        UserService svc = new UserService(repo, enc, mock(MemoHistoryService.class), mock(com.heapdump.analyzer.repository.AiChatSessionRepository.class), mock(com.heapdump.analyzer.repository.AiChatMessageRepository.class));
         User u = user(User.Role.USER);
         u.setPasswordChangeRequired(Boolean.TRUE);
         u.setPasswordFailCount(3);
@@ -109,7 +109,7 @@ class PasswordResetRequiredTest {
     void setNewAfterResetGuards() {
         UserRepository repo = mock(UserRepository.class);
         PasswordEncoder enc = mock(PasswordEncoder.class);
-        UserService svc = new UserService(repo, enc, mock(MemoHistoryService.class));
+        UserService svc = new UserService(repo, enc, mock(MemoHistoryService.class), mock(com.heapdump.analyzer.repository.AiChatSessionRepository.class), mock(com.heapdump.analyzer.repository.AiChatMessageRepository.class));
         User u = user(User.Role.USER);
         when(repo.findByUsername("alice")).thenReturn(Optional.of(u));
 
@@ -130,7 +130,7 @@ class PasswordResetRequiredTest {
     void otherPathsClearFlag() {
         UserRepository repo = mock(UserRepository.class);
         PasswordEncoder enc = mock(PasswordEncoder.class);
-        UserService svc = new UserService(repo, enc, mock(MemoHistoryService.class));
+        UserService svc = new UserService(repo, enc, mock(MemoHistoryService.class), mock(com.heapdump.analyzer.repository.AiChatSessionRepository.class), mock(com.heapdump.analyzer.repository.AiChatMessageRepository.class));
 
         User a = user(User.Role.USER);
         a.setPasswordChangeRequired(Boolean.TRUE);
@@ -165,23 +165,28 @@ class PasswordResetRequiredTest {
         u.setPasswordChangeRequired(Boolean.TRUE);
         when(us.findByUsername("alice")).thenReturn(Optional.of(u));
         when(us.isPasswordChangeRequired("alice")).thenReturn(true);
-        PasswordChangeController c = new PasswordChangeController(tfs, policy(0, true), us);
+        UserSessionService sessions = mock(UserSessionService.class);
+        PasswordChangeController c = new PasswordChangeController(tfs, policy(0, true), us, sessions);
 
         ExtendedModelMap m = new ExtendedModelMap();
         assertEquals("login-password-expired", c.page(pwdExpiredAuth(), new MockHttpServletRequest(), new MockHttpServletResponse(), m));
         assertEquals("reset", m.get("reason"));
 
-        String view = c.change(pwdExpiredAuth(), new MockHttpServletRequest(), new MockHttpServletResponse(),
+        MockHttpServletRequest changeReq = new MockHttpServletRequest();
+        changeReq.setSession(new org.springframework.mock.web.MockHttpSession(null, "cur"));
+        String view = c.change(pwdExpiredAuth(), changeReq, new MockHttpServletResponse(),
                 null, "NewPass1!", "NewPass1!", new ExtendedModelMap());
         assertEquals("redirect:/", view);
         verify(us).setNewPasswordAfterReset("alice", "NewPass1!");
+        // 변경 성공 → 지금 세션(곧 승격)만 남기고 이 사용자의 다른 세션을 끊는다(S2-002)
+        verify(sessions).terminateAllFor("alice", "cur", "forced-password-change", "alice");
         verify(us, never()).changeOwnPassword(anyString(), any(), anyString());
 
         // 만료 사유 — 종전대로 현재 비밀번호 검증 경로
         UserService us2 = mock(UserService.class);
         when(us2.findByUsername("alice")).thenReturn(Optional.of(user(User.Role.USER)));
         when(us2.isPasswordChangeRequired("alice")).thenReturn(false);
-        PasswordChangeController c2 = new PasswordChangeController(tfs, policy(5, false), us2);
+        PasswordChangeController c2 = new PasswordChangeController(tfs, policy(5, false), us2, mock(UserSessionService.class));
         ExtendedModelMap m2 = new ExtendedModelMap();
         c2.page(pwdExpiredAuth(), new MockHttpServletRequest(), new MockHttpServletResponse(), m2);
         assertEquals("expired", m2.get("reason"));
@@ -198,7 +203,7 @@ class PasswordResetRequiredTest {
         when(tfs.upgradeAfterPasswordChange(any(), any())).thenReturn(true);
         UserService us = mock(UserService.class);
         when(us.findByUsername("alice")).thenReturn(Optional.of(user(User.Role.USER)));   // 표시 없음 + 미만료
-        PasswordChangeController c = new PasswordChangeController(tfs, policy(30, false), us);
+        PasswordChangeController c = new PasswordChangeController(tfs, policy(30, false), us, mock(UserSessionService.class));
 
         assertEquals("redirect:/", c.page(pwdExpiredAuth(), new MockHttpServletRequest(), new MockHttpServletResponse(), new ExtendedModelMap()));
         verify(tfs).upgradeAfterPasswordChange(any(), any());
@@ -213,7 +218,8 @@ class PasswordResetRequiredTest {
         u.setPasswordChangeRequired(Boolean.TRUE);
         when(us.findByUsername("alice")).thenReturn(Optional.of(u));
         when(us.isPasswordChangeRequired("alice")).thenReturn(true);
-        PasswordChangeController c = new PasswordChangeController(tfs, policy(0, true), us);
+        UserSessionService sessions = mock(UserSessionService.class);
+        PasswordChangeController c = new PasswordChangeController(tfs, policy(0, true), us, sessions);
         ExtendedModelMap m = new ExtendedModelMap();
         assertEquals("login-password-expired", c.change(pwdExpiredAuth(), new MockHttpServletRequest(),
                 new MockHttpServletResponse(), null, "NewPass1!", "Other1!!", m));
@@ -221,5 +227,6 @@ class PasswordResetRequiredTest {
         assertNotNull(m.get("errorMessage"));
         verify(us, never()).setNewPasswordAfterReset(anyString(), anyString());
         verify(tfs, never()).upgradeAfterPasswordChange(any(), any());
+        verifyNoInteractions(sessions);   // 변경 실패 → 세션을 끊지 않는다
     }
 }

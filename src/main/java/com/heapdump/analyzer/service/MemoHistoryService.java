@@ -207,6 +207,14 @@ public class MemoHistoryService {
         return deleted;
     }
 
+    /**
+     * 사용자 삭제에 딸린 정리 — 본인 '전체 삭제'와 같은 벌크 삭제지만 수행자는 관리자라 여기서 로그를 남기지 않는다
+     * (호출자 {@code AdminController.deleteUser} 가 건수와 함께 {@code by=관리자} 로 남긴다). 보안 조치 S2-011.
+     */
+    public int deleteAllOfDeletedUser(String username) {
+        return repository.deleteAllOwnedBy(username);
+    }
+
     // ── 보관기간 정리 ─────────────────────────────────────────────
 
     /** 매일 03:30 만료 스냅샷 정리. */

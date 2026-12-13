@@ -35,13 +35,16 @@ public class PasswordChangeController {
     private final TwoFactorService twoFactorService;
     private final PasswordPolicyConfigService passwordPolicy;
     private final UserService userService;
+    private final com.heapdump.analyzer.service.UserSessionService userSessions;
 
     public PasswordChangeController(TwoFactorService twoFactorService,
                                     PasswordPolicyConfigService passwordPolicy,
-                                    UserService userService) {
+                                    UserService userService,
+                                    com.heapdump.analyzer.service.UserSessionService userSessions) {
         this.twoFactorService = twoFactorService;
         this.passwordPolicy = passwordPolicy;
         this.userService = userService;
+        this.userSessions = userSessions;
     }
 
     @GetMapping("/login/password")
@@ -87,6 +90,11 @@ public class PasswordChangeController {
             model.addAttribute("errorMessage", e.getMessage());
             return "login-password-expired";
         }
+
+        // 다른 곳에 남은 이 사용자의 세션(옛 비밀번호로 연 것)을 끊는다 — 지금 세션은 아래에서 승격한다(보안 조치 S2-002)
+        HttpSession current = req.getSession(false);
+        userSessions.terminateAllFor(auth.getName(), current != null ? current.getId() : null,
+                "forced-password-change", AuthUtil.who(auth));
 
         // 변경 성공 → ROLE_PWD_EXPIRED 를 완전 인증으로 승격 (세션 회전 없음)
         if (twoFactorService.upgradeAfterPasswordChange(req, res)) {

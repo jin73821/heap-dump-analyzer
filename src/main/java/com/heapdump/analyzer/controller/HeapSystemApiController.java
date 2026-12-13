@@ -355,6 +355,14 @@ public class HeapSystemApiController {
         String username = body.getOrDefault("username", "");
         String password = body.getOrDefault("password", "");
 
+        String invalid = validateDbTarget(host, port, database, username);
+        if (invalid != null) {
+            logger.warn("[Settings] action=database-test result=REJECTED reason={} by={}",
+                    AuthUtil.logSafe(invalid), AuthUtil.who(principal));
+            resp.put("success", false);
+            resp.put("message", invalid);
+            return ResponseEntity.badRequest().body(resp);
+        }
         String url = "jdbc:mariadb://" + host + ":" + port + "/" + database
                 + "?useUnicode=true&characterEncoding=utf8mb4&serverTimezone=Asia/Seoul";
         try {
@@ -381,6 +389,38 @@ public class HeapSystemApiController {
         return ResponseEntity.ok(resp);
     }
 
+    private static final java.util.regex.Pattern DB_HOST = java.util.regex.Pattern.compile(
+            "^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\\[[0-9A-Fa-f:.]{2,45}\\])$");
+    private static final java.util.regex.Pattern DB_NAME = java.util.regex.Pattern.compile("^[A-Za-z0-9_$]{1,64}$");
+
+    /**
+     * DB 연결 대상 형식 검사 — 문제가 없으면 {@code null}, 있으면 화면에 보여 줄 사유(보안 조치 S1-009 후속, 2026-12-13).
+     * host·port·database 는 JDBC URL 에 그대로 이어 붙는다. 검사가 없으면 {@code host=x:3306/db?allowLoadLocalInfile=true&…#}
+     * 처럼 드라이버 옵션을 끼워 넣거나, 줄바꿈으로 application.properties 에 다른 줄을 만들 수 있었다.
+     * 계정 이름은 URL 밖이지만 설정 파일에 쓰이므로 제어 문자와 길이만 본다.
+     */
+    static String validateDbTarget(String host, String port, String database, String username) {
+        if (host == null || !DB_HOST.matcher(host).matches()) {
+            return "호스트는 영문·숫자·점·하이픈으로 된 이름이나 IP 만 쓸 수 있습니다.";
+        }
+        int p;
+        try {
+            p = (port == null || !port.matches("^\\d{1,5}$")) ? -1 : Integer.parseInt(port);
+        } catch (NumberFormatException e) {
+            p = -1;
+        }
+        if (p < 1 || p > 65535) {
+            return "포트는 1~65535 사이의 숫자여야 합니다.";
+        }
+        if (database == null || !DB_NAME.matcher(database).matches()) {
+            return "데이터베이스 이름은 영문·숫자·_·$ 로 64자까지 쓸 수 있습니다.";
+        }
+        if (username != null && (username.length() > 80 || username.chars().anyMatch(Character::isISOControl))) {
+            return "계정 이름이 너무 길거나 쓸 수 없는 문자가 들어 있습니다.";
+        }
+        return null;
+    }
+
     @PostMapping("/api/settings/database")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> saveDatabaseSettings(@RequestBody Map<String, String> body,
@@ -395,6 +435,14 @@ public class HeapSystemApiController {
         if (host.isEmpty() || username.isEmpty() || password.isEmpty()) {
             resp.put("success", false);
             resp.put("message", "호스트, 계정, 패스워드를 모두 입력하세요.");
+            return ResponseEntity.badRequest().body(resp);
+        }
+        String invalid = validateDbTarget(host, port, database, username);
+        if (invalid != null) {
+            logger.warn("[Settings] action=database result=REJECTED reason={} by={}",
+                    AuthUtil.logSafe(invalid), AuthUtil.who(principal));
+            resp.put("success", false);
+            resp.put("message", invalid);
             return ResponseEntity.badRequest().body(resp);
         }
 
@@ -416,19 +464,8 @@ public class HeapSystemApiController {
             updates.put("spring.datasource.username", username);
             updates.put("spring.datasource.password", "ENC(" + encryptedPw + ")");
 
-            List<String> newLines = new java.util.ArrayList<>();
-            for (String line : lines) {
-                String trimmed = line.trim();
-                boolean replaced = false;
-                for (Map.Entry<String, String> entry : updates.entrySet()) {
-                    if (trimmed.startsWith(entry.getKey() + "=")) {
-                        newLines.add(entry.getKey() + "=" + entry.getValue());
-                        replaced = true;
-                        break;
-                    }
-                }
-                if (!replaced) newLines.add(line);
-            }
+            // 값은 properties 형식으로 이스케이프한다(보안 조치 S1-009) — 형식 검사를 통과한 값이라도 한 줄을 벗어나지 않게
+            List<String> newLines = com.heapdump.analyzer.util.PropertiesLines.replaceValues(lines, updates);
             Files.write(propsFile.toPath(), newLines, StandardCharsets.UTF_8);
 
             resp.put("success", true);

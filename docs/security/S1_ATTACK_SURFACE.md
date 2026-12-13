@@ -247,7 +247,7 @@ S1 은 인벤토리 단계라 운영 재현은 하지 않았다. 각 발견의 '
 - 조치 방향(안): CSRF 면제 판정을 인가와 같은 매처(`PathPatternRequestMatcher`)로 바꾼다. 근본적으로는 S1-004 처럼 면제 자체를 없앤다.
 - 상태: **조치됨(2026-12-12)** — CSRF 판정을 원시 URI 접두사 비교에서 `PathPatternRequestMatcher`(디코딩 경로) 기반 `requireCsrfProtectionMatcher` 로 교체. 운영에서 `GET /api/%73ettings` 익명 401, 실제 필터 체인 테스트로 인코딩 경로 POST 403 고정
 
-### S1-009 [중·확인(코드)] 설정 값의 줄바꿈으로 `application.properties` 에 임의 줄을 넣는다 (→ S6)
+### S1-009 [중·**조치됨** 2026-12-13 · 확인(코드)] 설정 값의 줄바꿈으로 `application.properties` 에 임의 줄을 넣는다 (→ S6)
 - 기준: 행안부 1-? 입력 검증(설정 주입) · 2-? 설정
 - 위치: `HeapDumpAnalyzerService.java:2125` `syncApplicationProperties` — 설정을 `key=value` 줄로 쓰는데 값의 `\n`·`\r` 를 거르지 않는다. 쓰는 파일은 `findExternalPropertiesFile` 이 고른다. 운영 로그상 **`src/main/resources/application.properties`(소스 트리)** 다.
 - 내용:
@@ -259,7 +259,11 @@ S1 은 인벤토리 단계라 운영 재현은 하지 않았다. 각 발견의 '
   - ADMIN: LLM·RAG·SSO 등 문자열 설정
 - 부수 관찰: 운영 앱이 git 으로 관리되는 소스 파일을 실행 중에 고쳐 쓴다.
 - 조치 방향(안): 값에서 제어 문자를 거부한다. `Properties` 형식으로 이스케이프해 쓴다. 소스 트리를 쓰는 폴백을 없앤다.
-- 상태: S6(설정) — USER 경로(`scp-temp-dir`)는 12-11 S1-001 조치(`normalizeScpTempDir`, 줄바꿈 거부)로 닫혔다. ADMIN 문자열 설정은 남았다
+- 상태: **조치됨(2026-12-13, 사용자 지시)** — USER 경로(`scp-temp-dir`)는 12-11 S1-001 조치(`normalizeScpTempDir`, 줄바꿈 거부)로 닫혔고, 남은 ADMIN 문자열 설정은 이번에 막았다.
+  - 쓰는 곳 두 군데(`syncApplicationProperties`·DB 설정 저장)가 모두 새 `util/PropertiesLines.replaceValues` 를 거친다. 값의 `\`·제어 문자·앞 공백을 properties 형식으로 이스케이프한다 — 한 줄을 벗어나지 않고, Spring 이 다시 읽으면 원래 값이 나온다. 일반 값의 파일 모양은 그대로다.
+  - DB 설정 저장·연결 시험은 host·port·database 를 JDBC URL 에 그대로 이어 붙였다(메모로만 남아 있던 'saveDatabaseSettings 무검증'). 형식 검사(`validateDbTarget` — 호스트 이름/IP, 포트 1~65535, DB 이름 `[A-Za-z0-9_$]{1,64}`, 계정 제어 문자·80자)를 넣어 `allowLoadLocalInfile` 같은 드라이버 옵션 끼워 넣기도 막았다.
+  - 남김: "소스 트리를 쓰는 폴백을 없앤다" 는 하지 않았다 — 운영이 지금 그 폴백으로 설정을 소스에 남기고 다음 빌드에 싣는 방식으로 돌고(DB 설정 저장도 이 파일을 쓴다), 없애면 그 흐름이 바뀐다. S6 에서 운영 절차와 함께 본다.
+  - 회귀 방어: `PropertiesLinesTest`(줄바꿈·끝 역슬래시·제어 문자 왕복·쓰기 지점 직접 연결 금지)·`DatabaseSettingsValidationTest`. BACKEND_NOTES.md 함정 107
 
 ### S1-010 [중·**조치됨** 2026-12-12] 인증 전에 multipart 본문(최대 20GB)을 디스크로 파싱한다 (→ S7)
 - 기준: 행안부 4-? 자원 고갈 · DoS

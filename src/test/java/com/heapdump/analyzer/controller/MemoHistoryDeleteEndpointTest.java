@@ -43,7 +43,8 @@ class MemoHistoryDeleteEndpointTest {
         history = Mockito.mock(MemoHistoryService.class);
         AccountController controller = new AccountController(
                 Mockito.mock(UserService.class), history, Mockito.mock(PasswordPolicyConfigService.class),
-                Mockito.mock(LoginHistoryRepository.class));
+                Mockito.mock(LoginHistoryRepository.class),
+                Mockito.mock(com.heapdump.analyzer.service.UserSessionService.class));
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

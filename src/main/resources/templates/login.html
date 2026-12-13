@@ -190,7 +190,7 @@
         <div class="modal-group">
             <label class="modal-label" for="suPassword">비밀번호 *</label>
             <input class="modal-input" id="suPassword" type="password" autocomplete="new-password" maxlength="100" placeholder="비밀번호">
-            <div class="modal-hint">8자 이상, 영문·숫자·특수문자 포함</div>
+            <div class="modal-hint">8자 이상, 영문·숫자·특수문자 포함, 사용자명은 넣을 수 없음</div>
         </div>
         <div class="modal-group">
             <label class="modal-label" for="suPasswordConfirm">비밀번호 확인 *</label>
@@ -217,7 +217,8 @@
     try {
         if (window.history && window.history.replaceState
                 && (location.search.indexOf('error') >= 0 || location.search.indexOf('logout') >= 0
-                    || location.search.indexOf('expired') >= 0 || location.search.indexOf('ssoNotice') >= 0)) {
+                    || location.search.indexOf('expired') >= 0 || location.search.indexOf('ssoNotice') >= 0
+                    || location.search.indexOf('ended') >= 0)) {
             window.history.replaceState({}, document.title, location.pathname);
         }
     } catch (e) {

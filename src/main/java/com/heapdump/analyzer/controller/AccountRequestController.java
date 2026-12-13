@@ -61,6 +61,12 @@ public class AccountRequestController {
                     AuthUtil.logSafe(username), saved != null ? "OK" : "IGNORED", AuthUtil.logSafe(ip));
             result.put("success", true);
             return ResponseEntity.ok(result);
+        } catch (AccountRequestService.PendingLimitException e) {
+            logger.warn("[AccountRequest] action=submit username={} result=FULL pendingLimit={} ip={} by=anonymous",
+                    AuthUtil.logSafe(username), AccountRequestService.MAX_PENDING, AuthUtil.logSafe(ip));
+            result.put("success", false);
+            result.put("message", "지금은 처리를 기다리는 신청이 많아 새 신청을 받을 수 없습니다. 관리자에게 문의하세요.");
+            return ResponseEntity.status(429).body(result);
         } catch (IllegalArgumentException e) {
             logger.info("[AccountRequest] action=submit username={} result=REJECTED reason={} ip={} by=anonymous",
                     AuthUtil.logSafe(username), AuthUtil.logSafe(e.getMessage()), AuthUtil.logSafe(ip));
