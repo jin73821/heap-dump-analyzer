@@ -116,6 +116,39 @@ class UserSessionServiceTest {
     }
 
     @Test
+    @DisplayName("동시 로그인: 남길 ID 들(지금 ID·바뀌기 전 ID)을 빼고 끊고, 끊긴 쪽에 concurrent 이유를 남긴다")
+    void otherLoginsKeepsAllGivenIds() {
+        sessionsOf("alice", "old-id", "pc1", "pc2");
+
+        assertEquals(2, svc.terminateOtherLogins("alice", java.util.Arrays.asList("new-id", "old-id", null), "alice"));
+
+        Mockito.verify(repo).deleteById("pc1");
+        Mockito.verify(repo).deleteById("pc2");
+        Mockito.verify(repo, Mockito.never()).deleteById("old-id");
+        assertEquals(EndedSessionRegistry.CONCURRENT, registry.codeOf("pc1"));
+        assertEquals(null, registry.codeOf("old-id"));
+    }
+
+    @Test
+    @DisplayName("동시 로그인: 다른 세션이 없으면 아무것도 지우지 않고 0")
+    void otherLoginsNoneIsQuiet() {
+        sessionsOf("alice", "cur");
+        assertEquals(0, svc.terminateOtherLogins("alice", List.of("cur"), "alice"));
+        sessionsOf("bob");
+        assertEquals(0, svc.terminateOtherLogins("bob", List.of("cur"), "bob"));
+        Mockito.verifyNoInteractions(repo);
+    }
+
+    @Test
+    @DisplayName("동시 로그인: 조회가 실패해도 예외 없이 -1 (로그인은 계속)")
+    void otherLoginsLookupFailure() {
+        Mockito.when(jdbc.queryForList(UserSessionService.SESSIONS_OF_SQL, String.class, "alice"))
+                .thenThrow(new DataAccessResourceFailureException("down"));
+        assertEquals(-1, svc.terminateOtherLogins("alice", null, "alice"));
+        Mockito.verifyNoInteractions(repo);
+    }
+
+    @Test
     @DisplayName("빈 사용자명은 조회도 하지 않는다")
     void blankUsername() {
         assertEquals(0, svc.terminateAllFor(null, null, "delete", "admin"));

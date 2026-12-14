@@ -8,7 +8,11 @@ import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 import org.springframework.stereotype.Service;
 
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 로그인 세션 종료 — 관리자의 활성 세션 종료(단건·일괄)와 계정 변경 시 사용자 세션 일괄 종료가 함께 쓴다.
@@ -26,6 +30,9 @@ public class UserSessionService {
 
     static final String OWNER_SQL = "SELECT PRINCIPAL_NAME FROM SPRING_SESSION WHERE SESSION_ID = ?";
     static final String SESSIONS_OF_SQL = "SELECT SESSION_ID FROM SPRING_SESSION WHERE PRINCIPAL_NAME = ?";
+
+    /** 동시 로그인 제한으로 끊을 때의 감사 사유 — 끊긴 쪽에는 {@link EndedSessionRegistry#CONCURRENT} 문구가 간다. */
+    public static final String REASON_CONCURRENT_LOGIN = "concurrent-login";
 
     private final JdbcTemplate jdbcTemplate;
     /** 끊긴 이유 — 사용자가 일반 만료로 오해하지 않게 다음 요청에서 알린다. */
@@ -60,18 +67,37 @@ public class UserSessionService {
      * (관리자는 활성 세션 화면에서 수동으로 끊을 수 있다).
      *
      * @param reason 감사 로그용 사유(disabled·role-change·password-set·password-reset-required·otp-reset·delete·
-     *               own-password-change·own-otp-reset·forced-password-change)
+     *               own-password-change·own-otp-reset·forced-password-change). 동시 로그인은 {@link #terminateOtherLogins}
      * @return 끊은 세션 수, 실패 시 -1
      */
     public int terminateAllFor(String username, String keepSessionId, String reason, String by) {
+        return terminateSessionsOf(username, keepSessionId == null ? Set.of() : Set.of(keepSessionId), reason, by, false);
+    }
+
+    /**
+     * 동시 로그인 제한(2026-12-14) — 방금 로그인을 끝낸 세션만 남기고 그 사용자의 다른 세션을 끊는다.
+     * {@code keepSessionIds} 에는 지금 세션 ID 와, 로그인 때 ID 가 바뀌었으면 바뀌기 전 ID(쿠키로 온 값)를 함께 넣는다
+     * — 바뀐 ID 는 요청이 끝나야 DB 에 저장되므로 그 사이 DB 에는 옛 ID 로 남아 있다(AUTH_SECURITY.md 함정 108).
+     * 끊을 세션이 없으면 로그를 남기지 않는다(로그인마다 한 줄씩 쌓이지 않게).
+     *
+     * @return 끊은 세션 수, 실패 시 -1
+     */
+    public int terminateOtherLogins(String username, Collection<String> keepSessionIds, String by) {
+        Set<String> keep = new HashSet<>();
+        if (keepSessionIds != null) keepSessionIds.stream().filter(Objects::nonNull).forEach(keep::add);
+        return terminateSessionsOf(username, keep, REASON_CONCURRENT_LOGIN, by, true);
+    }
+
+    private int terminateSessionsOf(String username, Set<String> keep, String reason, String by, boolean quietWhenNone) {
         if (username == null || username.isEmpty()) return 0;
         try {
             List<String> ids = jdbcTemplate.queryForList(SESSIONS_OF_SQL, String.class, username);
+            if (quietWhenNone && keep.containsAll(ids)) return 0;
             String endedCode = EndedSessionRegistry.codeFor(reason);
             int terminated = 0, failed = 0;
             boolean kept = false;
             for (String id : ids) {
-                if (id.equals(keepSessionId)) { kept = true; continue; }
+                if (keep.contains(id)) { kept = true; continue; }
                 try {
                     // 지우기 전에 기억한다 — 지운 직후 도착한 요청도 이유를 받게
                     endedSessions.remember(id, endedCode);

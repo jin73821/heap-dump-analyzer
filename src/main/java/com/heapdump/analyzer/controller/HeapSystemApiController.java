@@ -59,6 +59,7 @@ public class HeapSystemApiController {
     private final PasswordPolicyConfigService passwordPolicyConfig;
     private final AccountLockPolicyConfigService accountLockPolicyConfig;
     private final com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig;
+    private final com.heapdump.analyzer.service.ConcurrentLoginConfigService concurrentLoginConfig;
     private final com.heapdump.analyzer.service.DbHealthService dbHealth;
 
     /** 접속 중 사용자의 '비밀번호 초기화' 표시 조회(2026-11-27) — 선택 주입. */
@@ -76,6 +77,7 @@ public class HeapSystemApiController {
                                    PasswordPolicyConfigService passwordPolicyConfig,
                                    AccountLockPolicyConfigService accountLockPolicyConfig,
                                    com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig,
+                                   com.heapdump.analyzer.service.ConcurrentLoginConfigService concurrentLoginConfig,
                                    com.heapdump.analyzer.service.DbHealthService dbHealth) {
         this.dbHealth = dbHealth;
         this.analyzerService = analyzerService;
@@ -89,6 +91,7 @@ public class HeapSystemApiController {
         this.passwordPolicyConfig = passwordPolicyConfig;
         this.accountLockPolicyConfig = accountLockPolicyConfig;
         this.clientIpConfig = clientIpConfig;
+        this.concurrentLoginConfig = concurrentLoginConfig;
     }
 
     // ── 공통 헬퍼 ─────────────────────────────────────────
@@ -341,6 +344,28 @@ public class HeapSystemApiController {
         resp.put("message", clientIpConfig.isProxyEnabled()
                 ? "프록시 IP 사용을 켰습니다 — 등록한 프록시에서 온 요청은 실제 접속 IP 로 기록됩니다."
                 : "프록시 IP 사용을 껐습니다 — 직접 연결한 주소를 기록합니다.");
+        return ResponseEntity.ok(resp);
+    }
+
+    /**
+     * 동시 로그인 제한 ON/OFF (2026-12-14, 보안 조치 S2-006 후속). /api/settings/** 이므로 ADMIN + CSRF 보호 자동 적용.
+     * 켜도 이미 열려 있는 세션은 끊지 않는다 — 각 계정이 다음에 로그인할 때부터 적용된다.
+     */
+    @PostMapping("/api/settings/concurrent-login")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> setConcurrentLoginLimit(
+            @RequestParam boolean enabled,
+            org.springframework.security.core.Authentication auth) {
+        boolean before = concurrentLoginConfig.isEnabled();
+        analyzerService.setConcurrentLoginLimit(enabled);
+        logger.info("[Session] action=concurrent-login-policy enabled={}->{} by={}",
+                before, concurrentLoginConfig.isEnabled(), AuthUtil.who(auth));
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("success", true);
+        resp.put("enabled", concurrentLoginConfig.isEnabled());
+        resp.put("message", concurrentLoginConfig.isEnabled()
+                ? "동시 로그인 제한을 켰습니다 — 다음 로그인부터 계정당 한 곳에서만 접속됩니다."
+                : "동시 로그인 제한을 껐습니다 — 한 계정으로 여러 곳에서 접속할 수 있습니다.");
         return ResponseEntity.ok(resp);
     }
 

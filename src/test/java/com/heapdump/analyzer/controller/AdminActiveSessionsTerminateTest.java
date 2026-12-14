@@ -59,6 +59,7 @@ class AdminActiveSessionsTerminateTest {
                 Mockito.mock(PasswordPolicyConfigService.class), Mockito.mock(TwoFactorConfigService.class),
                 Mockito.mock(AccountLockPolicyConfigService.class),
                 Mockito.mock(com.heapdump.analyzer.service.ClientIpConfigService.class),
+                Mockito.mock(com.heapdump.analyzer.service.ConcurrentLoginConfigService.class),
                 sessions);
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
         Mockito.when(jdbc.queryForList(eq(OWNER_SQL), eq(String.class), anyString())).thenReturn(List.of("alice"));

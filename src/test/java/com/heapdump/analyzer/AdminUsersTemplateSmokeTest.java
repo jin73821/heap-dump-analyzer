@@ -75,6 +75,7 @@ class AdminUsersTemplateSmokeTest {
         m.put("accountLockoutEnabled", lockEnabled);
         m.put("accountLockoutThreshold", threshold);
         m.put("accountLockoutAdminExempt", adminExempt);
+        m.put("concurrentLoginLimit", false);
         m.put("proxyIpEnabled", false);
         m.put("proxyIpAddresses", "");
         m.put("clientIpRemote", "192.168.56.4");
@@ -104,6 +105,33 @@ class AdminUsersTemplateSmokeTest {
         assertTrue(html.contains("X-Forwarded-For: 172.16.0.5"), "프록시 헤더 요약이 없다");
         assertTrue(html.contains("/api/settings/client-ip"), "저장 엔드포인트 호출부가 없다");
         assertTrue(html.trim().endsWith("</html>"), "문서 끝까지 렌더되지 않았다");
+    }
+
+    @Test
+    @DisplayName("Concurrent Login 카드 — 동시 로그인 제한 토글과 초기 상태가 서버 렌더된다 (2026-12-14)")
+    void concurrentLoginCardRenders() {
+        Map<String, Object> m = model(false, 10, true);
+        m.put("concurrentLoginLimit", true);
+        String on = render(m);
+
+        java.util.regex.Matcher card = java.util.regex.Pattern
+                .compile("<div class=\"card card-full\" id=\"concurrentLoginCard\"[^>]*>").matcher(on);
+        assertTrue(card.find(), "동시 로그인 제한 카드가 없다");
+        assertTrue(card.group().contains("data-enabled=\"true\""), "초기 상태가 data-* 로 내려가지 않는다: " + card.group());
+        java.util.regex.Matcher tog = java.util.regex.Pattern.compile("<input[^>]*id=\"concurrentLoginEnabled\"[^>]*>").matcher(on);
+        assertTrue(tog.find(), "동시 로그인 제한 토글이 없다");
+        assertTrue(tog.group().contains("checked"), "켜짐 상태 토글이 서버 렌더되지 않았다: " + tog.group());
+        assertTrue(on.contains("id=\"concurrentLoginStatus\""), "상태 안내 자리가 없다");
+        assertTrue(on.contains("/api/settings/concurrent-login?enabled="), "저장 엔드포인트 호출부가 없다");
+        // 잠금 정책 카드와 Client IP 카드 사이에 둔다
+        assertTrue(on.indexOf("id=\"lockPolicyCard\"") < on.indexOf("id=\"concurrentLoginCard\"")
+                && on.indexOf("id=\"concurrentLoginCard\"") < on.indexOf("id=\"proxyIpCard\""), "카드 순서가 다르다");
+
+        String off = render(model(false, 10, true));
+        java.util.regex.Matcher offTog = java.util.regex.Pattern.compile("<input[^>]*id=\"concurrentLoginEnabled\"[^>]*>").matcher(off);
+        assertTrue(offTog.find());
+        assertFalse(offTog.group().contains("checked"), "꺼짐인데 토글이 켜져 렌더됐다: " + offTog.group());
+        assertTrue(off.trim().endsWith("</html>"), "문서 끝까지 렌더되지 않았다");
     }
 
     @Test

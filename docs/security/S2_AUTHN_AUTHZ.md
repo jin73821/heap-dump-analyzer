@@ -99,7 +99,7 @@
   - **운영 설정만으로 가능:** 계정 관리 → 설정 → Account Lockout Policy 를 켠다(임계 10, 관리자 예외 유지). 코드 변경이 없다. 남의 계정을 일부러 잠그는 방해가 생길 수 있으니 관리자 잠금 해제 절차를 함께 안내한다.
   - 코드: 잠금 정책 기본값을 켬으로 바꾼다. IP 기준 로그인 시도 제한(계정 신청과 같은 `RateLimiter`)을 더한다. 승인 직후 미등록 상태로 오래 두지 않도록 첫 로그인 기한이나 관리자 승인 시 등록 안내를 둔다.
 - 관련 가설: H2(분리)
-- 상태: 미조치 — 운영 설정 변경은 사용자가 결정한다
+- 상태: **해소(2026-12-14, 운영 설정)** — 사용자가 계정 관리 → 설정 → Account Lockout Policy 를 켰다. 읽기 전용 확인: 운영 `settings.json` `accountLockoutEnabled=true`·`accountLockoutThreshold=10`·`accountLockoutAdminExempt=true`(12-14 11:13 변경). 코드 변경 없음. 승인 직후 OTP 미등록 상태로 오래 두지 않는 장치(첫 로그인 기한 등)와 IP 기준 로그인 시도 제한은 하지 않았다. 9절
 
 ### S2-004 [중·확인(코드)] 분석 기록을 지울 때 'AI 채팅도 삭제' 를 고르면 다른 사용자의 비공개 채팅까지 지운다
 - 기준: 행안부 2-2 부적절한 인가 · OWASP A01(IDOR 계열)
@@ -130,7 +130,7 @@
 - 조치 방향(안): 비밀번호가 맞았을 때만 잠김·비활성 문구를 보인다. 틀렸으면 같은 `error=true` 로 보낸다(실패 처리기에서 `BadCredentials` 와 같은 응답으로 합치고, 잠김·비활성 안내는 비밀번호 검증 뒤로 옮긴다).
 - 상태: **조치됨(2026-12-13, 사용자 결정 — 비밀번호가 맞을 때만 잠김·비활성 표시)** — 8절
 
-### S2-006 [하·**일부 조치** 2026-12-13 · 확인(설정·코드·실측)] 세션 설정 — 유효 3시간, 동시 세션 무제한, 2차 인증 승격 때 세션 ID 유지
+### S2-006 [하·**일부 조치** 2026-12-13·12-14 · 확인(설정·코드·실측)] 세션 설정 — 유효 3시간, 동시 세션 무제한, 2차 인증 승격 때 세션 ID 유지
 - 기준: KISA 웹 '불충분한 세션 관리' · OWASP A07
 - 내용:
   - **유효 시간 3시간** — `application.properties:11` `server.servlet.session.timeout=3h`, 운영 `settings.json` `sessionTimeoutHours=3`. `AUTH_SECURITY.md:17` 은 "무동작 만료 60분" 이라고 적고 있어 문서와 다르다. 클라이언트 쪽 유휴 판정(`session-timeout.js`)도 같은 값을 따른다.
@@ -139,7 +139,7 @@
   - **쿠키** — 운영 실측 `SESSION=…; Path=/; HttpOnly; SameSite=Lax`. `Secure` 가 없다. 평문 HTTP 운영(H11)과 묶어 S5 에서 다룬다.
 - 점검 도구 지적 가능성: 높음(유효 시간·`Secure`), 중간(동시 세션)
 - 조치 방향(안): 유효 시간을 사내 기준에 맞춰 줄이고 문서를 고친다. 동시 세션은 정책을 정한 뒤 `maximumSessions` 로 묶는다. 승격 시 회전은 `login_history` 의 세션 ID 를 함께 갱신하면 가능하다.
-- 상태: **일부 조치(2026-12-13)** — 사용자 지시로 **Secure 속성만** 넣었다. `application.properties` `security.session.secure-cookie` 로만 정하고 기본은 false(http 로 접속하는 이 서버·사내망에서 항상 붙이면 로그인이 막힌다). 화면 스위치는 위험 부담이 커서 두지 않는다(사용자 결정). 유효 시간·동시 세션·승격 시 ID 회전은 그대로다. 8절
+- 상태: **일부 조치(2026-12-13)** — 사용자 지시로 **Secure 속성만** 넣었다. `application.properties` `security.session.secure-cookie` 로만 정하고 기본은 false(http 로 접속하는 이 서버·사내망에서 항상 붙이면 로그인이 막힌다). 화면 스위치는 위험 부담이 커서 두지 않는다(사용자 결정). **2026-12-14 동시 세션** — 사용자 지시로 계정 관리 → 설정에 '동시 로그인 제한' 토글을 넣었다(기본 꺼짐, 켜면 새 로그인이 옛 세션을 끊음). 9절. 유효 시간·승격 시 ID 회전은 그대로다. 8절
 
 ### S2-007 [하·**조치됨** 2026-12-13 · 확인(코드)] 기본 관리자 계정의 초기 비밀번호를 로그에 평문으로 남기고, 첫 로그인 때 변경을 강제하지 않는다
 - 기준: 행안부 2-5 암호화되지 않은 중요정보(로그 평문) · KISA '초기 비밀번호 변경 강제'
@@ -252,7 +252,7 @@ S0 결정 7 에 따라 코드와 문서로 판단하고, 애매한 것만 묻는
 | S7 | 계정 신청 대기 건수 상한(S2-009), PDF 생성 GET 반복 호출 |
 | S10 | 검증용 계정이 승인되면 S2-001·S2-002·S2-005 를 운영에서 재현한다(현재는 MockMvc 증명) |
 | S11 | S2-001~013 우선순위, S1-006 결정 반영. 인가 회귀 테스트는 S2-001·002·004·011 조치 때 추가했다(7절) |
-| 사용자 결정 | S1-006 공유 자원 삭제 정책, S2-003 잠금 정책을 운영에서 켤지 |
+| 사용자 결정 | S1-006 공유 자원 삭제 정책. ~~S2-003 잠금 정책을 운영에서 켤지~~ — 12-14 켬(9절) |
 
 ## 6. AI 교차 검토
 
@@ -317,3 +317,24 @@ S0 결정 7 에 따라 코드와 문서로 판단하고, 애매한 것만 묻는
 **http 접속에서 Secure 를 켜면 (사용자 질문, 12-13 실측):** 별도 시험 서버 + 헤드리스 Chrome 128 — http 로 받은 Secure 쿠키를 `http://192.168.56.4` 에선 버리고 `http://127.0.0.1`·`localhost` 에선 저장한다. 그래서 IP 로 http 접속하면 로그인 화면의 세션 쿠키가 버려지고 `POST /login` 이 CSRF 실패 → "세션이 만료됐습니다. 다시 입력해 주세요." 만 되풀이된다(관리자 포함). 이미 로그인한 세션은 끝날 때까지 쓸 수 있다(코드 판단). 환경변수가 JAR 안 properties 를 덮는 것은 Spring `Environment` + `ConfigurationPropertySources` 로 확인했다(`SECURITY_SESSION_SECURECOOKIE`·`SECURITY_SESSION_SECURE_COOKIE` 둘 다).
 
 **남은 것:** S2-006 의 유효 시간 3시간·동시 세션·승격 시 세션 ID 회전, S2-010(현재 비밀번호 대입), S2-003(USER 잠금 켜기 — 사용자 답 대기), S1-006(공유 자원 정책 — 답 대기).
+
+## 9. 3차 조치 (2026-12-14, 사용자 지시)
+
+사용자 알림: "S2-010는 활성화 하였습니다." — S2-010(현재 비밀번호 대입)은 켜고 끄는 설정이 없는 항목이라 운영 설정을 읽어 확인했다. 켠 것은 **S2-003 의 잠금 정책**이다(`settings.json` `accountLockoutEnabled=true`, 12-14 11:13). S2-003 은 운영 설정으로 해소, **S2-010 은 미조치로 남는다.**
+
+사용자 지시: "S2-006 동시 로그인 제한 토글 설정을 /admin/users 에 추가하세요."
+
+| 항목 | 내용 |
+|---|---|
+| 화면 | 계정 관리(`/admin/users`) → 설정 → **Concurrent Login** 카드(잠금 정책과 Client IP 사이), 토글 하나 |
+| 설정 | `security.session.concurrent-login-limit`(기본 false) ↔ settings.json `concurrentLoginLimit` — 함정 40 의 5곳. `POST /api/settings/concurrent-login?enabled=`(ADMIN+CSRF) |
+| 동작 | 켜면 계정당 세션 1개. 비밀번호(·OTP)까지 통과해 로그인을 끝내면 그 계정의 다른 세션(부분 인증 포함)을 끊는다. 새 로그인을 막지는 않는다 — 막는 방식은 창을 닫고 떠난 세션이 3시간 동안 본인 재로그인도 막는다. 켤 때 이미 열린 세션은 그대로, 다음 로그인부터. 관리자 예외 없음 |
+| 끊는 자리 | 완전 인증을 저장한 네 곳(2FA 미사용·관리자 OTP 예외의 1차 성공, OTP 통과, 강제 변경 뒤 승격). OTP 모드의 비밀번호 단계에서 끊지 않는다 — 비밀번호만 아는 사람이 정상 사용자를 끊는 방해를 막는다(AUTH_SECURITY.md 함정 108) |
+| 끊긴 쪽 | 다음 요청에서 `/login?ended=concurrent` · API 401 `ended=concurrent` — "다른 곳에서 같은 계정으로 로그인하여 접속이 종료되었습니다. 본인이 아니면 비밀번호를 변경하세요." |
+| 감사 | 정책 변경 `[Session] action=concurrent-login-policy enabled=a->b by=` · 끊을 때 `[Session] action=terminate-user … reason=concurrent-login` + `[Session] action=concurrent-login user= ip= terminated=` |
+| 파일 | `ConcurrentLoginConfigService`·`ConcurrentLoginGuard`(신규) · `UserSessionService`(`terminateOtherLogins`) · `EndedSessionRegistry` · `TwoFactorAuthenticationSuccessHandler` · `TwoFactorService` · `HeapDumpAnalyzerService` · `HeapDumpConfig` · `HeapSystemApiController` · `AdminController` · `admin/users.html` · `application.properties` |
+| 검증 | `mvn test` 1611건 통과(새 20). Spring Session JDBC 4.1.2 의 세션 ID 변경이 요청 끝에 DB 로 반영되는 점은 바이트코드로 확인 — 재로그인 때 지금 세션을 지우지 않도록 쿠키 ID 도 남긴다(함정 108). **12-14 11:37 운영 반영**(2.7.14 유지, 사용자 지시) — 비로그인 확인: `/login?ended=concurrent` 문구 표시, 정책 기본 꺼짐. 두 브라우저 실측은 사용자 확인 대기 |
+
+**12-14 두 브라우저 실측(사용자):** 1번 브라우저(admin 접속) → 2번에서 admin 로그인 → 1번은 그대로 있다가 다른 화면으로 이동할 때 로그인 화면에 문구가 나왔다. 끊긴 쪽은 다음 요청에서야 알 수 있다(배너 폴링은 보이는 탭·최근 2분 활동일 때만, 함정 38). 사용자 지시 "안내 문구를 모달 형태로 표시하도록 하세요" → `/login?ended=concurrent` 에서 카드 문구 대신 **모달**(제목 '접속 종료', 확인·Esc 로 닫고 입력란으로 포커스). 다른 이유 코드 5종은 카드 문구 그대로. `AuthController`·`login.html`, 테스트 `LoginEndedModalSmokeTest` 3건. 12-14 17:52 운영 반영(2.7.15 유지).
+
+남은 것: S2-006 의 유효 시간 3시간·승격 시 세션 ID 회전, S2-010, S1-006(답 대기).

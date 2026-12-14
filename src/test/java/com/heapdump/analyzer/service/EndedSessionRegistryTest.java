@@ -37,6 +37,8 @@ class EndedSessionRegistryTest {
         assertEquals("otp", EndedSessionRegistry.codeFor("otp-reset"));
         assertEquals("otp", EndedSessionRegistry.codeFor("own-otp-reset"));
         assertEquals("deleted", EndedSessionRegistry.codeFor("delete"));
+        assertEquals("concurrent", EndedSessionRegistry.codeFor("concurrent-login"));
+        assertEquals("concurrent", EndedSessionRegistry.codeFor(UserSessionService.REASON_CONCURRENT_LOGIN));
         assertNull(EndedSessionRegistry.codeFor("unknown"));
         assertNull(EndedSessionRegistry.codeFor(null));
     }
@@ -49,6 +51,8 @@ class EndedSessionRegistryTest {
         assertEquals("비밀번호가 수정/초기화 되었습니다. 재로그인 하세요.", EndedSessionRegistry.messageOf("password"));
         assertEquals("OTP 인증정보가 초기화 되었습니다. 재로그인 하세요.", EndedSessionRegistry.messageOf("otp"));
         assertEquals("계정이 삭제 되었습니다. 관리자에게 문의하세요.", EndedSessionRegistry.messageOf("deleted"));
+        assertEquals("다른 곳에서 같은 계정으로 로그인하여 접속이 종료되었습니다. 본인이 아니면 비밀번호를 변경하세요.",
+                EndedSessionRegistry.messageOf("concurrent"));
         assertNull(EndedSessionRegistry.messageOf("<script>"));
         assertNull(EndedSessionRegistry.messageOf(null));
     }

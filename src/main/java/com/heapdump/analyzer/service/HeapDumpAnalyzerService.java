@@ -84,6 +84,7 @@ public class HeapDumpAnalyzerService {
     private final PasswordPolicyConfigService passwordPolicyConfig;
     private final AccountLockPolicyConfigService accountLockPolicyConfig;
     private final ClientIpConfigService clientIpConfig;
+    private final ConcurrentLoginConfigService concurrentLoginConfig;
     /** AI 입·출력 민감정보 탐지 토글 3종 — 영속화만 여기서 트리거(함정 40). */
     private final com.heapdump.analyzer.service.llmguard.LlmGuardService llmGuard;
     private final RemoteDumpService remoteDumpService;
@@ -196,6 +197,7 @@ public class HeapDumpAnalyzerService {
                                    PasswordPolicyConfigService passwordPolicyConfig,
                                    AccountLockPolicyConfigService accountLockPolicyConfig,
                                    ClientIpConfigService clientIpConfig,
+                                   ConcurrentLoginConfigService concurrentLoginConfig,
                                    com.heapdump.analyzer.service.llmguard.LlmGuardService llmGuard,
                                    RemoteDumpService remoteDumpService,
                                    AiInsightManager aiInsight,
@@ -219,6 +221,7 @@ public class HeapDumpAnalyzerService {
         this.passwordPolicyConfig = passwordPolicyConfig;
         this.accountLockPolicyConfig = accountLockPolicyConfig;
         this.clientIpConfig = clientIpConfig;
+        this.concurrentLoginConfig = concurrentLoginConfig;
         this.llmGuard = llmGuard;
         this.remoteDumpService = remoteDumpService;
         this.aiInsight = aiInsight;
@@ -1843,6 +1846,13 @@ public class HeapDumpAnalyzerService {
         persistSettings();
     }
 
+    // ── 동시 로그인 제한 facade (ConcurrentLoginConfigService 위임 + 영속화, 2026-12-14 S2-006 후속) ──
+
+    public void setConcurrentLoginLimit(boolean enabled) {
+        concurrentLoginConfig.setEnabled(enabled);
+        persistSettings();
+    }
+
     // ── 런타임 설정 영속화 (settings.json) ─────────────────────────
 
     /**
@@ -1912,6 +1922,7 @@ public class HeapDumpAnalyzerService {
         applyStep(failed, "passwordPolicy", () -> passwordPolicyConfig.applyFromSettings(saved));
         applyStep(failed, "accountLock",    () -> accountLockPolicyConfig.applyFromSettings(saved));
         applyStep(failed, "clientIp",       () -> clientIpConfig.applyFromSettings(saved));
+        applyStep(failed, "concurrentLogin",() -> concurrentLoginConfig.applyFromSettings(saved));
         applyStep(failed, "llmGuard",       () -> llmGuard.applyFromSettings(saved));
         applyStep(failed, "remote",         () -> remoteDumpService.applyFromSettings(saved));
 
@@ -2124,6 +2135,7 @@ public class HeapDumpAnalyzerService {
             passwordPolicyConfig.collectSettings(settings);
             accountLockPolicyConfig.collectSettings(settings);
             clientIpConfig.collectSettings(settings);
+            concurrentLoginConfig.collectSettings(settings);
             llmGuard.collectSettings(settings);
             remoteDumpService.collectSettings(settings);
             objectMapper.writerWithDefaultPrettyPrinter().writeValue(file, settings);
@@ -2173,6 +2185,7 @@ public class HeapDumpAnalyzerService {
             passwordPolicyConfig.collectApplicationProperties(updates);
             accountLockPolicyConfig.collectApplicationProperties(updates);
             clientIpConfig.collectApplicationProperties(updates);
+            concurrentLoginConfig.collectApplicationProperties(updates);
             llmGuard.collectApplicationProperties(updates);
             remoteDumpService.collectApplicationProperties(updates);
             // 값은 properties 형식으로 이스케이프한다 — 줄바꿈이 든 관리자 설정값이 새 속성 줄을 만들지 못하게(보안 조치 S1-009)

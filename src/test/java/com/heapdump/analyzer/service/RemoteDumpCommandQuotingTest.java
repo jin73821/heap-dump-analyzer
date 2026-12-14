@@ -165,7 +165,7 @@ class RemoteDumpCommandQuotingTest {
                 "file '/var/crash/core.1' '" + safe + "' 2>&1 || true",
                 "stat -c %s '" + safe + "' 2>/dev/null || wc -c < '" + safe + "'",
                 "echo ZWNobyBoaQo= | base64 -d | sh",
-                "tar -czhf - --ignore-failed-read -C / 'usr/lib64/libc.so.6' 'opt/app/lib/libx.so'",
+                "tar -czhf - --ignore-failed-read -C / -- 'usr/lib64/libc.so.6' 'opt/app/lib/libx.so'",
         };
         for (String remote : commands) {
             List<String> now = sshArgv(RemoteDumpService.buildSshCommandString(server(), remote));
@@ -182,6 +182,67 @@ class RemoteDumpCommandQuotingTest {
                 RemoteDumpService.buildSshCommandString(server(), "echo OK"));
         assertEquals("ssh" + RemoteDumpService.SSH_COMMON_OPTS + " -p 22 sscuser@10.0.0.5 'ls '\\''a b'\\'''",
                 RemoteDumpService.buildSshCommandString(server(), "ls 'a b'"));
+    }
+
+    // ── 라이브러리 번들 tar — 인자 주입 (보안 조사 S4-002, 2026-12-14) ─────────────
+
+    @Test
+    @DisplayName("번들 tar 명령: -C / 뒤 -- 로 옵션 해석을 끝내고 경로는 앞 / 를 뗀 작은따옴표 인자")
+    void libBundleTarCommandShape() {
+        assertEquals("tar -czhf - --ignore-failed-read -C / -- 'usr/lib64/libc.so.6' 'opt/app/lib/libx.so'",
+                RemoteDumpService.libBundleTarCommand(List.of("/usr/lib64/libc.so.6", "/opt/app/lib/libx.so")));
+        // 이름 중간의 '-' 는 정상 라이브러리 이름이다(ld-linux-x86-64, libstdc++-…)
+        assertEquals("tar -czhf - --ignore-failed-read -C / -- 'lib64/ld-linux-x86-64.so.2'",
+                RemoteDumpService.libBundleTarCommand(List.of("/lib64/ld-linux-x86-64.so.2")));
+    }
+
+    @Test
+    @DisplayName("번들 tar 명령: '-' 로 시작하는 경로 조각·상대경로·따옴표·제어문자는 거부")
+    void libBundleTarCommandRejectsOptionLikePaths() {
+        String[] bad = {"/--remove-files", "/-g/tmp/x", "/--to-command=id", "/opt/app/-x.so", "/a//-b.so",
+                "usr/lib/libc.so", "/a'b.so", "/a\nb.so", "/a\0b.so"};
+        for (String p : bad) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> RemoteDumpService.libBundleTarCommand(List.of("/lib64/libc.so.6", p)), "허용되면 안 됨: " + p);
+        }
+        assertThrows(IllegalArgumentException.class, () -> RemoteDumpService.libBundleTarCommand(List.of()));
+    }
+
+    @Test
+    @DisplayName("실제 GNU tar: 검사를 뚫고 '--remove-files' 가 들어와도 -- 뒤라 파일 이름일 뿐 원본이 남는다(종전 모양은 지운다)")
+    void libBundleDoubleDashStopsTarOptionParsing() throws Exception {
+        assumeTrue(isGnuTar(), "GNU tar 없음");
+        String legit = RemoteDumpService.libBundleTarCommand(List.of("/victim/libv.so"));
+        String fixed = legit + " '--remove-files'";                         // 검사 우회를 가정해 직접 덧붙임
+        String legacy = legit.replace(" -- ", " ") + " '--remove-files'";   // 2026-12-14 이전 모양
+
+        assertTrue(runTarIn(tmp.resolve("fixed"), fixed), "-- 뒤 '--remove-files' 가 옵션으로 읽혀 원본이 지워졌다");
+        assertFalse(runTarIn(tmp.resolve("legacy"), legacy), "대조군: 종전 모양에서 원본이 지워져야 시험이 유효하다");
+    }
+
+    private static boolean isGnuTar() {
+        try {
+            Process p = new ProcessBuilder("tar", "--version").redirectErrorStream(true).start();
+            String v = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            p.waitFor();
+            return v.contains("GNU tar");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** {@code -C /} 를 시험 루트로 바꿔 원격 명령을 로컬 tar 로 돌린다. 반환: 원본 라이브러리가 남았는가. */
+    private static boolean runTarIn(Path root, String remoteCmd) throws Exception {
+        File victim = root.resolve("victim/libv.so").toFile();
+        assertTrue(victim.getParentFile().mkdirs());
+        java.nio.file.Files.writeString(victim.toPath(), "ELF");
+        String cmd = remoteCmd.replace(" -C / ", " -C " + RemoteDumpService.shellSingleQuote(root.toString()) + " ")
+                + " > " + RemoteDumpService.shellSingleQuote(root.resolve("out.tgz").toString());
+        Process p = new ProcessBuilder("bash", "-c", cmd).redirectErrorStream(true).start();
+        p.getInputStream().readAllBytes();
+        p.waitFor();
+        assertTrue(root.resolve("out.tgz").toFile().length() > 2, "번들이 만들어지지 않았다: " + cmd);
+        return victim.exists();
     }
 
     // ── scp 임시 디렉토리 ────────────────────────────────────────────

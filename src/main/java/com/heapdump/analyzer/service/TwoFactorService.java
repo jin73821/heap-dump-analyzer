@@ -56,18 +56,22 @@ public class TwoFactorService {
     private final LoginHistoryRecorder historyRecorder;
     private final TwoFactorConfigService twoFactorConfig;
     private final PasswordPolicyConfigService passwordPolicy;
+    /** 동시 로그인 제한 — 완전 인증을 세션에 저장한 뒤 그 계정의 다른 세션을 끊는다(꺼져 있으면 아무것도 안 함). */
+    private final ConcurrentLoginGuard concurrentLogin;
     private final HttpSessionSecurityContextRepository contextRepository = new HttpSessionSecurityContextRepository();
 
     public TwoFactorService(UserRepository userRepository,
                             CustomUserDetailsService userDetailsService,
                             LoginHistoryRecorder historyRecorder,
                             TwoFactorConfigService twoFactorConfig,
-                            PasswordPolicyConfigService passwordPolicy) {
+                            PasswordPolicyConfigService passwordPolicy,
+                            ConcurrentLoginGuard concurrentLogin) {
         this.userRepository = userRepository;
         this.userDetailsService = userDetailsService;
         this.historyRecorder = historyRecorder;
         this.twoFactorConfig = twoFactorConfig;
         this.passwordPolicy = passwordPolicy;
+        this.concurrentLogin = concurrentLogin;
     }
 
     /** OTP seed 등록 여부 */
@@ -221,6 +225,7 @@ public class TwoFactorService {
         SecurityContextHolder.setContext(ctx);
         contextRepository.saveContext(ctx, req, res);
         logger.info("[TwoFactor] action=verify-success user={}", username);
+        concurrentLogin.onLoginCompleted(username, req);   // 강제 변경으로 가는 위 분기는 승격 때 한다
         return LoginCompletion.COMPLETE;
     }
 
@@ -284,6 +289,7 @@ public class TwoFactorService {
         SecurityContextHolder.setContext(ctx);
         contextRepository.saveContext(ctx, req, res);
         logger.info("[PwdPolicy] action=change-success user={} — 완전 인증 승격", username);
+        concurrentLogin.onLoginCompleted(username, req);
         return true;
     }
 }

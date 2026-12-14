@@ -695,6 +695,31 @@
             <div id="lockPolicyStatus" style="margin-top:2px;padding:8px 14px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;font-size:12.5px;color:#0C4A6E"></div>
         </div>
 
+        <!-- Concurrent Login — 동시 로그인 제한 ON/OFF (2026-12-14, 보안 조치 S2-006 후속) -->
+        <div class="card card-full" id="concurrentLoginCard"
+             th:attr="data-enabled=${concurrentLoginLimit}">
+            <div class="card-title">
+                <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.6a3.5 3.5 0 010 6.8"/><path d="M18.5 14.4c1.8.8 3 2.9 3 5.6"/></svg>
+                Concurrent Login
+            </div>
+            <div class="setting-row" style="border-bottom:none">
+                <div>
+                    <div class="setting-label">동시 로그인 제한</div>
+                    <div class="setting-desc">
+                        켜면 한 계정은 한 곳에서만 접속합니다. 같은 계정으로 다른 곳에서 로그인을 마치면(2차인증 OTP 까지 통과)
+                        먼저 접속해 있던 쪽은 연결이 끊기고, 로그인 화면에 그 이유가 표시됩니다. 관리자 계정도 같습니다. &middot;
+                        새 로그인을 막지는 않습니다. 켤 때 이미 열려 있는 접속은 그대로 두고, 각 계정이 다음에 로그인할 때부터 적용됩니다.
+                    </div>
+                </div>
+                <div>
+                    <input type="checkbox" class="tog" id="concurrentLoginEnabled"
+                           th:checked="${concurrentLoginLimit}" onchange="saveConcurrentLogin()">
+                    <label class="tog-track" for="concurrentLoginEnabled"></label>
+                </div>
+            </div>
+            <div id="concurrentLoginStatus" style="margin-top:2px;padding:8px 14px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;font-size:12.5px;color:#0C4A6E"></div>
+        </div>
+
         <!-- Client IP — 프록시 IP 사용 ON/OFF (2026-12-12 v2.7.13, 보안 조치 S1-011 후속) -->
         <div class="card card-full" id="proxyIpCard"
              th:attr="data-enabled=${proxyIpEnabled},data-addresses=${proxyIpAddresses}">
@@ -2252,6 +2277,37 @@ function saveLockPolicy() {
         });
 }
 renderLockPolicyStatus();
+
+// ── Concurrent Login — 동시 로그인 제한 ON/OFF (2026-12-14) ─────
+var _concCard = document.getElementById('concurrentLoginCard');
+var CONC_ON = (_concCard && _concCard.getAttribute('data-enabled') === 'true');
+
+function renderConcurrentLoginStatus() {
+    var el = document.getElementById('concurrentLoginStatus');
+    if (!el) return;
+    if (CONC_ON) {
+        el.innerHTML = '동시 로그인 제한 <b>사용 중</b> — 계정당 한 곳에서만 접속됩니다. '
+            + '같은 계정으로 새로 로그인하면 이전 접속은 끊깁니다. 지금 접속 현황은 <b>현재 접속</b> 탭에서 봅니다.';
+    } else {
+        el.innerHTML = '동시 로그인 제한이 <b>비활성</b> 상태입니다. 한 계정으로 여러 곳에서 동시에 접속할 수 있습니다.';
+    }
+}
+
+function saveConcurrentLogin() {
+    var onEl = document.getElementById('concurrentLoginEnabled');
+    Common.fetchJSON('/api/settings/concurrent-login?enabled=' + onEl.checked, { method: 'POST' })
+        .then(function(d) {
+            CONC_ON = !!d.enabled;
+            onEl.checked = CONC_ON;
+            renderConcurrentLoginStatus();
+            toast(d.message || '동시 로그인 제한 설정이 저장되었습니다.', 'success');
+        })
+        .catch(function(e) {
+            onEl.checked = CONC_ON;
+            toast('저장 실패: ' + e.message, 'error');
+        });
+}
+renderConcurrentLoginStatus();
 
 // ── Client IP — 프록시 IP 사용 ON/OFF (v2.7.13) ─────
 var _proxyCard = document.getElementById('proxyIpCard');

@@ -138,7 +138,7 @@ public class CoreDumpSysrootService {
      * 분석 결과에서 수집할 원격 라이브러리 절대경로 목록.
      * info sharedlibrary 경로 ∪ info proc mappings 의 .so/ld-* 경로 — 코어가 참조하는
      * 전체를 담아야 한다(sysroot 설정 시 번들에 없는 라이브러리는 호스트 폴백이 사라져 No 가 됨).
-     * 화이트리스트 불통과 경로는 조용히 제외(원격 tar 명령 주입 차단).
+     * 화이트리스트 불통과 경로는 제외하고 WARN 을 남긴다(원격 tar 명령·인자 주입 차단).
      */
     public List<String> listRequiredLibraryPaths(CoreDumpAnalysisResult result) {
         Set<String> paths = new TreeSet<>();
@@ -152,8 +152,7 @@ public class CoreDumpSysrootService {
                 String[] tok = line.trim().split("\\s+");
                 if (tok.length < 5) continue;
                 String p = tok[tok.length - 1];
-                String base = p.substring(p.lastIndexOf('/') + 1);
-                if (p.contains(".so") || base.startsWith("ld-")) addIfSafe(paths, p);
+                if (isLibraryName(p)) addIfSafe(paths, p);
             }
         }
         return new ArrayList<>(paths);
@@ -163,11 +162,19 @@ public class CoreDumpSysrootService {
         if (p == null) return;
         p = p.trim();
         if (p.isEmpty() || p.contains("(deleted)") || p.startsWith("/SYSV")) return;
-        if (!SAFE_REMOTE_PATH.matcher(p).matches() || p.contains("..")) {
+        // "/-" — '-' 로 시작하는 경로 조각은 원격 tar 가 옵션으로 읽는다(/--remove-files → 원격 파일 삭제, 보안 조사 S4-002).
+        // 라이브러리 이름 제한 — 코어가 적은 아무 원격 파일(/etc/shadow 등)이나 -h 로 묶어 오지 않게 한다.
+        if (!SAFE_REMOTE_PATH.matcher(p).matches() || p.contains("..") || p.contains("/-") || !isLibraryName(p)) {
             logger.warn("[CoreDump] sysroot 수집 제외 (경로 화이트리스트 불통과): {}", p);
             return;
         }
         paths.add(p);
+    }
+
+    /** 공유 라이브러리 이름 형태 — 파일 이름에 {@code .so} 가 있거나 {@code ld-} 로 시작(동적 링커). */
+    private static boolean isLibraryName(String p) {
+        String base = p.substring(p.lastIndexOf('/') + 1);
+        return base.contains(".so") || base.startsWith("ld-");
     }
 
     // ── 원격 수집 ─────────────────────────────────────────────────

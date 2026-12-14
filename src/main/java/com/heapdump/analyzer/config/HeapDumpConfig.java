@@ -349,6 +349,12 @@ public class HeapDumpConfig {
     @Value("${security.proxy-ip.addresses:}")
     private String proxyIpAddresses;
 
+    // ── 동시 로그인 제한 ON/OFF (ConcurrentLoginConfigService 시드, 2026-12-14 S2-006 후속) ──
+
+    /** true = 계정당 세션 1개 — 새로 로그인하면 그 계정의 다른 세션을 끊는다. 기본 false = 제한 없음 */
+    @Value("${security.session.concurrent-login-limit:false}")
+    private boolean concurrentLoginLimit;
+
     // ── 코어 덤프 설정 ──────────────────────────────────────────
     @Value("${coredump.directory:/opt/coredumps}")
     private String coreDumpDirectory;
@@ -845,4 +851,5 @@ public class HeapDumpConfig {
     public boolean isAccountLockoutAdminExempt()  { return accountLockoutAdminExempt; }
     public boolean isProxyIpEnabled()             { return proxyIpEnabled; }
     public String  getProxyIpAddresses()          { return proxyIpAddresses; }
+    public boolean isConcurrentLoginLimit()       { return concurrentLoginLimit; }
 }

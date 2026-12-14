@@ -78,6 +78,7 @@ class AccountChangeSessionTerminationTest {
                     Mockito.mock(JdbcTemplate.class), Mockito.mock(PasswordPolicyConfigService.class),
                     Mockito.mock(TwoFactorConfigService.class), Mockito.mock(AccountLockPolicyConfigService.class),
                     Mockito.mock(ClientIpConfigService.class),
+                    Mockito.mock(com.heapdump.analyzer.service.ConcurrentLoginConfigService.class),
                     sessions)).build();
             Mockito.when(sessions.terminateAllFor(anyString(), any(), anyString(), anyString())).thenReturn(2);
         }

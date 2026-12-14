@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.config;
 
+import com.heapdump.analyzer.service.ConcurrentLoginGuard;
 import com.heapdump.analyzer.service.TwoFactorConfigService;
 import com.heapdump.analyzer.service.TwoFactorService;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -25,6 +26,9 @@ import java.util.List;
  *              부분 인증 상태로는 다른 어떤 경로도 접근 불가 (구조적 우회 차단).
  *
  * Security 6 는 SecurityContext 자동 저장을 보장하지 않으므로 saveContext() 명시 호출 필수.
+ *
+ * 동시 로그인 제한(2026-12-14)은 여기서 완전 인증으로 끝나는 두 분기(2FA 미사용·관리자 OTP 예외)에서만 건다.
+ * OTP 로 넘기는 분기는 비밀번호만 통과한 상태라 걸지 않는다 — OTP 통과 때 TwoFactorService 가 건다(함정 108).
  */
 @Component
 public class TwoFactorAuthenticationSuccessHandler implements AuthenticationSuccessHandler {
@@ -33,12 +37,15 @@ public class TwoFactorAuthenticationSuccessHandler implements AuthenticationSucc
 
     private final TwoFactorConfigService twoFactorConfig;
     private final TwoFactorService twoFactorService;
+    private final ConcurrentLoginGuard concurrentLogin;
     private final HttpSessionSecurityContextRepository contextRepository = new HttpSessionSecurityContextRepository();
 
     public TwoFactorAuthenticationSuccessHandler(TwoFactorConfigService twoFactorConfig,
-                                                 TwoFactorService twoFactorService) {
+                                                 TwoFactorService twoFactorService,
+                                                 ConcurrentLoginGuard concurrentLogin) {
         this.twoFactorConfig = twoFactorConfig;
         this.twoFactorService = twoFactorService;
+        this.concurrentLogin = concurrentLogin;
     }
 
     @Override
@@ -74,8 +81,9 @@ public class TwoFactorAuthenticationSuccessHandler implements AuthenticationSucc
     private void finishOrForceChange(String username, HttpServletRequest request, HttpServletResponse response)
             throws IOException {
         if (twoFactorService.forcePasswordChangeIfExpired(username, request, response)) {
-            response.sendRedirect("/login/password");
+            response.sendRedirect("/login/password");   // 동시 로그인 제한은 변경 뒤 승격 때 건다
         } else {
+            concurrentLogin.onLoginCompleted(username, request);
             response.sendRedirect("/");
         }
     }

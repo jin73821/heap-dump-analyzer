@@ -1,5 +1,82 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2026-12-14] 동시 로그인으로 끊긴 사용자 안내를 로그인 화면 모달로 (S2-006 후속)
+
+**요청:** 두 브라우저 실측 — "1번 브라우저(admin 접속) → 2번 브라우저 admin 로그인 → 1번 브라우저에 변동 사항이 없습니다. 다른 페이지 이동시 로그아웃 표시됩니다. 안내 문구를 모달 형태로 표시하도록 하세요."
+
+**버전:** 2.7.15 유지 · `mvn test` **1618건 통과**(새 3건, 라이브 4건 skip) · 사용자 지시("JAR를 다시 빌드해 2.7.15 그대로 운영(18080)을 재기동")로 **17:52 운영 재기동** — 기동 16.8초, `ERROR` 없음. 비로그인 확인(읽기 전용 GET): `/login?ended=concurrent` 200·모달 1·카드 문구 0 / `?ended=role` 카드 문구 1·모달 0 / `/login` 둘 다 0 / `/api/system/status` 401. 동시 로그인 제한은 켜진 채(settings.json `concurrentLoginLimit=true`) 유지. 테스트 수정: `ConcurrentLoginConfigServiceTest.defaultLineExists` 가 properties 줄 값을 `false` 로 고정해 사용자가 화면에서 켠 뒤(17:36, 동기화가 줄을 `true` 로 바꿈) 실패 → 줄 존재만 보도록(기본값은 `@Value` 단언이 지킴).
+
+### 바꾼 것
+- `controller/AuthController.java` — `?ended=concurrent` 면 `expiredMessage`(카드 안 주황 문구) 대신 `endedModalMessage` 로 넘긴다. 다른 탭이 함께 보낸 `?expired` 문구는 지워 같은 안내가 두 번 나오지 않게 한다. 다른 이유 코드 5종(역할·비활성·비밀번호·OTP·삭제)은 종전대로 카드 문구.
+- `templates/login.html` — 모달 `#endedModal`(제목 '접속 종료' + 문구 + 확인). 서버가 `modal-ov open` 으로 그려 스크립트 없이도 보인다. `role="alertdialog"`. 열리면 확인 버튼에 포커스(사용자명 autofocus·저장 사용자명 복원보다 뒤) → Enter·Esc·클릭으로 닫고, 저장된 사용자명이 있으면 비밀번호, 없으면 사용자명 칸으로 포커스. 문구 줄바꿈은 `word-break: keep-all`(좁은 화면에서 "되었습니/다" 끊김 방지). 기존 계정 신청 모달과 같은 `.modal-*` 모양.
+- 테스트 `LoginEndedModalSmokeTest` 3건 — 컨트롤러 분기·실제 템플릿 렌더(열린 상태·평소엔 없음·카드 문구 중복 없음)·스크립트 계약(포커스 순서·Esc).
+- 문서: AUTH_SECURITY.md '끊긴 이유 안내', `docs/security/S2_AUTHN_AUTHZ.md` 9절, TEST_INVENTORY.md, CLAUDE.md 테스트 건수.
+
+### 검증
+- 실제 템플릿 렌더 픽스처 + 헤드리스 Chrome(1280px·390px): 모달 표시(`display:flex`)·포커스 `endedModalOk` → Enter 로 닫힘·포커스 사용자명 / 저장 사용자명 있으면 Esc 로 닫힘·포커스 비밀번호 / 확인 클릭으로 닫힘 / `?ended=role`·평소 화면엔 모달 없음.
+
+### 하지 않은 것 — 1번 브라우저가 '바로' 바뀌지 않는 이유
+끊긴 브라우저는 **서버에 다음 요청을 보낼 때** 비로소 끊긴 것을 안다. 배너 상태 폴링(60초)이 그 역할을 하지만, 세션 유휴 만료를 살리려고 **보이는 탭 + 최근 2분 안에 활동**이 있을 때만 돈다(AUTH_SECURITY.md 함정 38). 다른 브라우저에서 로그인하는 동안 1번 탭은 보통 유휴·숨김 상태라 폴링이 멈춰 있고, 그래서 화면 이동(진입점 → `/login?ended=concurrent`) 때 알게 된다. 이번 변경으로 두 경로 모두 같은 모달로 안내된다. 즉시 알리려면 탭으로 돌아올 때(focus·visibilitychange) 서버를 한 번 확인하는 방법이 있으나, 세션 유휴 시계와 얽혀 있어 하지 않았다.
+
+## [2026-12-14] v2.7.15 — 보안 조치 S4-002 원격 라이브러리 수집 tar 인자 주입 · S4 사용자 결정 기록
+
+**요청:** "S4-002 개선하세요. S4-001은 제작자 의도 입니다." · S4-003 "사용자의 의도" · S4-004 "개발 환경이므로 무시하세요. 사내망에서는 755로 되어있습니다." · "2.7.14 -> 2.7.15로 배포하세요."
+
+**버전:** **2.7.15**(`pom.xml`·`banner.html`·`index.html`·`progress.html`·CLAUDE.md 실행 예) · `mvn test` **1615건 통과**(새 4건, 라이브 4건 skip) · 사용자 지시로 **2026-12-14 16:07 운영(18080) 재기동** — 기동 17.0초, `ERROR` 없음(WARN 8건은 종전 기동에도 있던 `dominator_tree` ZIP 없음), 실행 JAR `heap-analyzer-2.7.15.jar` 안에 수정 클래스 확인. 비로그인 확인(읽기 전용): `/login` 200 · `/api/system/status` 401 · `/admin/users`·`/core-dump` → 302. 원격 수집 기능 자체는 운영에서 실행하지 않았다(원격 서버 영향 — S0 결정 6)
+
+### 무엇이 문제였나
+코어 '라이브러리 수집'(`POST /api/core-dump/{f}/collect-libs`, USER)은 gdb 가 코어에서 읽은 라이브러리 경로를 원격 `tar -czhf - --ignore-failed-read -C / '<앞 / 뗀 경로>' …` 로 넘긴다. 허용 문자 검사가 `-` 를 허용해 조작 코어의 `/--remove-files` 가 tar 옵션이 되어 **원격 서버의 파일을 지웠다**(S4 조사에서 로컬 재현).
+
+### 바꾼 것
+- `service/RemoteDumpService.java` — 원격 tar 명령 조립을 `libBundleTarCommand(List)` 로 분리. **파일 목록 앞 `--`**(옵션 해석 끝) + `/-`(`-` 로 시작하는 경로 조각)·제어문자·따옴표·상대경로 거부. `fetchRemoteLibBundle` 은 이 함수를 쓴다.
+- `service/CoreDumpSysrootService.java` — `addIfSafe` 가 `/-` 를 거부하고 **라이브러리 이름(파일 이름에 `.so` 또는 `ld-` 시작)만** 수집(코어가 적은 아무 원격 파일을 `-h` 로 묶어 오지 않게). 메모리 매핑 쪽 거름도 같은 `isLibraryName` 을 쓴다. 이름 중간의 `-`·`+`(`ld-linux-x86-64.so.2`·`libstdc++.so.6`)는 정상 수집.
+- 테스트 4건: `RemoteDumpCommandQuotingTest` — 명령 모양·거부 목록·**실제 GNU tar 로 `--` 뒤 `'--remove-files'` 는 파일 이름일 뿐 원본 유지 + 대조군(종전 모양은 원본 삭제)** 3 · `CoreDumpSysrootWarningTest.optionLikeAndNonLibraryPathsExcluded` 1. `realRemoteCommandsUnchanged` 의 tar 예시도 새 모양으로.
+- 문서: BACKEND_NOTES.md **함정 109**(원격 프로그램에 넘기는 경로는 `--` 뒤 + `-` 시작 조각 거부 — 따옴표는 옵션 해석을 막지 못한다), CLAUDE.md(함정 색인·규칙·테스트 건수·실행 예), TEST_INVENTORY.md, `docs/security/S4_PROCESS_REMOTE.md`(S4-001 수용·S4-002 조치·S4-003 수용·S4-004 해당 없음), `SECURITY_REVIEW_PLAN.md`.
+
+### 하지 않은 것
+- S4-002 조치 방향 4(출처 서버 판정에 파일 종류·받을 때 host 대조)는 하지 않았다. 남는 영향은 라이브러리 이름 형태의 원격 파일을 읽어 오는 것뿐이라 기능 자체의 동작이고, 누가 어느 서버에 수집을 걸 수 있는지는 S1-006 정책 문제다.
+- S4-001(`coreexec` 경로 검사 생략)은 제작자 의도라 코드 무변경.
+
+## [2026-12-14] 보안취약점 조사 S4 — 외부 프로세스·원격 서버 연동 (문서만, 코드 무수정)
+
+**요청:** "S4 진행하세요."
+
+**결과:** `docs/security/S4_PROCESS_REMOTE.md` 신규 — 상 2 · 중 2 · 하 5 · 정보 1.
+- **S4-001 [상]** `POST /api/servers/{id}/transfer` 에 `fileType=coreexec` 를 주면 원격 경로 검사(`isUnderConfiguredPaths`)를 건너뛴다(`RemoteDumpService.java:870~873`). USER 가 원격 서버의 아무 파일이나 가져와 `/api/core-dump/download` 로 내려받는다. 실제 클래스 + 닫힌 로컬 포트로 재현했다(`/etc/shadow` 요청이 scp 실행까지 감, 다른 종류는 거부).
+- **S4-002 [상]** '라이브러리 수집'이 코어의 gdb 출력 경로를 원격 `tar` 인자로 넘긴다. 경로 검사가 `-` 시작 조각을 막지 않아 `/--remove-files` 가 tar 옵션이 된다 → 원격 파일 삭제. 조작 코어 → gdb 출력 → 앱 클래스 → GNU tar 1.30 실측으로 끝까지 재현했다(원격 미접속).
+- 중: S4-003 운영 등록 서버 id 4 가 원격 **root** 계정 + 탐지 경로 `/tmp` · S4-004 이 호스트 `/opt` 가 777(스티키 없음) — 앱이 root 로 실행하는 MAT·RAG 스크립트·JAR 를 로컬 계정이 바꿔칠 수 있다.
+- 하: S4-005 `StrictHostKeyChecking=no`(H4) · S4-006 시간 초과 때 `runuser`·`sh` 만 죽여 ssh/scp·MAT 본체가 고아로 남음(로컬 재현) + **힙 분석 30분 제한은 `waitFor` 뒤 시간 제한 없는 `readerThread.join()` 때문에 동작하지 않음**(교차 검토가 찾고 코드로 확인) · S4-007 gdb 자동 로드를 명시적으로 끄지 않음 — 기본 safe-path 로 5가지 경로 모두 거부되는 것은 실측(H8 반증) · S4-008 `sshLocalUser` 가 `--shell=…` 이면 runuser 옵션이 됨(ADMIN) · S4-009 자식 프로세스가 앱 암호화 키·운영자 셸 토큰 환경변수를 물려받음(이름만 확인).
+- 정보: S4-010 셸 문자열 실행(H7) — S1-001 조치 뒤 셸 주입 경로 없음, 대체 API 정리.
+- 침해 확산 표(H18): 원격 서버 1대 root, `heap_user@'%'` HEAPDB 전체 권한, root 키, LLM 키, public 저장소 푸시 토큰.
+- AI 교차 검토 1회(독립 에이전트, 읽기 전용) — 새로 확인한 것은 힙 분석 시간 제한 무효·출처 서버 host 바꿔치기 경로·GitHub 토큰. 조건부·약함 판정 3건은 S3·S5·S6 로 넘김.
+
+**운영 접촉:** 앱 요청 없음. 운영 MariaDB 읽기 전용 조회(13:47~13:52, `SHOW GRANTS`·`target_servers`·전송 이력 집계, 호스트명·비밀번호 미출력). 원격 서버 미접속(S0 결정 6). 스크래치 시험물은 이 세션 scratchpad 에만 두었고 `/dev/shm`·시험 프로세스는 정리했다.
+
+**문서:** `docs/security/S4_PROCESS_REMOTE.md`(신규), `SECURITY_REVIEW_PLAN.md`(상태·진행표·H3·H4·H7·H8·H18·10절 결정 필요 항목).
+
+## [2026-12-14] 보안 조치 S2-006 후속 — 동시 로그인 제한 토글 (계정 관리 → 설정) · S2-003 운영 설정 반영 확인
+
+**요청:** "S2-006 동시 로그인 제한 토글 설정을 /admin/users 에 추가하세요." 함께 알린 "S2-010는 활성화 하였습니다" 는 운영 `settings.json` 을 읽어 확인한 결과 **S2-003 잠금 정책**(`accountLockoutEnabled=true`·임계 10·관리자 예외, 11:13 변경)이었다 — S2-003 해소, S2-010 은 미조치로 남김.
+
+**버전:** 2.7.14 유지 · `mvn test` 1611건 통과(새 20건) · 사용자 지시("2.7.14 그대로 운영(18080)을 재기동")로 **2026-12-14 11:37 운영 재기동** — 기동 17.1초, `ERROR` 없음(`dominator_tree` ZIP 없음 WARN 은 12-12·12-13 기동에도 있던 것), 설정 복원 실패 없음. 확인(비로그인·읽기 전용): `/login` 200 · `/api/system/status` 401 · `/admin/users` → `/login` 302 · `/login?ended=concurrent` 새 문구 표시 · 모르는 코드 무시 · 잠금 정책(S2-003) 켜짐 유지. 동시 로그인 제한은 기본 꺼짐으로 떴다(`settings.json` 에는 화면에서 처음 바꿀 때 키가 생긴다). 로그인 상태 화면·두 브라우저 실측은 사용자 확인 대기.
+
+### 동작
+- 계정 관리(`/admin/users`) → 설정 → **Concurrent Login** 카드(Account Lockout Policy 와 Client IP 사이) 토글 하나, 기본 꺼짐.
+- 켜면 계정당 세션 1개 — 비밀번호(·OTP)까지 통과해 로그인을 끝내면 그 계정의 다른 세션(부분 인증 포함)을 끊는다. **새 로그인을 막지 않는다**(막는 방식은 창을 닫고 떠난 세션이 유휴 만료 3시간 동안 본인 재로그인도 막는다). 켤 때 이미 열린 세션은 그대로 두고 다음 로그인부터. 관리자 예외 없음.
+- 끊긴 쪽은 다음 요청에서 `/login?ended=concurrent`(API 는 401 `ended=concurrent`) — "다른 곳에서 같은 계정으로 로그인하여 접속이 종료되었습니다. 본인이 아니면 비밀번호를 변경하세요."
+- 끊는 자리는 완전 인증을 저장한 네 곳뿐: 2차 인증 미사용·관리자 OTP 예외의 1차 성공, OTP 통과, 강제 비밀번호 변경 뒤 승격. OTP 모드의 비밀번호 단계에서는 끊지 않는다(비밀번호만 아는 사람의 방해 차단).
+
+### 파일
+- `service/ConcurrentLoginConfigService.java`(신규) — 토글 보관 + 3-hook(settings.json `concurrentLoginLimit` ↔ `security.session.concurrent-login-limit`). `config/HeapDumpConfig.java` `@Value` 시드, `service/HeapDumpAnalyzerService.java` facade `setConcurrentLoginLimit` + `applyStep`·`collectSettings`·`collectApplicationProperties` — 함정 40 의 5곳. `application.properties` 기본값 줄.
+- `service/ConcurrentLoginGuard.java`(신규) — `onLoginCompleted(username, req)`: 켜져 있으면 지금 세션 ID 와 쿠키로 온 세션 ID 를 남기고 나머지를 끊는다. 실패해도 로그인은 진행(-1, WARN). 끊은 게 있을 때만 `[Session] action=concurrent-login user= ip= terminated=`.
+- `service/UserSessionService.java` — `terminateOtherLogins(username, keepIds, by)`(감사 사유 `concurrent-login`, 끊을 게 없으면 로그 없이 0). 기존 `terminateAllFor` 와 반복문 공유.
+- `service/EndedSessionRegistry.java` — 코드 `concurrent` + 문구.
+- `config/TwoFactorAuthenticationSuccessHandler.java`(`/` 로 가는 분기, `sendRedirect` 전) · `service/TwoFactorService.java`(`completeAuthentication` COMPLETE · `upgradeAfterPasswordChange`) — 가드 호출.
+- `controller/HeapSystemApiController.java` — `POST /api/settings/concurrent-login?enabled=`(ADMIN+CSRF, `/api/settings/**`), 감사 `[Session] action=concurrent-login-policy enabled=a->b by=`. `controller/AdminController.java` — 모델 `concurrentLoginLimit`.
+- `templates/admin/users.html` — 카드 + `saveConcurrentLogin()`·상태 안내(기존 카드와 같은 마크업·스타일).
+- 테스트: `ConcurrentLoginConfigServiceTest` 4 · `ConcurrentLoginGuardTest` 5 · `ConcurrentLoginWiringTest` 7 · `UserSessionServiceTest` +3 · `AdminUsersTemplateSmokeTest` +1 · `EndedSessionRegistryTest` 단언 보강 · `AdminController` 생성자 테스트 3종 인자 추가.
+- 문서: AUTH_SECURITY.md '동시 로그인 제한'·끊긴 이유 표 + **함정 108**(완전 인증 뒤에만 · Spring Session JDBC 4.1.2 는 바뀐 세션 ID 를 요청 끝에 DB 로 반영하므로 쿠키 ID 도 남겨야 재로그인한 세션이 안 사라진다 — 바이트코드로 확인), CLAUDE.md(함정 색인·테스트 건수), TEST_INVENTORY.md, `docs/security/S2_AUTHN_AUTHZ.md` 9절·`SECURITY_REVIEW_PLAN.md`.
+
 ## [2026-12-13] 보안 조치 S1-009 · S2-005 · S2-006 · S2-007 · S2-008 · S2-009 — 설정 파일 줄 주입 · 로그인 실패 응답 · Secure 쿠키(properties 전용) · 기본 관리자 · 비밀번호 재사용 · 계정 신청 상한
 
 **요청:** S1-009·S2-005·S2-007·S2-008·S2-009 "개선 진행하세요", S2-006 "쿠키에 Secure를 추가하세요"(S1-012 는 S3 에서 확인). 진행 중 사용자 결정: Secure 쿠키는 **설정 ON/OFF**(이 서버·사내망이 http 라 항상 붙이면 로그인 불가) → 같은 날 "application.properties로만 정하도록하세요. 화면 스위치는 위험부담이 큽니다." 로 **화면 스위치를 걷어내고 properties 전용**, 잠김·비활성 안내는 **비밀번호가 맞을 때만**.

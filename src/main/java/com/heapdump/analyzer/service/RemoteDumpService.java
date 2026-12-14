@@ -1126,17 +1126,7 @@ public class RemoteDumpService {
      *   (코어의 gdb 출력 유래 = 신뢰 불가 입력 — 명령 주입 방지).
      */
     public File fetchRemoteLibBundle(TargetServer server, List<String> absPaths) throws Exception {
-        if (absPaths == null || absPaths.isEmpty())
-            throw new IllegalArgumentException("수집할 라이브러리 경로가 없습니다.");
-
-        StringBuilder rels = new StringBuilder();
-        for (String p : absPaths) {
-            if (!p.startsWith("/") || p.contains("'"))
-                throw new IllegalArgumentException("유효하지 않은 원격 경로: " + p);
-            rels.append(" '").append(p.substring(1)).append('\'');
-        }
-        // -C / 후 상대경로로 아카이브 → 해제 시 절대경로 미러 구조가 그대로 재현된다.
-        String remoteCmd = "tar -czhf - --ignore-failed-read -C /" + rels;
+        String remoteCmd = libBundleTarCommand(absPaths);
 
         File tempFile = new File(scpTempDir,
                 "heapdump_libs_" + java.util.UUID.randomUUID().toString().substring(0, 8) + ".tar.gz");
@@ -1159,6 +1149,26 @@ public class RemoteDumpService {
         logger.info("[RemoteDump] Lib bundle received: server={}, paths={}, size={}bytes",
                 server.getName(), absPaths.size(), tempFile.length());
         return tempFile;
+    }
+
+    /**
+     * 라이브러리 번들용 원격 tar 명령. {@code -C /} 뒤 상대경로로 묶어 해제 시 절대경로 미러 구조가 그대로 재현된다.
+     *
+     * <p>경로는 코어의 gdb 출력 유래(신뢰 불가)다. 작은따옴표는 <b>셸</b> 해석만 막고 <b>tar 의 옵션</b> 해석은 막지 못한다 —
+     * {@code /--remove-files} 가 앞 {@code /} 를 떼면 tar 옵션이 되어 원격 파일을 지웠다(보안 조사 S4-002, CLAUDE.md 함정 109).
+     * 그래서 두 겹으로 막는다: {@code -} 로 시작하는 경로 조각 거부 + 파일 목록 앞 {@code --}(옵션 해석 끝).
+     */
+    static String libBundleTarCommand(List<String> absPaths) {
+        if (absPaths == null || absPaths.isEmpty())
+            throw new IllegalArgumentException("수집할 라이브러리 경로가 없습니다.");
+        StringBuilder rels = new StringBuilder();
+        for (String p : absPaths) {
+            if (p == null || !p.startsWith("/") || p.contains("'") || p.contains("/-")
+                    || p.chars().anyMatch(Character::isISOControl))
+                throw new IllegalArgumentException("유효하지 않은 원격 경로: " + p);
+            rels.append(" '").append(p.substring(1)).append('\'');
+        }
+        return "tar -czhf - --ignore-failed-read -C / --" + rels;
     }
 
     private static boolean hasGzipMagic(File f) {

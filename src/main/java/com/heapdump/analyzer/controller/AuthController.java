@@ -48,7 +48,14 @@ public class AuthController {
         // 다른 탭이 일반 만료(?expired)로 함께 와도 이유가 있으면 이유를 보인다
         String endedMessage = com.heapdump.analyzer.service.EndedSessionRegistry.messageOf(ended);
         if (endedMessage != null) {
-            model.addAttribute("expiredMessage", endedMessage);
+            if (com.heapdump.analyzer.service.EndedSessionRegistry.CONCURRENT.equals(ended)) {
+                // 동시 로그인으로 밀려난 세션은 모달로 알린다(2026-12-14 사용자 지시). 다른 탭이 함께 보낸
+                // 일반 만료 문구(?expired)가 카드에 겹쳐 나오지 않게 지운다
+                model.asMap().remove("expiredMessage");
+                model.addAttribute("endedModalMessage", endedMessage);
+            } else {
+                model.addAttribute("expiredMessage", endedMessage);
+            }
         }
         if (ssoNotice != null) {
             model.addAttribute("logoutMessage", "SSO 연동은 사내 가이드 확인 후 제공 예정입니다. ID/PW 로그인을 이용해 주세요.");

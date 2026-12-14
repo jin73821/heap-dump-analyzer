@@ -93,6 +93,9 @@
                              cursor: pointer; font-weight: 600; }
         /* .mbtn-cancel / .mbtn-save 색상은 common.css 에서 제공 */
         .mbtn-save:disabled { background: #93C5FD; cursor: wait; }
+        /* 접속 종료 안내 모달(동시 로그인) — 서버가 open 으로 그려 스크립트 없이도 보인다 */
+        #endedModal .modal-box { max-width: 400px; }
+        .ended-msg { font-size: 13px; line-height: 1.65; color: #374151; white-space: pre-line; word-break: keep-all; }
 
         @media (max-width: 480px) {
             .modal-box { padding: 18px; border-radius: 12px; }
@@ -172,6 +175,18 @@
     <div class="signup-row">
         계정이 없으신가요?
         <button type="button" class="signup-link" onclick="openSignupModal()">계정 신청</button>
+    </div>
+</div>
+
+<!-- 동시 로그인으로 접속이 끊긴 사용자 안내 (/login?ended=concurrent) -->
+<div th:if="${endedModalMessage}" class="modal-ov open" id="endedModal"
+     role="alertdialog" aria-modal="true" aria-labelledby="endedModalTtl" aria-describedby="endedModalMsg">
+    <div class="modal-box">
+        <div class="modal-ttl" id="endedModalTtl">접속 종료</div>
+        <div class="ended-msg" id="endedModalMsg" th:text="${endedModalMessage}"></div>
+        <div class="modal-btns">
+            <button class="mbtn-save" type="button" id="endedModalOk" onclick="closeEndedModal()">확인</button>
+        </div>
     </div>
 </div>
 
@@ -334,8 +349,27 @@ function submitSignup() {
         showSignupMsg('네트워크 오류가 발생했습니다. 잠시 후 다시 시도하세요.', 'error');
     });
 }
+/* 접속 종료 안내 모달 — 닫으면 로그인 입력란으로 포커스를 돌린다(저장된 사용자명이 있으면 비밀번호) */
+function closeEndedModal() {
+    var m = document.getElementById('endedModal');
+    if (!m) return;
+    m.classList.remove('open');
+    var u = document.getElementById('username');
+    var p = document.getElementById('password');
+    var target = (u && u.value && p) ? p : u;
+    if (target) target.focus();
+}
+(function () {
+    var m = document.getElementById('endedModal');
+    if (!m || !m.classList.contains('open')) return;
+    // 사용자명 autofocus·저장 사용자명 복원이 입력란에 준 포커스를 확인 버튼으로 옮긴다 — Enter 로 바로 닫는다
+    var ok = document.getElementById('endedModalOk');
+    if (ok) ok.focus();
+})();
 document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') {
+        var em = document.getElementById('endedModal');
+        if (em && em.classList.contains('open')) { closeEndedModal(); return; }
         var m = document.getElementById('signupModal');
         if (m && m.classList.contains('open')) closeSignupModal();
     }

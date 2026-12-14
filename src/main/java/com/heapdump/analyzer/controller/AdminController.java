@@ -76,6 +76,7 @@ public class AdminController {
     private final com.heapdump.analyzer.service.TwoFactorConfigService twoFactorConfig;
     private final com.heapdump.analyzer.service.AccountLockPolicyConfigService accountLockPolicy;
     private final com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig;
+    private final com.heapdump.analyzer.service.ConcurrentLoginConfigService concurrentLoginConfig;
     private final com.heapdump.analyzer.service.UserSessionService userSessions;
 
     public AdminController(UserService userService,
@@ -85,6 +86,7 @@ public class AdminController {
                            com.heapdump.analyzer.service.TwoFactorConfigService twoFactorConfig,
                            com.heapdump.analyzer.service.AccountLockPolicyConfigService accountLockPolicy,
                            com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig,
+                           com.heapdump.analyzer.service.ConcurrentLoginConfigService concurrentLoginConfig,
                            com.heapdump.analyzer.service.UserSessionService userSessions) {
         this.userService = userService;
         this.loginHistoryRepository = loginHistoryRepository;
@@ -93,6 +95,7 @@ public class AdminController {
         this.twoFactorConfig = twoFactorConfig;
         this.accountLockPolicy = accountLockPolicy;
         this.clientIpConfig = clientIpConfig;
+        this.concurrentLoginConfig = concurrentLoginConfig;
         this.userSessions = userSessions;
     }
 
@@ -125,6 +128,7 @@ public class AdminController {
         model.addAttribute("accountLockoutEnabled", accountLockPolicy.isEnabled());
         model.addAttribute("accountLockoutThreshold", accountLockPolicy.getThreshold());
         model.addAttribute("accountLockoutAdminExempt", accountLockPolicy.isAdminExempt());
+        model.addAttribute("concurrentLoginLimit", concurrentLoginConfig.isEnabled());
         // 클라이언트 IP 카드 — 프록시 IP 사용 ON/OFF + 지금 이 요청이 어떻게 보이는지(관리자가 프록시 주소를 알아내는 단서)
         model.addAttribute("proxyIpEnabled", clientIpConfig.isProxyEnabled());
         model.addAttribute("proxyIpAddresses", clientIpConfig.getProxyAddresses());

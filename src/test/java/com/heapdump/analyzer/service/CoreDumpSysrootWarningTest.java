@@ -112,6 +112,21 @@ class CoreDumpSysrootWarningTest {
         assertEquals(List.of("/lib64/libok.so.1"), paths);
     }
 
+    /** 보안 조사 S4-002 (2026-12-14) — 조작 코어가 적은 옵션형 경로·비라이브러리 파일은 원격 tar 로 넘기지 않는다. */
+    @Test
+    void optionLikeAndNonLibraryPathsExcluded() {
+        CoreDumpAnalysisResult r = result(false,
+                lib("/--remove-files", "No"),           // 앞 / 를 떼면 tar 옵션 — 원격 파일 삭제
+                lib("/-g/tmp/x.so", "No"),              // -g<파일> 증분 기록 파일 쓰기
+                lib("/opt/app/-x/libz.so", "No"),       // 중간 조각도 '-' 시작이면 거부
+                lib("/etc/shadow", "No"),               // 라이브러리 이름이 아님
+                lib("/lib64/libstdc++.so.6", "No"),     // '+'·이름 중간 '-' 는 정상
+                lib("/lib64/libok.so.1", "No"));
+        r.setMemoryMappings(List.of("0x1 0x2 0x1 0x0 /--remove-files.so", "0x3 0x4 0x1 0x0 /lib64/ld-2.28.so"));
+        assertEquals(List.of("/lib64/ld-2.28.so", "/lib64/libok.so.1", "/lib64/libstdc++.so.6"),
+                service.listRequiredLibraryPaths(r));
+    }
+
     @Test
     void duplicatePathsAppearOnce() {
         CoreDumpAnalysisResult r = result(false, lib("/lib64/libc.so.6", "Yes"));
