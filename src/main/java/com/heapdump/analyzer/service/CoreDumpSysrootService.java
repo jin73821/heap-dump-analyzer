@@ -194,17 +194,19 @@ public class CoreDumpSysrootService {
 
         File archive = remoteDumpService.fetchRemoteLibBundle(server, paths);
         File dest = sysrootDir(coreFilename);
+        File staging = null;
         try {
             // 임시 디렉토리에 해제 후 원자적 교체에 준하게 스왑 — 해제 실패 시 기존 번들 무손상
-            File staging = new File(dest.getParentFile(), coreFilename + ".staging");
-            deleteDirectoryQuietly(staging);
+            staging = newStagingDir();
             extractBundleSafely(archive, staging);
             deleteDirectoryQuietly(dest);
+            Files.createDirectories(dest.getParentFile().toPath());
             if (!staging.renameTo(dest)) {
-                deleteDirectoryQuietly(staging);
-                throw new IOException("번들 디렉토리 교체 실패: " + dest.getAbsolutePath());
+                // tmp/ 와 sysroots/ 가 다른 파일시스템이면 rename 이 안 된다 — 파일 단위로 옮긴다
+                mergeInto(staging, dest);
             }
         } finally {
+            if (staging != null) deleteDirectoryQuietly(staging);
             if (archive.exists() && !archive.delete())
                 logger.warn("[CoreDump] 번들 임시 파일 삭제 실패: {}", archive.getAbsolutePath());
         }
@@ -250,10 +252,7 @@ public class CoreDumpSysrootService {
             throw new IOException("업로드된 파일이 없습니다.");
 
         File dest = sysrootDir(coreFilename);
-        File staging = new File(dest.getParentFile(), coreFilename + ".staging");
-        deleteDirectoryQuietly(staging);
-        if (!staging.mkdirs())
-            throw new IOException("임시 해제 디렉토리 생성 실패: " + staging.getAbsolutePath());
+        File staging = newStagingDir();
 
         int extracted = 0, skipped = 0, archives = 0, singles = 0;
         long bytes = 0L, bytesLeft = MAX_BUNDLE_BYTES;
@@ -307,6 +306,18 @@ public class CoreDumpSysrootService {
             deleteDirectoryQuietly(staging);
         }
         return new UploadResult(extracted, skipped, bytes, archives, singles);
+    }
+
+    /**
+     * 번들 해제용 임시 디렉토리 — {@code tmp/sysroot-staging-*}(무작위 이름).
+     *
+     * <p>보안 조사 S3-009(2026-12-18): 종전엔 {@code sysroots/{코어}.staging} 이었다. 이 경로는 이름이 {@code {코어}.staging} 인
+     * 다른 코어의 번들 디렉토리와 같아서, 코어 {@code a} 에 번들을 올리면 코어 {@code a.staging} 의 번들이 통째로 지워졌다.
+     */
+    File newStagingDir() throws IOException {
+        Path tmpRoot = new File(config.getCoreDumpDirectory(), "tmp").toPath();
+        Files.createDirectories(tmpRoot);
+        return Files.createTempDirectory(tmpRoot, "sysroot-staging-").toFile();
     }
 
     /** staging 내용을 번들 디렉토리에 병합 (같은 상대경로는 덮어쓰기). */

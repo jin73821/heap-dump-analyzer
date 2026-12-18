@@ -1199,6 +1199,7 @@ initRows();
     }
 
     // ── Recent Detections 리스트 ──────────────────────────
+    var DET_SEVERITIES = ['critical', 'high', 'medium', 'low'];   // .dds-* 클래스와 같은 목록
     function applyRecent(items) {
         if (items === undefined || items === null) return; // SSR DOM 보존
         var list = document.getElementById('detRecentList');
@@ -1211,7 +1212,9 @@ initRows();
         }
         var html = items.map(function(r) {
             var deletedCls = r.fileDeleted ? ' deleted' : '';
-            var sev = (r.severity || 'medium').toLowerCase();
+            // 보안 조치 S3-007: 심각도는 class 이름에 들어간다 — 허용 값만 쓴다(누수 규칙 severityHint 는 관리자가 정한 자유 문자열)
+            var sev = String(r.severity || 'medium').toLowerCase();
+            if (DET_SEVERITIES.indexOf(sev) < 0) sev = 'medium';
             var serverHtml = r.serverName
                 ? '<span class="det-recent-server">' + escapeHtml(r.serverName) + '</span>'
                 : '<span class="det-recent-server local">Local</span>';

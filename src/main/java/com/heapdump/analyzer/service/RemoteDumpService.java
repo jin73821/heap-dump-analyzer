@@ -7,12 +7,14 @@ import com.heapdump.analyzer.repository.AnalysisHistoryRepository;
 import com.heapdump.analyzer.repository.DumpTransferLogRepository;
 import com.heapdump.analyzer.repository.TargetServerRepository;
 import com.heapdump.analyzer.util.JvmHeapCapture;
+import com.heapdump.analyzer.util.ProcessTrees;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -65,6 +67,9 @@ public class RemoteDumpService {
      * 전송이 끝나면 푼다(그때는 파일이 디스크에 있어 존재 검사가 대신 막는다).
      */
     private final Set<String> reservedLocalNames = new HashSet<>();
+
+    /** 실행 중인 로컬 명령(runuser/bash → ssh·scp·tar) — 앱 종료 때 자손까지 정리한다(보안 조사 S4-006). */
+    private final Set<Process> liveProcesses = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** GC 로그 등록·분석 이력(2026-09-14) — 선택 주입(단위 테스트 null 허용). 의존 방향: RemoteDumpService → GcLog 서비스 단방향. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -1324,54 +1329,38 @@ public class RemoteDumpService {
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(false);
         Process process = pb.start();
+        liveProcesses.add(process);
+        Thread monitor = null;
+        try {
+            StringBuilder stdout = new StringBuilder();
+            ByteArrayOutputStream stderrBuf = new ByteArrayOutputStream();
+            Thread outReader = startStdoutReader(process, stdout);
+            Thread errReader = startStderrReader(process, stderrBuf);
 
-        StringBuilder stdout = new StringBuilder();
-        ByteArrayOutputStream stderrBuf = new ByteArrayOutputStream();
+            monitor = new Thread(() -> {
+                while (process.isAlive()) {
+                    long b = tempFile.exists() ? tempFile.length() : 0L;
+                    safeProgress(listener, b, totalBytes);
+                    try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+                }
+            }, "remote-scp-progress");
+            monitor.setDaemon(true);
+            monitor.start();
 
-        Thread outReader = new Thread(() -> {
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = r.readLine()) != null) stdout.append(line).append("\n");
-            } catch (IOException e) {
-                logger.debug("[RemoteDump] stdout 읽기 중단(프로세스 종료): {}", e.toString());
+            boolean finished = process.waitFor(timeoutSec, TimeUnit.SECONDS);
+            if (!finished) {
+                killProcessTree(process, "scp-timeout");
+                throw new RuntimeException("Command timed out after " + timeoutSec + " seconds");
             }
-        });
-        // stderr 는 raw 바이트로 캡처 후 decodeStderr 로 디코딩 (UTF-8 실패 시 MS949 폴백)
-        Thread errReader = new Thread(() -> {
-            try (InputStream es = process.getErrorStream()) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = es.read(buf)) != -1) stderrBuf.write(buf, 0, n);
-            } catch (IOException e) {
-                logger.debug("[RemoteDump] stderr 읽기 중단(프로세스 종료): {}", e.toString());
-            }
-        });
-        outReader.setDaemon(true);
-        errReader.setDaemon(true);
-        outReader.start();
-        errReader.start();
-
-        Thread monitor = new Thread(() -> {
-            while (process.isAlive()) {
-                long b = tempFile.exists() ? tempFile.length() : 0L;
-                safeProgress(listener, b, totalBytes);
-                try { Thread.sleep(500); } catch (InterruptedException e) { return; }
-            }
-        });
-        monitor.setDaemon(true);
-        monitor.start();
-
-        boolean finished = process.waitFor(timeoutSec, TimeUnit.SECONDS);
-        if (!finished) {
-            process.destroyForcibly();
-            monitor.interrupt();
-            throw new RuntimeException("Command timed out after " + timeoutSec + " seconds");
+            ProcessTrees.joinQuietly(outReader, 5000);
+            ProcessTrees.joinQuietly(errReader, 5000);
+            return new ProcessResult(process.exitValue(), stdout.toString(), decodeStderr(stderrBuf.toByteArray()));
+        } finally {
+            if (monitor != null) monitor.interrupt();
+            // 인터럽트·예외로 빠져나와도 runuser/bash 아래의 scp 가 남지 않게 한다 (S4-006)
+            if (process.isAlive()) killProcessTree(process, "scp-abort");
+            liveProcesses.remove(process);
         }
-        monitor.interrupt();
-
-        outReader.join(5000);
-        errReader.join(5000);
-        return new ProcessResult(process.exitValue(), stdout.toString(), decodeStderr(stderrBuf.toByteArray()));
     }
 
     private void cleanupTempFile(File tempFile) {
@@ -1468,7 +1457,8 @@ public class RemoteDumpService {
      * 메시지라 그대로 보인다. ⚠ {@code -q}(LogLevel=QUIET)로 바꾸지 말 것 — FATAL 까지 숨겨 접속 실패 원인이 사라진다.
      */
     static final String SSH_COMMON_OPTS =
-            " -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o BatchMode=yes -o LogLevel=ERROR";
+            " -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o BatchMode=yes -o LogLevel=ERROR"
+            + " -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
 
     /**
      * SSH 원격 명령 문자열 조립 (wrapWithLocalUser 이전 단계).
@@ -1581,24 +1571,58 @@ public class RemoteDumpService {
         return new String[]{"bash", "-c", command};
     }
 
-    private ProcessResult executeCommand(String[] cmd, int timeoutSec) throws Exception {
+    /**
+     * 로컬 명령(ssh·scp·tar 를 감싼 {@code runuser -l …}/{@code bash -c …})을 실행한다.
+     *
+     * <p>보안 조사 S4-006(2026-12-18): 시간 초과 때 부모({@code runuser}/{@code bash})만 죽이면 ssh·scp 가 init 아래로 옮겨 가
+     * 계속 돌았다 — 제한을 넘긴 scp 가 앱이 임시 파일을 지운 뒤에도 끝까지 받아 디스크가 보이지 않게 찼다. 지금은 자손부터 죽인다
+     * ({@link ProcessTrees#destroyTree}). 인터럽트·예외로 빠져나와도 {@code finally} 가 같은 정리를 한다. 출력 리더는 데몬이다
+     * (종전엔 데몬이 아니어서 고아가 파이프를 쥐고 있는 동안 스레드도 남았다).
+     */
+    ProcessResult executeCommand(String[] cmd, int timeoutSec) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(false);
         Process process = pb.start();
+        liveProcesses.add(process);
+        try {
+            StringBuilder stdout = new StringBuilder();
+            ByteArrayOutputStream stderrBuf = new ByteArrayOutputStream();
+            Thread outReader = startStdoutReader(process, stdout);
+            Thread errReader = startStderrReader(process, stderrBuf);
 
-        StringBuilder stdout = new StringBuilder();
-        ByteArrayOutputStream stderrBuf = new ByteArrayOutputStream();
+            boolean finished = process.waitFor(timeoutSec, TimeUnit.SECONDS);
+            if (!finished) {
+                killProcessTree(process, "command-timeout");
+                throw new RuntimeException("Command timed out after " + timeoutSec + " seconds");
+            }
 
-        Thread outReader = new Thread(() -> {
+            ProcessTrees.joinQuietly(outReader, 5000);
+            ProcessTrees.joinQuietly(errReader, 5000);
+
+            return new ProcessResult(process.exitValue(), stdout.toString(), decodeStderr(stderrBuf.toByteArray()));
+        } finally {
+            if (process.isAlive()) killProcessTree(process, "command-abort");
+            liveProcesses.remove(process);
+        }
+    }
+
+    private static Thread startStdoutReader(Process process, StringBuilder stdout) {
+        Thread t = new Thread(() -> {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = r.readLine()) != null) stdout.append(line).append("\n");
             } catch (IOException e) {
                 logger.debug("[RemoteDump] stdout 읽기 중단(프로세스 종료): {}", e.toString());
             }
-        });
-        // stderr 는 raw 바이트로 캡처 후 decodeStderr 로 디코딩 (UTF-8 실패 시 MS949 폴백 — 사내 EUC-KR 배너/에러 대응)
-        Thread errReader = new Thread(() -> {
+        }, "remote-cmd-stdout");
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
+    /** stderr 는 raw 바이트로 캡처 후 decodeStderr 로 디코딩 (UTF-8 실패 시 MS949 폴백 — 사내 EUC-KR 배너/에러 대응). */
+    private static Thread startStderrReader(Process process, ByteArrayOutputStream stderrBuf) {
+        Thread t = new Thread(() -> {
             try (InputStream es = process.getErrorStream()) {
                 byte[] buf = new byte[8192];
                 int n;
@@ -1606,21 +1630,26 @@ public class RemoteDumpService {
             } catch (IOException e) {
                 logger.debug("[RemoteDump] stderr 읽기 중단(프로세스 종료): {}", e.toString());
             }
-        });
+        }, "remote-cmd-stderr");
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
 
-        outReader.start();
-        errReader.start();
+    /** 자손(ssh·scp·tar)부터 강제 종료한 뒤 부모를 종료하고, 끝났는지 잠깐 확인한다 (S4-006). */
+    private void killProcessTree(Process process, String ctx) {
+        long kids = ProcessTrees.destroyTree(process, logger, "remote:" + ctx);
+        boolean dead = ProcessTrees.awaitExit(process, 3, TimeUnit.SECONDS);
+        logger.warn("[RemoteDump] 원격 명령 프로세스 트리 종료 ({}, pid={}, 자손={}개, 종료확인={})",
+                ctx, process.pid(), kids, dead);
+    }
 
-        boolean finished = process.waitFor(timeoutSec, TimeUnit.SECONDS);
-        if (!finished) {
-            process.destroyForcibly();
-            throw new RuntimeException("Command timed out after " + timeoutSec + " seconds");
+    /** 앱 종료 때 아직 도는 ssh·scp 를 자손까지 정리한다 (S4-006). */
+    @PreDestroy
+    public void killLiveProcesses() {
+        for (Process p : new ArrayList<>(liveProcesses)) {
+            if (p.isAlive()) killProcessTree(p, "shutdown");
         }
-
-        outReader.join(5000);
-        errReader.join(5000);
-
-        return new ProcessResult(process.exitValue(), stdout.toString(), decodeStderr(stderrBuf.toByteArray()));
     }
 
     /**
@@ -1788,7 +1817,7 @@ public class RemoteDumpService {
         return String.format("%.2f GB", bytes / (1024.0 * 1024 * 1024));
     }
 
-    private static class ProcessResult {
+    static class ProcessResult {
         final int exitCode;
         final String stdout;
         final String stderr;

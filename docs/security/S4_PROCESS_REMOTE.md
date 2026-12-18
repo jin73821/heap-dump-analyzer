@@ -184,7 +184,7 @@
 - 관련 가설: H4
 - 상태: 미조치
 
-### S4-006 [하] 시간 초과가 자식까지 닿지 않는다 — 힙 분석 30분 제한은 아예 동작하지 않는다
+### S4-006 [하·**조치됨** 2026-12-18] 시간 초과가 자식까지 닿지 않는다 — 힙 분석 30분 제한은 아예 동작하지 않는다
 - 기준: 행안부 5-2 부적절한 자원 해제 · 가용성
 - 위치:
   - `RemoteDumpService.java:1604~1607`·`:1354~1358` — 시간 초과 때 `process.destroyForcibly()` 를 부른다. 그런데 이 프로세스는 `runuser` 다.
@@ -209,7 +209,7 @@
   - ssh·scp 에 `-o ServerAliveInterval=15 -o ServerAliveCountMax=4` 를 더한다. 리더 스레드를 데몬으로 둔다.
   - 원격 실행은 `runuser -u <계정> -- ssh …` 로 바꾼다. 그러면 셸·중간 프로세스가 없다(S4-010).
   - `@PreDestroy` 에서 살아 있는 자식 트리를 정리한다.
-- 상태: 미조치 → S7 과 함께
+- 상태: **조치됨(2026-12-18, 사용자 지시)** — 8절. `runuser -u … --` 전환(S4-010)과 MAT 배포물 `exec` 수정은 하지 않았다
 
 ### S4-007 [하] gdb 자동 로드를 명시적으로 끄지 않는다 (H8)
 - 기준: 행안부 1-6 · 1-5 · 심층 방어
@@ -348,3 +348,17 @@ USER 권한만으로도 S4-001(읽기)·S4-002(삭제)로 원격 서버 id 4 에
 | S9 | MAT 1.16.1·gdb·OpenSSH 8.0p1·GNU tar 1.30 공지 대조 |
 | S10 | S4-002 조치를 검증용 원격 대상(원격 서버 영향 없는 스크래치 sshd)으로 재확인할지 — S0 결정 6 을 바꾸는 일이라 사용자 승인 필요 |
 | 남은 확인 | 원격 계정의 sudo 권한, 원격 로그인 셸 종류, scp 가 원격 파일 권한(실행 비트)을 보존하는지(S4-008 연계) |
+
+## 8. 조치 (2026-12-18, 사용자 지시 "S3-007, S3-009, S3-013, S4-006 개선 진행하세요.")
+
+| 바꾼 것 | 파일 | 검증 |
+|---|---|---|
+| **공용 도구** `ProcessTrees.destroyTree` — 부모가 살아 있는 동안 자손을 열거해 먼저 강제 종료하고(두 번 훑어 그사이 새로 뜬 자식도 잡는다) 부모를 종료한다. `awaitExit`·`joinQuietly` 는 상한 있는 대기 | `util/ProcessTrees`(신규) | `ProcessTreeTimeoutTest.destroyTreeKillsChildren` + 대조군 `parentOnlyKillLeavesOrphan`(부모만 죽이면 자식이 남고 `descendants()` 로도 못 찾는 것을 같은 시험에서 확인 — 방법 검증) |
+| **힙 분석·단독 쿼리** — `awaitMatProcess`: `waitFor(제한)` 이 넘으면 **먼저 트리를 죽이고** 리더는 상한(분석 30초·쿼리 1초)까지만 기다린다. 종전의 시간 제한 없는 `readerThread.join()` 이 30분 제한을 무효로 만들던 것이 없어졌다. `killMatProcessTree` 는 공용 도구를 쓴다 | `HeapDumpAnalyzerService` | `matWaitHonoursTimeoutAndKillsTree`(자식 `sleep` 이 표준 출력을 쥔 `sh` — 종전 구조면 join 에서 멈춘다 → 0.7초 제한 뒤 곧 돌아오고 자식·리더 모두 끝남) · `matWaitNormalExit` |
+| **원격 명령** — `executeCommand`·`executeCommandWithProgress` 가 시간 초과면 `runuser/bash` 아래 ssh·scp·tar 까지 죽이고, 인터럽트·예외로 빠져나와도 `finally` 가 같은 정리를 한다. 출력 리더는 데몬 스레드(종전 `executeCommand` 는 데몬이 아니었다) | `RemoteDumpService` | `remoteExecuteCommandKillsTreeOnTimeout`(bash 아래 백그라운드 자식의 PID 를 파일로 받아 종료 확인) · `remoteExecuteCommandNormal` |
+| **연결 유지 확인** — ssh·scp 공통 옵션에 `-o ServerAliveInterval=15 -o ServerAliveCountMax=4`. 원격이 응답하지 않는 연결은 약 60초 뒤 ssh 가 스스로 끝난다(전송 중인 연결에는 영향 없음) | `RemoteDumpService.SSH_COMMON_OPTS` | `sshKeepAliveOptions` · `RemoteDumpPathGuardTest` scp 골든 갱신 |
+| **앱 종료 정리** — 살아 있는 MAT(메인 분석 + 단독 쿼리)와 원격 명령을 `@PreDestroy` 에서 자손까지 죽인다. 종전엔 스레드 인터럽트로 `finally` 가 돌기 전에 JVM 이 끝나면 MAT 본체가 남았고, `restart.sh` 는 JAR 이름으로만 찾아 지우지 못했다 | `HeapDumpAnalyzerService.shutdown`·`liveMatProcesses` · `RemoteDumpService.killLiveProcesses`·`liveProcesses` | 코드 확인 |
+| gdb 시간 초과도 같은 도구를 쓴다(직접 실행이라 지금은 자식이 없지만 일관성) | `CoreDumpAnalyzerService.runGdb` | 코드 확인 |
+
+- 전체 `mvn test` **1691건 통과**(라이브 4건 skip). **v2.7.16 으로 12-18 18:01 운영 반영.** 시험 프로세스는 PID 로 정리한다(`pkill -f` 금지 — 자기 셸까지 죽인다).
+- 남은 것: `SIGKILL` 로 앱이 죽으면(`stop_app` 대기 초과) `@PreDestroy` 가 돌지 않아 자식이 남을 수 있다 — 프로세스 그룹 단위 종료는 하지 않았다. `runuser -u <계정> -- ssh …`(셸 없는 실행, S4-010)·`sshLocalUser` 값 검사(S4-008)·출력 무제한 버퍼링(S7)은 그대로다.

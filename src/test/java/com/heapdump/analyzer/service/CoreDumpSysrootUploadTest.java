@@ -202,8 +202,31 @@ class CoreDumpSysrootUploadTest {
         File evil = tarFile("evil.tar", "../escape.so", new byte[]{1});
         assertThrows(IOException.class, () -> upload(evil, "evil.tar"));
         assertTrue(bundleFile("libgood.so").isFile(), "실패해도 기존 번들은 무손상");
-        assertFalse(new File(service.sysrootDir(CORE).getParentFile(), CORE + ".staging").exists(),
-                "staging 은 정리돼야 한다");
+        assertNoStagingLeft();
+    }
+
+    private void assertNoStagingLeft() {
+        File[] left = new File(tmp.toFile(), "tmp").listFiles((d, n) -> n.startsWith("sysroot-staging-"));
+        assertTrue(left == null || left.length == 0, "staging 은 정리돼야 한다");
+    }
+
+    /**
+     * 보안 조치 S3-009 (2026-12-18) — 종전 staging 경로 {@code sysroots/{코어}.staging} 은 이름이 {@code {코어}.staging} 인 다른 코어의
+     * 번들 디렉토리와 같아서, 코어 {@code a} 에 번들을 올리면 코어 {@code a.staging} 의 번들이 통째로 지워졌다(재현).
+     */
+    @Test
+    void stagingDoesNotCollideWithOtherCoreBundle() throws Exception {
+        File victim = new File(service.sysrootDir(CORE + ".staging"), "usr/lib64/libvictim.so");
+        assertTrue(victim.getParentFile().mkdirs());
+        Files.write(victim.toPath(), new byte[]{9});
+
+        upload(file("libx.so", new byte[]{1}), "libx.so");
+        File evil = tarFile("evil2.tar", "../escape.so", new byte[]{1});
+        assertThrows(IOException.class, () -> upload(evil, "evil2.tar"));
+
+        assertTrue(victim.isFile(), "다른 코어의 번들은 그대로여야 한다");
+        assertTrue(bundleFile("libx.so").isFile());
+        assertNoStagingLeft();
     }
 
     @Test

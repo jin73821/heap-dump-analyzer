@@ -1,6 +1,14 @@
 # 단위 테스트 영역별 내역
 
-CLAUDE.md 의 Build 절에서 분리한 목록(2026-11-03). 전체 건수는 `mvn test` 기준 1657건(라이브 4건 skip).
+CLAUDE.md 의 Build 절에서 분리한 목록(2026-11-03). 전체 건수는 `mvn test` 기준 1691건(라이브 4건 skip).
+
+(**보안 조치 S3 3차·S4-006 26**(2026-12-18, `docs/security/S3_INPUT_VALIDATION.md` 8절·`S4_PROCESS_REMOTE.md` 8절 — 프로세스 트리 종료 7 `ProcessTreeTimeoutTest`(대조군 '부모만 죽이면 자식이 남는다' 1 · destroyTree 자식 종료 1 · MAT 대기 시간 초과 시 트리 종료·리더 상한 1 · 정상 종료 1 · 원격 executeCommand 시간 초과 트리 종료 1 · 정상 결과 1 · ssh 연결 유지 옵션 1, BACKEND_NOTES 함정 117) · 코어 덮어쓰기 가드 8 `CoreDumpUploadOverwriteGuardTest`(같은 이름 코어 409 · 남의 코어 이름 실행 파일 409 · 다른 내용 공유 실행 파일 409 · 같은 내용 재사용 · 새 업로드 · 내 실행 파일 교체 · 서버 파일 선택 시 남의 코어 409/자기 400/일반 파일 허용 · 없는 코어 번들 404, 함정 118) + staging 충돌 1 `CoreDumpSysrootUploadTest.stagingDoesNotCollideWithOtherCoreBundle` · MAT HTML 심층 방어 7 `MatHtmlDefenseTest`(정제기 javascript: 5표기 · http 유지·그 밖 href 삭제 · 스크립트 제거 회귀 · CSP 모양·해시 2 · 펼치기 핸들러 정규화 · mat:// 링크 · 스택 모달 폴백 textContent, FRONTEND 함정 119) · 이스케이프 누락 3 `EscapeGapGuardTest`(LLM 연결 시험 · 탐지 심각도 허용 목록 · 업로드 대기열 상태 문구) · `RemoteDumpPathGuardTest` scp 골든 갱신.)
+
+(**Transfer Logs 표 열 고정 3**(2026-12-18, FRONTEND.md 함정 116 — 고정 레이아웃·머리글 폭 클래스 8종·파일명만 폭 없음·이름/경로 px 상한 없음·배지+이름 flex·숫자 칸 말줄임 1 · 문구는 표 밖 #logsMsg·표 안 `<td colspan` 없음·결과 없음/행 표시/실패가 setTableMessage 경유 1 · `html { overflow-y: scroll; }` 1 — `ServerLogsTableLayoutTest`))
+
+(**Files 새로고침 열 흔들림 1**(2026-12-18, FRONTEND.md 함정 116 — 저장된 탭이 AI 열을 숨기는 탭이면 `<head>` 에서 html.files-hide-ai·initRows 가 hide-ai-col 뒤에 지움 1 — `FilesTemplateSmokeTest.savedTabHidesAiColumnBeforeFirstPaint` · 기존 `filesRendersWithLoadingSpinner` 를 표 밖 로딩 블록·표 안 colspan 없음·`html { overflow-y: scroll; }` 단언으로 바꿈))
+
+(**AI Chat 채팅 목록 로딩 스피너 4**(2026-12-18, FRONTEND.md 'AI Chat 채팅 목록 로딩 스피너' — 자리표시가 스피너(role=status)이고 빈 목록 문구가 아님 1 · 첫 응답 전 renderSessionList 는 그리지 않음·성공 시 플래그 뒤 렌더·첫 조회 실패면 배너 클론까지 오류 문구로 교체 1 · 깜빡임 방지 — 지연 상수가 CSS 와 같음·보이는 원본 스피너의 startTime 기준·나타나기 전 즉시/나타났으면 최소 300ms·요청 순번 1 · 처음 열 때 목록 API 1회(파일 필터는 같은 결과로)·디바운스는 인자 없이 호출 1 — `AiChatSessionListLoadingTest`))
 
 (**보안 조치 S3 2차 22**(2026-12-18, `docs/security/S3_INPUT_VALIDATION.md` 7절 — 데이터 섬 `< > &` 이스케이프·왕복 동일 2 `JsonDataIslandTest`(+ `UiRefreshWiringTest`·`GcLogTemplateSmokeTest` 단언 갱신) · 코어 소스 보기 허용 루트 5 `CoreDumpSourceViewGuardTest`(#line 루트 밖 거부·링크 탈출·빈 루트·경계·설정 파싱, BACKEND_NOTES.md 함정 101) · AI 인사이트 조회·삭제 합성 키 400·힙 이름 통과 2 `AiInsightKeyGuardTest`(LLM_RAG.md 함정 110) · 인라인 onclick JS 문자열 재발 검사·정규식 자체 검증 2 `InlineHandlerStringGuardTest`(FRONTEND.md 함정 112) · 힙 삭제 MAT 산출물만 3 `HeapDeleteMatArtifactTest`(함정 113) · 업로드 파일명 제어문자 5 `UploadFilenameControlCharTest`(함정 114) · CSV 수식 중화 1 `CsvCodecTest` + 2 `CsvExportFormulaGuardTest`(함정 115).)
 

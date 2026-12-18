@@ -107,6 +107,12 @@ public class HeapDumpAnalyzerService {
     // 활성 메인 분석 MAT 프로세스 추적 (취소 시 자식 프로세스 강제 종료용)
     private final ConcurrentHashMap<String, Process> activeMatProcesses = new ConcurrentHashMap<>();
 
+    // 살아 있는 MAT 프로세스 전부(메인 분석 + 단독 쿼리) — 앱 종료 때 자식까지 정리한다(보안 조사 S4-006)
+    private final java.util.Set<Process> liveMatProcesses = ConcurrentHashMap.newKeySet();
+
+    /** MAT 가 끝난 뒤 출력 리더를 기다리는 상한. 끝난 MAT 는 곧 표준 출력을 닫으므로 이 시간은 고아가 파이프를 쥔 경우에만 쓰인다. */
+    static final long MAT_READER_DRAIN_MS = 30_000L;
+
     // 클라이언트 disconnect 로 전송 불가가 된 SSE emitter 집합.
     // 여기 담긴 emitter 로는 sendProgress 가 전송을 건너뛰되(로그 스팸 방지) 분석은 백그라운드로 계속한다.
     private final java.util.Set<SseEmitter> deadEmitters =
@@ -1679,6 +1685,14 @@ public class HeapDumpAnalyzerService {
     public void shutdown() {
         logger.info("[Shutdown] HeapDumpAnalyzerService shutting down — saved results: {}, terminating thread pool...",
                 resultCache.size());
+        // S4-006: 살아 있는 MAT 를 자식까지 먼저 정리한다 — 스레드 인터럽트로 finally 가 돌기 전에 JVM 이 끝나면
+        // MAT 본체(-Xmx2048m)가 고아로 남고, restart.sh 는 JAR 이름으로만 프로세스를 찾아 이것을 지우지 못한다.
+        for (Process p : new ArrayList<>(liveMatProcesses)) {
+            if (p.isAlive()) {
+                long kids = killMatProcessTree(p, "shutdown");
+                logger.warn("[Shutdown] 실행 중인 MAT 프로세스 트리 종료 (pid={}, 자식={}개)", safePid(p), kids);
+            }
+        }
         executor.shutdownNow();
         try {
             if (executor.awaitTermination(5, TimeUnit.SECONDS)) {
@@ -2887,27 +2901,42 @@ public class HeapDumpAnalyzerService {
         return cancelled;
     }
 
-    /** MAT 프로세스와 그 자식(java 등)을 모두 강제 종료. 반환: 종료 시도한 자식 수. */
-    private long killMatProcessTree(Process p, String ctx) {
-        if (p == null) return 0;
-        long descCount = 0;
-        try {
-            java.util.List<ProcessHandle> kids = p.descendants().collect(java.util.stream.Collectors.toList());
-            descCount = kids.size();
-            for (ProcessHandle h : kids) {
-                try { h.destroyForcibly(); }
-                catch (Exception e) { logger.warn("[Cancel] 자식 프로세스 종료 실패 (pid={}, {}): {}", h.pid(), ctx, msgOf(e)); }
-            }
-        } catch (Exception e) {
-            logger.warn("[Cancel] 프로세스 트리 열거 실패 ({}): {}", ctx, msgOf(e));  // 부모라도 종료 시도 계속
+    /**
+     * MAT 프로세스와 그 자식(java 등)을 모두 강제 종료. 반환: 종료 시도한 자식 수.
+     * {@code ParseHeapDump.sh} 는 MAT 를 exec 하지 않고 자식으로 띄우므로 {@code sh} 만 죽이면 MAT 본체가 고아로 남는다 —
+     * 시간 초과·취소·중단 모든 경로가 이것을 쓴다(보안 조사 S4-006).
+     */
+    private static long killMatProcessTree(Process p, String ctx) {
+        return com.heapdump.analyzer.util.ProcessTrees.destroyTree(p, logger, "mat:" + ctx);
+    }
+
+    /**
+     * MAT 종료와 출력 리더를 기다린다 (보안 조사 S4-006).
+     *
+     * <p>종전엔 {@code waitFor(제한)} 바로 뒤에 <b>시간 제한 없는 {@code reader.join()}</b> 이 있었다. 리더는 MAT 가 표준 출력을
+     * 닫을 때(=끝날 때)까지 읽으므로, 제한 시간이 지나도 join 에서 멈춰 아래의 강제 종료 줄에 가지 못했다 — 힙 분석 30분 제한이
+     * 아예 동작하지 않았고 그동안 MAT 슬롯을 쥐고 있었다. 지금은 시간이 넘으면 <b>먼저 트리를 죽이고</b> 리더를 상한까지만 기다린다.
+     * 정상 종료여도 리더는 {@code drainMs} 까지만 기다린다(고아가 파이프를 쥐고 있으면 끝나지 않는다).
+     *
+     * @return true = 제한 시간 안에 끝남, false = 시간 초과로 트리를 죽임
+     */
+    static boolean awaitMatProcess(Process process, Thread reader, long timeoutMs, long drainMs, String ctx)
+            throws InterruptedException {
+        boolean finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+        if (!finished) {
+            long kids = killMatProcessTree(process, ctx + "-timeout");
+            boolean dead = confirmProcessDead(process, 5);
+            logger.warn("[MAT] 제한 시간 초과 — 프로세스 트리 종료: {} (pid={}, 자식={}개, 종료확인={})",
+                    ctx, safePid(process), kids, dead);
         }
-        try { p.destroyForcibly(); }
-        catch (Exception e) { logger.error("[Cancel] 부모 프로세스 종료 실패 (pid={}, {}): {}", safePid(p), ctx, msgOf(e)); }
-        return descCount;
+        if (!com.heapdump.analyzer.util.ProcessTrees.joinQuietly(reader, drainMs)) {
+            logger.warn("[MAT] 출력 리더가 {}ms 안에 끝나지 않음 — 출력이 잘렸을 수 있다: {}", drainMs, ctx);
+        }
+        return finished;
     }
 
     /** 종료 후 실제로 죽었는지 확인 (bounded wait). 인터럽트 안전. true=종료 확인. */
-    private boolean confirmProcessDead(Process p, long waitSeconds) {
+    private static boolean confirmProcessDead(Process p, long waitSeconds) {
         if (p == null) return true;
         try { return p.waitFor(waitSeconds, TimeUnit.SECONDS); }
         catch (InterruptedException ie) { Thread.currentThread().interrupt(); return !p.isAlive(); }
@@ -3278,6 +3307,7 @@ public class HeapDumpAnalyzerService {
         long matSpawnStart = System.currentTimeMillis();
         try {
         process = pb.start();
+        liveMatProcesses.add(process);                // 앱 종료 때 정리 대상 (S4-006)
         activeMatProcesses.put(procKey, process);     // 취소 API가 참조할 수 있도록 등록
         final Process proc = process;                 // 람다 캡처용 effectively-final
         final int[] pct = {15};
@@ -3355,11 +3385,11 @@ public class HeapDumpAnalyzerService {
         readerThread.start();
 
         int matTimeout = config.getMatTimeoutMinutes();
-        boolean finished = process.waitFor(matTimeout, TimeUnit.MINUTES);
-        readerThread.join();
+        // S4-006: 시간 초과면 트리를 먼저 죽이고 리더는 상한까지만 기다린다(종전엔 무제한 join 이 제한을 무효로 만들었다)
+        boolean finished = awaitMatProcess(process, readerThread, TimeUnit.MINUTES.toMillis(matTimeout),
+                MAT_READER_DRAIN_MS, "mat-cli " + filename);
 
         if (!finished) {
-            process.destroyForcibly();
             logger.error("[MAT CLI] Process timed out after {} minutes for file: {}", matTimeout, filename);
             throw new RuntimeException("MAT CLI가 " + matTimeout + "분 제한 시간을 초과했습니다. "
                     + "힙 덤프 파일이 너무 크거나 시스템 메모리가 부족할 수 있습니다.");
@@ -3404,6 +3434,7 @@ public class HeapDumpAnalyzerService {
                 logger.error("[MAT CLI] 방어 종료 중 오류(무시하고 슬롯 반납): {} — {}", filename, msgOf(t));
             } finally {
                 activeMatProcesses.remove(procKey, process);
+                if (process != null) liveMatProcesses.remove(process);
                 matSlots.release();   // 슬롯 반납은 어떤 경우에도 보장 (누수 방지)
             }
         }
@@ -3455,6 +3486,7 @@ public class HeapDumpAnalyzerService {
         matSlots.acquire();
         try {
             process = pb.start();
+            liveMatProcesses.add(process);            // 앱 종료 때 정리 대상 (S4-006)
             final Process proc = process;             // reader 람다 캡처용 effectively-final
             StringBuilder output = new StringBuilder();
             Thread reader = new Thread(() -> {
@@ -3470,11 +3502,11 @@ public class HeapDumpAnalyzerService {
             reader.setDaemon(true);
             reader.start();
 
-            boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
-            reader.join(1000);
+            // S4-006: 시간 초과면 sh 만이 아니라 MAT 본체(자식)까지 죽인다
+            boolean finished = awaitMatProcess(process, reader, TimeUnit.SECONDS.toMillis(timeoutSeconds),
+                    1000L, "mat-lazy " + queryWithArgs);
 
             if (!finished) {
-                process.destroyForcibly();
                 throw new RuntimeException("MAT 쿼리 타임아웃 (" + timeoutSeconds + "s): " + queryWithArgs);
             }
             int exitCode = process.exitValue();
@@ -3493,6 +3525,7 @@ public class HeapDumpAnalyzerService {
             } catch (Throwable t) {
                 logger.error("[MAT Lazy] 방어 종료 중 오류(무시하고 슬롯 반납): {} — {}", queryWithArgs, msgOf(t));
             } finally {
+                if (process != null) liveMatProcesses.remove(process);
                 matSlots.release();
             }
         }

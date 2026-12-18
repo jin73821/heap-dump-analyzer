@@ -191,7 +191,7 @@
 - 조치 방향(안): 인라인 `onclick` 에 값을 넣지 말고 `data-*` 속성(escHtml) + `addEventListener`·`this.dataset` 으로 바꾼다. 비슷한 지점이 다시 생기지 않도록 FRONTEND.md 에 규약을 둔다.
 - 상태: **조치됨(2026-12-18)** — 6곳(`analyze.js` 3 · `leak-rules.html` 2 · `gc-log-index.js` 1)을 `data-*` + `this.dataset` 으로 바꿨다. 재발 방지 검사 `InlineHandlerStringGuardTest`, 규약 FRONTEND.md 함정 112. 7절
 
-### S3-007 [하] 이스케이프 누락 — 관리자·본인·외부 응답 출처 (4곳)
+### S3-007 [하·**조치됨** 2026-12-18] 이스케이프 누락 — 관리자·본인·외부 응답 출처 (4곳)
 | 위치 | 값 | 출처 | 비고 |
 |---|---|---|---|
 | `templates/llm-settings.html:820·824`(`:828` 함께) | 연결 시험 응답의 `model`·`error` | 외부 LLM 엔드포인트 응답(`LlmConfigService` 가 오류 본문을 그대로 붙임) | ADMIN 화면. 엔드포인트나 중간 경로를 장악해야 한다(`llm.ssl.verify=false` 면 중간자) |
@@ -199,7 +199,7 @@
 | `static/js/upload-queue.js:494` | 업로드 오류 문구 | 서버가 되돌린 **본인** 파일명 | 셀프. 공격자가 HTML 이름의 파일을 먼저 올려 두면 같은 이름을 올리는 사람의 409 문구에서 실행되지만(교차 검토), 피해자가 그 이름의 파일을 직접 골라야 한다 |
 
 - 조치 방향(안): `Common.escHtml` 로 감싼다. 심각도는 허용 값만 class 로 쓴다.
-- 상태: 미조치
+- 상태: **조치됨(2026-12-18)** — 네 곳 모두 이스케이프, 지연 시간은 `Number()`, 심각도는 허용 목록. 8절
 
 ### S3-008 [하·**조치됨** 2026-12-18] 힙 덤프 삭제가 이름 접두로 다른 파일까지 지운다
 - 기준: 행안부 1-3(자원 지정) · 데이터 무결성
@@ -212,7 +212,7 @@
 - 조치 방향(안): 지울 대상을 MAT 산출물 이름(`{base}.*.index`·`{base}.threads`)으로 좁힌다.
 - 상태: **조치됨(2026-12-18)** — 두 삭제 경로 모두 `FileManagementService.isMatArtifactOf`(MAT 산출물 이름만)로 좁혔다. 7절
 
-### S3-009 [하] 코어 실행 파일 덮어쓰기 · sysroot 번들 이름 선점 · staging 경로 충돌
+### S3-009 [하·**조치됨** 2026-12-18] 코어 실행 파일 덮어쓰기 · sysroot 번들 이름 선점 · staging 경로 충돌
 - 기준: 행안부 1-6
 - 위치와 내용
   - **덮어쓰기**: 실행 파일 업로드(`controller/CoreDumpApiController.java:93~98`)와 첨부(`:379~384`)는 원본 이름 그대로 `transferTo` 한다. 존재 검사도 로그도 없다.
@@ -226,7 +226,7 @@
   - **staging 충돌**: 임시 해제 경로 `sysroots/{f}.staging`(`CoreDumpSysrootService.java:253~254·307`, `:199~204`)이 이름이 `{f}.staging` 인 다른 코어의 번들 디렉토리와 같다.
 - 근거: 코드 확인 + **재현**(실제 클래스). `a.staging/usr/lib64/libvictim.so` 가 있는 상태에서 코어 `a` 에 번들을 올리자 `a.staging/` 가 통째로 지워졌다. 없는 코어 이름으로도 번들 디렉토리가 만들어졌다.
 - 조치 방향(안): 실행 파일·코어는 덮어쓰지 않는 이동(또는 같은 이름 409)으로 바꾼다. 번들 업로드는 코어 존재를 확인한다. staging 은 `tmp/` 아래 UUID 경로로 옮긴다.
-- 상태: 미조치
+- 상태: **조치됨(2026-12-18)** — 코어 같은 이름 409, 실행 파일은 '이 코어에만 연결된 것만 교체 · 같은 내용이면 재사용 · 그 밖 409', 남의 코어를 실행 파일로 연결 거부(첨부·Files 페어링 포함), 번들은 코어가 있을 때만, staging 은 `tmp/sysroot-staging-*`. 8절
 
 ### S3-010 [하·**조치됨** 2026-12-18] 업로드 파일명 제어문자로 감사 로그를 위조한다
 - 기준: 행안부 1-3 · 4절(로그) · CWE-117
@@ -263,7 +263,7 @@
 - 조치 방향(안): URL 이 저장값과 다르면 저장된 자격 증명을 쓰지 않는다. 폼에 새로 입력한 자격 증명만 쓴다.
 - 상태: 미조치 → S5 와 함께
 
-### S3-013 [하] MAT HTML 심층 방어 — 정제기가 `javascript:` 링크를 허용하고, MAT 원문을 같은 출처로 낸다 (S1-012 확정)
+### S3-013 [하·**조치됨** 2026-12-18] MAT HTML 심층 방어 — 정제기가 `javascript:` 링크를 허용하고, MAT 원문을 같은 출처로 낸다 (S1-012 확정)
 - 위치
   - `util/HtmlSanitizer.java:45` `allowUrlProtocols("http", "https", "javascript")`. 이 정제를 거친 MAT HTML 은 다음 세 곳으로 나간다.
     - `th:utext`(`templates/analyze.html:1506·1514`)
@@ -283,7 +283,7 @@
   - 정제기에서 `javascript` 프로토콜을 빼고, 깨진 링크는 `href` 를 지우는 방식으로 바꾼다.
   - `mat-page` 응답에 `Content-Security-Policy: sandbox allow-scripts`(또는 iframe `sandbox`)를 붙여 다른 출처로 격리한다.
   - `analyze.js:340` 폴백은 정제기를 거치거나 `textContent` 로 넣는다.
-- 상태: 미조치
+- 상태: **조치됨(2026-12-18)** — 정제기 `javascript` 제거 + http(s) 아닌 href 삭제, `mat-page` 응답에 해시 기반 CSP(iframe `sandbox` 는 클래스명 링크·세션 쿠키가 깨져 쓰지 않음), 폴백은 글자만. 8절
 
 ### S3-014 [하·**조치됨** 2026-12-18] 전송 이력 CSV 가 수식을 중화하지 않는다 — USER 가 정한 서버 이름이 엑셀 수식이 된다
 - 기준: 행안부 1-4(출력 인코딩) · CWE-1236 · OWASP 'CSV Injection'
@@ -471,5 +471,25 @@
 
 - 전체 `mvn test` **1657건 통과**(라이브 4건 skip, 새 22건).
 - **12-18 14:38 운영 반영**(사용자 지시 "2.7.15로 두고 재기동 및 전체 푸시, 커밋 진행하세요." — 재빌드 + `restart.sh`, 기동 17.1초, ERROR 없음). `application.properties` 는 `.gitignore` 대상이라 `coredump.source.allowed-roots` 줄은 저장소에 실리지 않는다 — 코드 기본값(`HeapDumpConfig.DEFAULT_CORE_SOURCE_ROOTS`)이 같다. 커밋 aaae055.
-- 남은 S3 미조치: S3-002(중) · S3-007 · S3-009 · S3-011 · S3-012 · S3-013 · S3-015, 정보 S3-016~019.
+- 남은 S3 미조치(7절 시점): S3-002(중) · S3-007 · S3-009 · S3-011 · S3-012 · S3-013 · S3-015, 정보 S3-016~019. → 8절에서 S3-007·009·013 조치.
 
+## 8. 3차 조치 (2026-12-18, 사용자 지시 "S3-007, S3-009, S3-013, S4-006 개선 진행하세요.")
+
+S4-006 은 `S4_PROCESS_REMOTE.md` 8절.
+
+| ID | 바꾼 것 | 파일 | 검증 |
+|---|---|---|---|
+| S3-007 | LLM 연결 시험 결과의 provider·model·error·예외 문구를 `Common.escHtml` 로 감싸고 지연 시간은 `Number()` 로만 넣는다. 최근 탐지 심각도는 허용 목록(`critical·high·medium·low`, `.dds-*` 클래스와 같음)이 아니면 `medium`. 업로드 대기열 상태 문구(서버가 되돌린 파일명이 든 오류 메시지)를 이스케이프한다 | `llm-settings.html` · `history.html` · `upload-queue.js`(캐시 키 `?v=2026-12-18`) | `EscapeGapGuardTest` 3 |
+| S3-009 ① 덮어쓰기 | 코어·실행 파일 업로드를 `tmp/upload-*.part` 로 받은 뒤 **같은 이름이 없을 때만** dumpfiles/ 로 옮긴다(`Files.move` 에 `REPLACE_EXISTING` 없음 — 동시 업로드 경합도 409). 같은 이름의 코어는 **409**(종전엔 WARN 로그만 남기고 덮어씀). 실행 파일은 `planExecPlacement` 로 정한다 — 없으면 새로 둔다 · **이 코어에만 연결된 실행 파일이면 내용 교체**(화면이 "새 업로드는 이름이 같아도 변경"으로 보내는 경로) · 같은 내용이면 기존 파일 재사용(같은 프로그램의 코어 여러 개) · 그 밖(남의 코어, 다른 코어가 쓰는 다른 내용)은 **409**. 실행 파일이 거부되면 코어도 저장하지 않는다. 실행 파일 이름 검사가 `try` 안에 있어 잘못된 이름이 500 으로 나가던 것도 400 으로 바로잡았다 | `CoreDumpApiController.upload`·`attachExec` · `CoreDumpAnalyzerService`(`newUploadTemp`·`moveIntoDumpFiles`·`planExecPlacement`·`applyExecPlacement`) | `CoreDumpUploadOverwriteGuardTest` 8 |
+| S3-009 ② 남의 코어 연결 | 서버에 있는 파일을 실행 파일로 고르는 경로(`execFilename`)와 Files 화면 페어링(`POST /api/files/{f}/pair`)이 **코어 자신(400)·다른 코어 덤프(409)** 를 거부한다(`checkExecTarget`). 코어 판정은 목록(`listExistingDumpFiles`)과 같은 기준 — `.exec` 도 아니고 어느 코어의 실행 파일로도 등록되지 않은 파일 | `CoreDumpAnalyzerService.isCoreDumpEntry`·`checkExecTarget` · `HeapFileApiController.pairCoreExec` | 같은 테스트(`attachExistingCoreRejected`) |
+| S3-009 ③ 번들 선점 | `POST /api/core-dump/{f}/libs` 는 그 코어 파일이 있을 때만 받는다(없으면 404, 번들 디렉토리를 만들지 않음) | `CoreDumpApiController.uploadLibBundle` | 같은 테스트(`libsForMissingCoreRejected`) |
+| S3-009 ④ staging | 번들 해제 임시 디렉토리를 `sysroots/{코어}.staging` 에서 `tmp/sysroot-staging-*`(무작위)로 옮겼다. 원격 수집의 교체는 `rename` 이 안 되면(다른 파일시스템) 파일 단위로 옮긴다 | `CoreDumpSysrootService.newStagingDir`·`collectFromOrigin`·`ingestUploads` | `CoreDumpSysrootUploadTest.stagingDoesNotCollideWithOtherCoreBundle` + 기존 정리 단언 갱신 |
+| S3-013 ① 정제기 | `allowUrlProtocols` 에서 `javascript` 를 뺐고, http(s) 가 아닌 링크(상대경로·`#`·남은 스킴)는 `javascript:void(0)` 대신 **href 를 지운다**(글자색은 `.mat-frame a` 가 준다). 정제 결과에 `javascript:` URL 이 남지 않는다 | `util/HtmlSanitizer` | `MatHtmlDefenseTest` 3(대소문자·앞 공백·엔티티·작은따옴표 표기, http 링크 유지, 스크립트·이벤트 속성 제거 회귀) |
+| S3-013 ② MAT 원문 CSP | `/report/{f}/mat-page/**` 응답에 `Content-Security-Policy` — `script-src 'self' 'unsafe-hashes'` + MAT 인라인 핸들러 두 해시, `object-src 'none'`·`base-uri 'none'`·`form-action 'none'`·`frame-ancestors 'self'`. MAT 산출물 전수(60 ZIP·1,363쪽)의 인라인 스크립트는 `onload="preparepage();"` 와 `onclick="hide(this, 'expN'); return false;"` 뿐이라, 후자를 `data-mat-exp="expN" onclick="hide(this, this.dataset.matExp); return false;"` 고정 문자열로 바꿔 해시 하나로 묶었다. `mat://` 링크는 `javascript:void(0)` 대신 href 를 떼고 `data-mat-link` 를 남긴다(상위 화면의 클래스명 링크 활성화가 이것을 찾고 `href="#"` 를 다시 준다 — 키보드 포커스 유지). **iframe `sandbox` 는 쓰지 않았다** — 불투명 출처가 되면 상위 화면이 iframe 문서에 들어가지 못해 클래스명 링크가 죽고, SameSite 세션 쿠키가 안 실려 MAT 의 `code.js`·이미지도 못 받는다 | `HeapReportApiController`(`MAT_PAGE_CSP`·`normalizeMatInlineHandlers`·`suppressMatProtocolLinks`) · `analyze.js`(`activateClassLinksInIframe`, 캐시 키 `?v=2026-12-18`) | `MatHtmlDefenseTest` 3 + **헤드리스 Chrome 실측**(아래) |
+| S3-013 ③ 스택 모달 폴백 | 프레임 파싱이 0건일 때 MAT 원문을 `innerHTML` 로 넣던 것을 `DOMParser` 로 글자만 꺼내 `<pre>` 의 `textContent` 로 넣는다(`_matHtmlToText`) | `analyze.js` | `MatHtmlDefenseTest.analyzeJsFallbackIsText` |
+
+- **헤드리스 Chrome 실측(S3-013 ②)** — 실제 MAT ZIP(`heapdump_gmadomain_2_Leak_Suspects.zip`)을 앱의 실제 변환 메서드(target/classes, 리플렉션)로 풀고, 실제 CSP 문자열을 헤더로 내려 주는 소형 서버 + `analyze.js` 에서 꺼낸 실제 `activateClassLinksInIframe` 로 확인했다. CSP 적용: 본문 onload 실행(`#header[role=navigation]`), 펼치기 클릭 `block→none`, CSS·이미지 정상, 클래스명 링크 17개 활성화·클릭 시 상위 `showComponentDetail` 호출, **정상 MAT 페이지에서 CSP 위반 0건**. 이스케이프 실패를 흉내 내 심은 `<img onerror>`·`<script>`·`javascript:` 링크 3종은 **모두 차단**(위반 3건). 대조군(CSP 없음)에서는 3종 모두 실행됐다.
+- **수정 전 코드 대조** — 새 테스트를 수정 전 커밋(HEAD) 작업 트리에 넣어 돌렸다: 15건 실패(옛 정제기 출력 `javascript:alert%281%29`, 같은 이름 코어·남의 코어 실행 파일 업로드 200, 없는 코어 번들 통과, staging 충돌로 다른 코어 번들 삭제, 네 곳 이스케이프 누락 등). 수정 후 전부 통과.
+- 전체 `mvn test` **1691건 통과**(라이브 4건 skip, 새 26건 — S4-006 7건 포함). **v2.7.16 으로 12-18 18:01 운영 반영.**
+- 남은 S3 미조치: S3-002(중) · S3-011 · S3-012 · S3-015, 정보 S3-016~019.
+- 남은 확인: `'unsafe-hashes'` 를 모르는 오래된 브라우저(Firefox 105 미만·Safari 15.4 미만)에서는 MAT 원문 탭의 펼치기·트리 그리기만 멈춘다(내용은 보인다). 이 서버 코어 결과 중 같은 내용의 실행 파일을 공유하는 코어가 있으면, 한쪽 코어를 지울 때 실행 파일이 함께 지워지는 기존 동작(`deleteDump`)은 그대로다(S1-006 과 함께 볼 것).

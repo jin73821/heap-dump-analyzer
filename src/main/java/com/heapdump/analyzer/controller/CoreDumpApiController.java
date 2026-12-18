@@ -74,33 +74,56 @@ public class CoreDumpApiController {
                     "message", e.getMessage()));
         }
 
-        try {
-            File dumpFilesDir = analyzerService.dumpFilesDir();
-            dumpFilesDir.mkdirs();
-
-            // 코어 파일 저장
-            File dest = new File(dumpFilesDir, safe);
-            // 코어 업로드는 동일 이름 검사가 없어 transferTo 가 기존 파일을 덮어쓴다 — 최소한 흔적은 남긴다
-            if (dest.exists()) {
-                logger.warn("[CoreDump] 동일 이름 코어 파일 덮어씀: {} (기존 {} → 신규 {}) by {}",
-                        safe, FormatUtils.formatBytes(dest.length()), FormatUtils.formatBytes(coreFile.getSize()), who);
+        // 실행 파일 이름은 저장 전에 검사한다 — 종전엔 try 안에서 검사해 잘못된 이름이 500 으로 나갔다
+        boolean hasExec = execFile != null && !execFile.isEmpty();
+        String safeExec = null;
+        if (hasExec) {
+            String origExec = execFile.getOriginalFilename();
+            try {
+                safeExec = (origExec != null && !origExec.isBlank())
+                        ? analyzerService.validateCoreDumpFilename(origExec)
+                        : safe + ".exec";
+                if (safeExec.equals(safe))
+                    throw new IllegalArgumentException("실행 파일 이름이 코어 덤프 이름과 같습니다: " + safeExec);
+            } catch (IllegalArgumentException e) {
+                logger.warn("[CoreDump] action=upload result=REJECTED filename={} reason='{}' by={}",
+                        safe, e.getMessage(), who);
+                return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
             }
-            coreFile.transferTo(dest);
+        }
+
+        // S3-009: 같은 이름의 코어는 덮어쓰지 않는다(종전엔 경고 로그만 남기고 덮어써 옛 DB 행·분석 결과가 새 파일에 붙어 보였다)
+        if (new File(analyzerService.dumpFilesDir(), safe).exists()) {
+            logger.warn("[CoreDump] action=upload result=DUPLICATE_NAME filename={} by={}", safe, who);
+            return duplicateCore(safe);
+        }
+
+        File coreTemp = null;
+        File execTemp = null;
+        try {
+            // tmp/ 에 받은 뒤 같은 이름이 없을 때만 옮긴다 — 동시에 같은 이름을 올려도 먼저 옮긴 쪽만 남는다
+            coreTemp = analyzerService.newUploadTemp("core");
+            coreFile.transferTo(coreTemp);
+            CoreDumpAnalyzerService.ExecPlacement plan = null;
+            if (hasExec) {
+                execTemp = analyzerService.newUploadTemp("exec");
+                execFile.transferTo(execTemp);
+                plan = analyzerService.planExecPlacement(safe, safeExec, execTemp);
+            }
+            analyzerService.moveIntoDumpFiles(coreTemp, safe);
+            coreTemp = null;
+            File dest = new File(analyzerService.dumpFilesDir(), safe);
             logger.info("[CoreDump] 코어 파일 업로드: {} ({} bytes) by {}", safe, dest.length(), who);
 
             // 실행 파일 저장 (선택) — 원본 파일명 유지 + 페어링 등록
             String executableName = null;
-            if (execFile != null && !execFile.isEmpty()) {
-                String origExec = execFile.getOriginalFilename();
-                String safeExec = (origExec != null && !origExec.isBlank())
-                        ? analyzerService.validateCoreDumpFilename(origExec)
-                        : safe + ".exec";
-                File execDest = new File(dumpFilesDir, safeExec);
-                execFile.transferTo(execDest);
+            if (hasExec) {
+                analyzerService.applyExecPlacement(plan, execTemp, safeExec);
+                execTemp = null;
                 analyzerService.saveExecPairing(safe, safeExec);
                 executableName = safeExec;
-                logger.info("[CoreDump] 실행 파일 업로드: {} ({} bytes) by {}",
-                        executableName, execDest.length(), who);
+                logger.info("[CoreDump] 실행 파일 업로드: {} ({} bytes, {}) by {}", executableName,
+                        new File(analyzerService.dumpFilesDir(), safeExec).length(), plan, who);
             }
 
             Map<String, Object> response = new LinkedHashMap<>();
@@ -109,6 +132,14 @@ public class CoreDumpApiController {
             response.put("executableName", executableName);
             return ResponseEntity.ok(response);
 
+        } catch (IllegalStateException e) {
+            // 같은 이름 경합 또는 실행 파일 이름 충돌 — 아무것도 덮어쓰지 않았다
+            logger.warn("[CoreDump] action=upload result=CONFLICT filename={} exec={} reason='{}' by={}",
+                    safe, safeExec, e.getMessage(), who);
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("status", "error",
+                    "code", "DUPLICATE_NAME", "message", e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
         } catch (java.io.IOException e) {
             logger.error("[CoreDump] 업로드 I/O 실패: filename='{}', by={}, reason={}",
                     safe, who, e.getMessage(), e);
@@ -118,6 +149,24 @@ public class CoreDumpApiController {
             logger.error("[CoreDump] 업로드 실패: filename='{}', by={}", safe, who, e);
             return ResponseEntity.internalServerError().body(Map.of("status", "error",
                     "message", "업로드 중 오류가 발생했습니다: " + e.getMessage()));
+        } finally {
+            deleteTemp(coreTemp);
+            deleteTemp(execTemp);
+        }
+    }
+
+    private static ResponseEntity<Map<String, Object>> duplicateCore(String safe) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("status", "error", "code", "DUPLICATE_NAME",
+                "message", "같은 이름의 코어 덤프 파일이 이미 있습니다: " + safe
+                        + " — 파일 이름을 바꾸거나 기존 파일을 지운 뒤 올려 주세요."));
+    }
+
+    private static void deleteTemp(File f) {
+        if (f == null) return;
+        try {
+            java.nio.file.Files.deleteIfExists(f.toPath());
+        } catch (java.io.IOException e) {
+            logger.warn("[CoreDump] 업로드 임시 파일 삭제 실패: {} — {}", f.getAbsolutePath(), e.getMessage());
         }
     }
 
@@ -374,34 +423,48 @@ public class CoreDumpApiController {
                     "message", "코어 파일을 찾을 수 없습니다: " + safe));
         }
 
+        File execTemp = null;
+        String safeExec = null;
         try {
-            String safeExec;
             if (hasUpload) {
                 String origExec = execFile.getOriginalFilename();
                 safeExec = (origExec != null && !origExec.isBlank())
                         ? analyzerService.validateCoreDumpFilename(origExec)
                         : safe + ".exec";
-                File execDest = new File(analyzerService.dumpFilesDir(), safeExec);
-                execFile.transferTo(execDest);
-                logger.info("[CoreDump] 실행 파일 업로드(첨부): {} ({} bytes) by {}",
-                        safeExec, execDest.length(), who);
+                // S3-009: 받은 파일은 tmp/ 에 두고, 덮어써도 되는 경우(이 코어에만 연결된 실행 파일)에만 바꾼다
+                execTemp = analyzerService.newUploadTemp("exec");
+                execFile.transferTo(execTemp);
+                CoreDumpAnalyzerService.ExecPlacement plan = analyzerService.planExecPlacement(safe, safeExec, execTemp);
+                analyzerService.applyExecPlacement(plan, execTemp, safeExec);
+                execTemp = null;
+                logger.info("[CoreDump] 실행 파일 업로드(첨부): {} ({} bytes, {}) by {}",
+                        safeExec, new File(analyzerService.dumpFilesDir(), safeExec).length(), plan, who);
             } else {
                 safeExec = analyzerService.validateCoreDumpFilename(execFilename);
                 if (!new File(analyzerService.dumpFilesDir(), safeExec).isFile()) {
                     return ResponseEntity.badRequest().body(Map.of("status", "error",
                             "message", "서버에 실행 파일이 없습니다: " + safeExec));
                 }
+                // S3-009: 다른 코어 덤프를 실행 파일로 연결하면 그 코어가 목록에서 숨겨지고 이 코어와 함께 지워진다
+                analyzerService.checkExecTarget(safe, safeExec);
             }
             analyzerService.saveExecPairing(safe, safeExec);
             logger.info("[CoreDump] action=attach-exec, filename={}, exec={}, by={}", safe, safeExec, who);
             return ResponseEntity.ok(Map.of("status", "ok", "filename", safe, "executableName", safeExec));
 
+        } catch (IllegalStateException e) {
+            logger.warn("[CoreDump] action=attach-exec result=CONFLICT filename={} exec={} reason='{}' by={}",
+                    safe, safeExec, e.getMessage(), who);
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("status", "error",
+                    "code", "DUPLICATE_NAME", "message", e.getMessage()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
         } catch (Exception e) {
             logger.error("[CoreDump] exec 첨부 실패: filename={}, by={}", safe, who, e);
             return ResponseEntity.internalServerError().body(Map.of("status", "error",
                     "message", "실행 파일 연결 중 오류가 발생했습니다: " + e.getMessage()));
+        } finally {
+            deleteTemp(execTemp);
         }
     }
 
@@ -514,6 +577,12 @@ public class CoreDumpApiController {
             safe = analyzerService.validateCoreDumpFilename(filename);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
+        }
+        // S3-009: 없는 코어 이름으로 번들을 먼저 쌓아 두면 나중에 그 이름으로 올라오는 남의 코어의 set sysroot 에 쓰였다
+        if (!new File(analyzerService.dumpFilesDir(), safe).isFile()) {
+            logger.warn("[CoreDump] action=upload-libs result=NO_CORE filename={} by={}", safe, who);
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("status", "error",
+                    "message", "코어 덤프 파일을 찾을 수 없습니다: " + safe));
         }
         List<MultipartFile> uploads = bundleFile == null ? List.of()
                 : Arrays.stream(bundleFile).filter(f -> f != null && !f.isEmpty()).toList();

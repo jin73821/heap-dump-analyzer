@@ -338,6 +338,8 @@ public class HeapFileApiController {
                 resp.put("action", "unpaired");
             } else {
                 execFilename = FilenameValidator.validateSafe(execFilename.trim());
+                // S3-009: 코어 자신·다른 코어 덤프를 실행 파일로 연결하지 못하게 한다(그 코어가 목록에서 숨겨지고 함께 지워진다)
+                coreDumpService.checkExecTarget(filename, execFilename);
                 analyzerService.saveCoreExecPairing(filename, execFilename);
                 logger.info("[FilePair] action=pair core={} exec={} by={}", filename, execFilename, who);
                 // 코어파일이 코어덤프 디렉터리에 있고, 실행파일이 힙덤프 디렉터리에만 있으면 복사
@@ -347,6 +349,12 @@ public class HeapFileApiController {
                 resp.put("execFilename", execFilename);
             }
             return ResponseEntity.ok(resp);
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            logger.warn("[FilePair] action=pair result=REJECTED core={} exec={} reason='{}' by={}",
+                    filename, execFilename, e.getMessage(), who);
+            resp.put("status", "error");
+            resp.put("message", e.getMessage());
+            return ResponseEntity.status(e instanceof IllegalStateException ? 409 : 400).body(resp);
         } catch (IOException e) {
             logger.error("[FilePair] Failed for '{}' by={}: {}", filename, AuthUtil.who(authentication), e.getMessage());
             resp.put("status", "error");

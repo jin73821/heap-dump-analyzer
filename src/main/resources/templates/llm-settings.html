@@ -816,16 +816,18 @@ function testLlmConnection(btn) {
     };
     Common.fetchJSON('/api/llm/test-connection', {method:'POST'})
         .then(function(d){
+            // 보안 조치 S3-007: model·error 는 외부 LLM 엔드포인트 응답에서 온다 — 반드시 이스케이프한다
+            var esc = Common.escHtml;
             if (d.success) {
                 resEl.innerHTML = '<span style="color:#065F46;font-weight:600">&#10003; Connected</span>'
-                    + ' — Provider: ' + d.provider + ', Model: ' + (d.model||'-')
-                    + ', Latency: ' + (d.latencyMs||0) + 'ms';
+                    + ' — Provider: ' + esc(d.provider || '-') + ', Model: ' + esc(d.model || '-')
+                    + ', Latency: ' + (Number(d.latencyMs) || 0) + 'ms';
             } else {
                 resEl.innerHTML = '<span style="color:#DC2626;font-weight:600">&#10007; Failed</span>'
-                    + ' — ' + (d.error||'Unknown error');
+                    + ' — ' + esc(d.error || 'Unknown error');
             }
         })
-        .catch(function(e){ resEl.innerHTML = '<span style="color:#DC2626">Error: ' + e.message + '</span>'; })
+        .catch(function(e){ resEl.innerHTML = '<span style="color:#DC2626">Error: ' + Common.escHtml(e.message) + '</span>'; })
         .then(restore, restore);
 }
 

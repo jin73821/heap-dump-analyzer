@@ -486,7 +486,7 @@
             html += '<div class="uq-item" id="uqi' + i + '">'
                 + '<span class="uq-icon">' + icon + '</span>'
                 + '<span class="uq-name" title="' + escapeHtml(q.uploadName) + '">' + escapeHtml(q.uploadName) + typeBadge + ' <span style="color:#9CA3AF;font-size:13px">' + fmtB(q.file.size) + '</span></span>'
-                + '<span class="uq-status ' + cls + '">' + label + '</span></div>';
+                + '<span class="uq-status ' + cls + '">' + escapeHtml(label) + '</span></div>';   // S3-007: 오류 문구에 서버가 되돌린 파일명이 들어 있다
             if (q.status === 'uploading') {
                 html += '<div class="uq-bar-bg"><div class="uq-bar" id="uqbar' + i + '" style="width:' + (q._pct || 0) + '%"></div></div>';
             }

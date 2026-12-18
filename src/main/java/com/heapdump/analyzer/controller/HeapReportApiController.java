@@ -338,13 +338,52 @@ public class HeapReportApiController {
         if (MediaType.TEXT_HTML.isCompatibleWith(contentType)) {
             String html = new String(content, StandardCharsets.UTF_8);
             html = suppressMatProtocolLinks(html);
+            html = normalizeMatInlineHandlers(html);
             content = html.getBytes(StandardCharsets.UTF_8);
         }
 
         return ResponseEntity.ok()
                 .contentType(contentType)
                 .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS))
+                .header("Content-Security-Policy", MAT_PAGE_CSP)   // S3-013 — 아래 MAT_PAGE_CSP 설명
                 .body(content);
+    }
+
+    // ── MAT 원문 페이지 CSP (보안 조치 S3-013, 2026-12-18) ─────────────────────
+    //
+    // /report/{f}/mat-page/** 는 MAT ZIP 안의 HTML 을 정제 없이 같은 출처로 낸다(iframe 4개 + 스택 모달). 방어가 'MAT 가 덤프에서 온
+    // 글자를 이스케이프한다' 한 겹뿐이라 MAT 결함이나 판본 변경이 그대로 저장형 XSS 가 된다(지금은 실측상 경로 없음).
+    // iframe sandbox 는 쓰지 않는다 — 상위 화면이 iframe 문서에 직접 들어가 클래스명 링크를 살리고(activateClassLinksInIframe),
+    // 불투명 출처가 되면 SameSite 세션 쿠키가 안 실려 MAT 의 code.js·이미지도 못 받는다.
+    // 대신 스크립트를 '같은 출처 파일(code.js) + MAT 인라인 핸들러 두 종류'로만 묶는다. MAT 산출물 전수(60개 ZIP, 1,363쪽)에서
+    // 인라인 스크립트는 onload="preparepage();" 와 onclick="hide(this, 'expN'); return false;" 뿐이었다. 후자는 N 이 달라 해시로
+    // 묶을 수 없으므로 고정 문자열 + data-mat-exp 로 바꾼다. 'unsafe-hashes' 가 없는 오래된 브라우저에서는 MAT 의 펼치기만 멈춘다.
+
+    /** MAT 본문 onload — 그대로 둔다. */
+    static final String MAT_ONLOAD = "preparepage();";
+    /** MAT 펼치기 onclick 을 바꾼 고정 문자열 — 대상 id 는 data-mat-exp 에 둔다. */
+    static final String MAT_ONCLICK = "hide(this, this.dataset.matExp); return false;";
+    private static final java.util.regex.Pattern MAT_HIDE_ONCLICK = java.util.regex.Pattern.compile(
+            "onclick=\"hide\\(this, '([A-Za-z0-9_-]{1,64})'\\); return false;\"");
+
+    static final String MAT_PAGE_CSP = "default-src 'self'; "
+            + "script-src 'self' 'unsafe-hashes' " + cspHash(MAT_ONLOAD) + " " + cspHash(MAT_ONCLICK) + "; "
+            + "style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+            + "form-action 'none'; frame-ancestors 'self'";
+
+    static String cspHash(String inlineScript) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(inlineScript.getBytes(StandardCharsets.UTF_8));
+            return "'sha256-" + java.util.Base64.getEncoder().encodeToString(d) + "'";
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 없음", e);   // 모든 JDK 에 있다
+        }
+    }
+
+    /** MAT 의 {@code onclick="hide(this, 'expN'); return false;"} 를 CSP 해시 하나로 묶을 수 있는 고정 문자열로 바꾼다. */
+    static String normalizeMatInlineHandlers(String html) {
+        return MAT_HIDE_ONCLICK.matcher(html).replaceAll("data-mat-exp=\"$1\" onclick=\"" + MAT_ONCLICK + "\"");
     }
 
     // ── 내부 헬퍼 ────────────────────────────────────────────────
@@ -390,10 +429,14 @@ public class HeapReportApiController {
         return MediaType.APPLICATION_OCTET_STREAM;
     }
 
-    private String suppressMatProtocolLinks(String html) {
+    /**
+     * MAT 데스크톱 전용 {@code mat://} 링크는 href 를 떼고 표시만 남긴다. 클래스명 링크는 상위 화면이 {@code data-mat-link} 로 찾아 살린다.
+     * 보안 조치 S3-013: 종전엔 {@code href="javascript:void(0)"} 로 바꿨다 — 위 CSP 는 javascript: URL 을 막으므로 쓰지 않는다.
+     */
+    static String suppressMatProtocolLinks(String html) {
         return html.replaceAll(
                 "href\\s*=\\s*\"mat://[^\"]*\"",
-                "href=\"javascript:void(0)\" title=\"MAT desktop 전용 링크\" "
+                "data-mat-link=\"1\" title=\"MAT desktop 전용 링크\" "
                         + "style=\"opacity:0.4;cursor:not-allowed\"");
     }
 

@@ -224,7 +224,7 @@ class FilesTemplateSmokeTest {
     }
 
     @Test
-    @DisplayName("files: 끝까지 렌더되고 목록 로딩 스피너가 별도 tbody 로 들어간다")
+    @DisplayName("files: 끝까지 렌더되고 목록 로딩 스피너는 표 밖 블록이다")
     void filesRendersWithLoadingSpinner() {
         String h = render("files", emptyModel());
 
@@ -232,18 +232,45 @@ class FilesTemplateSmokeTest {
         assertFalse(h.contains("[["), "인라인 표현식으로 해석될 '[[' 가 남아 있다");
 
         // 스피너 자체
-        assertTrue(h.contains("id=\"fileLoadingBody\""), "로딩 tbody 부재");
+        assertTrue(h.contains("<div id=\"fileLoading\">"), "로딩 블록 부재");
         assertTrue(h.contains("class=\"tb-spinner\""), "스피너 엘리먼트 부재");
         assertTrue(h.contains("파일 목록을 불러오는 중"), "로딩 문구 부재");
         assertTrue(h.contains("@keyframes tb-spin"), "스피너 회전 애니메이션 부재 — common.css 에는 없다");
 
-        // ⚠ 별도 tbody 계약: 로딩 행이 #fileTableBody 앞에서 닫혀야 한다.
-        int loadOpen  = h.indexOf("id=\"fileLoadingBody\"");
-        int loadClose = h.indexOf("</tbody>", loadOpen);
-        int gridOpen  = h.indexOf("id=\"fileTableBody\"");
-        assertTrue(loadOpen > 0 && gridOpen > 0, "두 tbody 가 모두 있어야 한다");
-        assertTrue(loadClose > 0 && loadClose < gridOpen,
-                "로딩 행이 #fileTableBody 안에 있다 — initRows 가 데이터 행으로 주워 담는다");
+        // ⚠ 표 밖 계약(2026-12-18): 표 안 colspan 로딩 행은 숨은 선택 열 때문에 머리글보다 칸이 많아 빈 열을 만들었고,
+        //    파일명 열이 그 빈 열과 폭을 반씩 나눠 행이 나타나는 순간 오른쪽 열이 전부 옮겨 갔다(새로고침 깜빡임).
+        int tableClose = h.indexOf("</table>", h.indexOf("id=\"filesTable\""));
+        int loading    = h.indexOf("<div id=\"fileLoading\">");
+        assertTrue(tableClose > 0 && loading > tableClose, "로딩 스피너가 표 안에 있다 — 빈 열이 생겨 열 위치가 흔들린다");
+        String table = h.substring(h.indexOf("id=\"filesTable\""), tableClose);
+        assertFalse(table.contains("colspan="), "표 안에 colspan 행이 생겼다 — 보이는 열 수(7~9)와 어긋나면 빈 열이 생긴다");
+        assertFalse(h.contains("fileLoadingBody"), "옛 로딩 tbody 가 남아 있다");
+        // 행이 나타나며 세로 스크롤바가 생겨도 열·상단바가 옮겨 가지 않게 스크롤바를 처음부터 둔다
+        // (scrollbar-gutter 는 position:fixed 상단바에 적용되지 않아 오른쪽 버튼이 여전히 움직였다)
+        assertTrue(h.contains("html { overflow-y: scroll; }"), "세로 스크롤바 고정이 빠졌다 — 행 표시 순간 열·상단바가 15~17px 옮겨 간다");
+    }
+
+    @Test
+    @DisplayName("files: 저장된 탭이 AI 열을 숨기는 탭이면 첫 페인트 전에 숨기고, initRows 가 표 클래스로 넘겨받은 뒤 지운다")
+    void savedTabHidesAiColumnBeforeFirstPaint() {
+        String h = render("files", emptyModel());
+
+        int head = h.indexOf("</head>");
+        int pre  = h.indexOf("document.documentElement.classList.add('files-hide-ai')");
+        assertTrue(pre > 0 && pre < head, "첫 페인트 전(<head>)에 AI 열 숨김 표시를 붙여야 한다");
+        String preScript = h.substring(h.lastIndexOf("<script>", pre), pre);
+        assertTrue(preScript.contains("localStorage.getItem('filesActiveTab')")
+                && preScript.contains("t === 'others' || t === 'gclog' || t === 'threaddump'"),
+                "숨김 판정이 탭 클릭·initRows 의 hide-ai-col 조건과 같아야 한다");
+        assertTrue(h.contains("html.files-hide-ai .ftable th.col-ai,") && h.contains("html.files-hide-ai .ftable td.col-ai { display: none; }"),
+                "html.files-hide-ai 가 AI 열을 숨기는 규칙 부재");
+
+        // initRows: 표에 hide-ai-col 을 붙인 뒤에 지워야 한다(남으면 'All' 탭에서도 AI 열이 안 나온다)
+        int init = h.indexOf("function initRows()");
+        int add  = h.indexOf("table.classList.add('hide-ai-col')", init);
+        int rm   = h.indexOf("document.documentElement.classList.remove('files-hide-ai')", init);
+        int grid = h.indexOf("_grid.init(_grid.allRows)", init);
+        assertTrue(init > 0 && add > init && rm > add && rm < grid, "initRows 가 표 클래스로 넘겨받은 직후 지워야 한다");
     }
 
     @Test
@@ -256,7 +283,7 @@ class FilesTemplateSmokeTest {
         String body = h.substring(cb, Math.min(h.length(), cb + 400));
 
         assertTrue(body.contains("classList.remove('tb-loading')"), "행 표시 해제가 사라졌다");
-        assertTrue(body.contains("fileLoadingBody"),
+        assertTrue(body.contains("getElementById('fileLoading')"),
                 "스피너 해제가 onRenderStart 밖으로 나갔다 — 두 신호가 갈리면 스피너가 영원히 남는다");
 
         // 행을 숨기는 규칙은 그대로 살아 있어야 한다(초기 flash 방지).

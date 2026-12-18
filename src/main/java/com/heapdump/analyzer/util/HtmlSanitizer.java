@@ -40,9 +40,11 @@ public final class HtmlSanitizer {
             // 리스트
             .allowElements("ul", "ol", "li", "dl", "dt", "dd")
             // 링크 (href는 안전한 프로토콜만)
+            // 보안 조치 S3-013(2026-12-18): "javascript" 를 뺐다. 종전엔 허용해 MAT HTML 의 javascript: 링크가 그대로 남았다
+            // (정제기 실측: href="javascript:alert(1)" → javascript:alert%281%29, 브라우저는 이것도 실행한다).
             .allowElements("a")
             .allowAttributes("href").onElements("a")
-            .allowUrlProtocols("http", "https", "javascript")
+            .allowUrlProtocols("http", "https")
             .requireRelNofollowOnLinks()
             // 공통 속성
             .allowAttributes("class", "id", "title").globally()
@@ -68,7 +70,7 @@ public final class HtmlSanitizer {
         // 2) OWASP whitelist 새니타이즈
         html = POLICY.sanitize(html);
 
-        // 3) 깨진 href 정리 (MAT 내부 링크 → javascript:void(0))
+        // 3) 깨진 href 정리 (MAT 내부 링크 → href 제거)
         html = fixBrokenHrefs(html);
 
         return html.trim();
@@ -89,16 +91,16 @@ public final class HtmlSanitizer {
     }
 
     /**
-     * MAT 내부 링크(상대경로, mat:// 등)를 javascript:void(0)으로 치환합니다.
+     * http(s) 가 아닌 링크(MAT 내부 상대경로·{@code #}·남은 스킴)의 {@code href} 를 지운다.
+     *
+     * <p>보안 조치 S3-013(2026-12-18): 종전엔 이런 링크를 {@code javascript:void(0)} 으로 바꾸면서 이미 {@code javascript:} 로
+     * 시작하는 href 는 건드리지 않았다(정규식의 예외). 지금은 http(s) 가 아니면 모두 지운다 — 앱 화면 안에서 눌러도 갈 곳이 없는
+     * 링크이고, 글자색은 {@code .mat-frame a} 규칙이 그대로 준다. 정제 결과에 {@code javascript:} URL 은 하나도 남지 않는다.
      */
-    private static final Pattern HREF_BROKEN = Pattern.compile(
-            "(?i)href\\s*=\\s*\"(?!https?://|javascript:|#\")[^\"]*\"");
-    private static final Pattern HREF_HASH = Pattern.compile(
-            "(?i)href\\s*=\\s*['\"]#['\"]");
+    private static final Pattern HREF_NOT_HTTP = Pattern.compile(
+            "(?i)\\s+href\\s*=\\s*(?:\"(?!\\s*https?://)[^\"]*\"|'(?!\\s*https?://)[^']*')");
 
     static String fixBrokenHrefs(String html) {
-        html = HREF_BROKEN.matcher(html).replaceAll("href=\"javascript:void(0)\"");
-        html = HREF_HASH.matcher(html).replaceAll("href=\"javascript:void(0)\"");
-        return html;
+        return HREF_NOT_HTTP.matcher(html).replaceAll("");
     }
 }

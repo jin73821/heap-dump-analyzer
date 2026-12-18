@@ -1,5 +1,115 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2026-12-18] v2.7.16 — 보안 조치 S3-007 · S3-009 · S3-013 · S4-006 (함정 117·118·119)
+
+**요청:** "S3-007, S3-009, S3-013, S4-006 개선 진행하세요"
+
+**버전:** **2.7.16**(사용자 지시 "2.7.16으로 빌드해서 재기동하세요." — `pom.xml`·`fragments/banner.html`·`index.html`·`progress.html`·CLAUDE.md 실행 예) · `mvn test` **1691건 통과**(새 26건, 라이브 4건 skip) · **운영 반영 12-18 18:01**(`mvn clean package` + `restart.sh`, 기동 19.5초, ERROR 없음 — WARN 8 은 기존 dominator_tree ZIP 없음. 비인증 확인: `/login` 200 · API 401 · mat-page 302 → 로그인 · 새 analyze.js·upload-queue.js 서빙).
+
+### S4-006 시간 초과가 자식 프로세스까지 닿게 (BACKEND_NOTES 함정 117)
+- 새 `util/ProcessTrees` — `destroyTree`(부모가 살아 있을 때 자손을 모아 먼저 강제 종료, 두 번 훑음) · `awaitExit` · `joinQuietly`.
+- `HeapDumpAnalyzerService` — `awaitMatProcess`: 제한을 넘기면 트리부터 죽이고 리더는 상한(분석 30초·단독 쿼리 1초)까지만 기다린다. 종전엔 `waitFor(30분)` 뒤의 무제한 `readerThread.join()` 때문에 30분 제한이 동작하지 않았고, 강제 종료도 `sh` 만 죽여 MAT 본체가 남았다. 살아 있는 MAT 는 `@PreDestroy` 에서 정리.
+- `RemoteDumpService` — `executeCommand`·`executeCommandWithProgress` 가 시간 초과·예외 때 `runuser/bash` 아래 ssh·scp 까지 죽인다(`finally`). 리더는 데몬. ssh·scp 공통 옵션에 `ServerAliveInterval=15`·`ServerAliveCountMax=4`. 종료 시 `@PreDestroy` 정리.
+- `CoreDumpAnalyzerService` gdb 시간 초과도 같은 도구.
+
+### S3-009 코어·실행 파일 덮어쓰기 · 번들 선점 · staging 충돌 (함정 118)
+- 코어·실행 파일 업로드는 `tmp/upload-*.part` 로 받아 같은 이름이 없을 때만 dumpfiles/ 로 옮긴다. 같은 이름 코어 **409 `DUPLICATE_NAME`**(종전엔 WARN 로그만 남기고 덮어씀).
+- 실행 파일은 `planExecPlacement` — 없음 → 새로 · 이 코어에만 연결 → 교체 · 같은 내용 → 재사용 · 그 밖 → 409. 실행 파일이 거부되면 코어도 저장하지 않는다. 실행 파일 이름 오류가 500 으로 나가던 것도 400 으로.
+- 남의 코어를 실행 파일로 연결 거부(`checkExecTarget`) — 코어 상세 첨부의 서버 파일 선택과 Files 화면 페어링(`/api/files/{f}/pair`) 둘 다.
+- 라이브러리 번들 업로드는 코어가 있을 때만(없으면 404). 번들 해제 staging 은 `tmp/sysroot-staging-*`(종전 `sysroots/{코어}.staging` 은 이름이 `….staging` 인 다른 코어의 번들을 지웠다).
+- 파일: `CoreDumpApiController` · `HeapFileApiController` · `CoreDumpAnalyzerService` · `CoreDumpSysrootService`.
+
+### S3-013 MAT HTML 심층 방어 (FRONTEND 함정 119)
+- `HtmlSanitizer` — `javascript` 프로토콜 허용 제거, http(s) 가 아닌 href 는 지운다(종전 `javascript:void(0)` 로 바꿈).
+- `HeapReportApiController` — `/report/{f}/mat-page/**` 응답에 해시 기반 `Content-Security-Policy`. MAT 펼치기 핸들러를 `data-mat-exp` + 고정 onclick 으로 바꿔 해시 하나로 묶고, `mat://` 링크는 `data-mat-link` 만 남긴다. iframe `sandbox` 는 클래스명 링크·세션 쿠키가 깨져 쓰지 않았다.
+- `analyze.js` — 스택 모달 폴백을 글자만(`_matHtmlToText`), `activateClassLinksInIframe` 이 `data-mat-link` 를 찾는다. 캐시 키 `?v=2026-12-18`.
+- 헤드리스 Chrome 실측: CSP 적용 상태에서 실제 MAT 페이지 위반 0건 · 펼치기 · 클래스명 링크 17개 동작, 심은 `<img onerror>`·`<script>`·`javascript:` 3종 차단(대조군 3종 실행).
+
+### S3-007 이스케이프 누락 4곳
+- `llm-settings.html` LLM 연결 시험 결과(provider·model·error·예외 문구 `escHtml`, 지연 시간 `Number()`) · `history.html` 탐지 심각도 허용 목록 · `upload-queue.js` 상태 문구 `escapeHtml`(캐시 키 `?v=2026-12-18` — `files.html`·`index.html`).
+
+### 확인
+- 새 테스트 `ProcessTreeTimeoutTest` 7 · `CoreDumpUploadOverwriteGuardTest` 8 · `MatHtmlDefenseTest` 7 · `EscapeGapGuardTest` 3 · `CoreDumpSysrootUploadTest` +1. 갱신 `RemoteDumpPathGuardTest`(scp 골든).
+- 수정 전 커밋(HEAD) 작업 트리에 새 테스트를 넣어 돌리면 15건 실패 → 수정 후 전부 통과.
+- 문서: `S3_INPUT_VALIDATION.md` 8절 · `S4_PROCESS_REMOTE.md` 8절 · `SECURITY_REVIEW_PLAN.md` 진행표 · BACKEND_NOTES 함정 117·118 · FRONTEND 함정 119 · CLAUDE.md(색인·건수·규칙 한 줄) · TEST_INVENTORY.md.
+
+## [2026-12-18] Transfer Logs 새로고침 시 표 열 위치 깜빡임 (함정 116 확장)
+
+**요청:** "Target Logs 페이지도 같이 개선하세요." — 'Target Logs' 라는 화면은 없어 Servers 메뉴의 Target Servers(`/servers`)·Transfer Logs(`/servers/logs`) 둘 다 운영에서 쟀다. Target Servers 는 행을 서버가 그려 열이 움직이지 않았고(2회 모두 같은 위치), Transfer Logs 만 흔들려 그쪽을 고쳤다.
+
+**버전:** 2.7.15 유지 · `mvn test` **1665건 통과**(새 3건, 라이브 4건 skip) · **운영 반영 12-18 16:35**(재빌드 + `restart.sh`, 기동 18.8초).
+
+### 원인 (운영 sscuser 로그인, 1400px·진짜 스크롤바, rAF 마다 머리글 칸 위치 기록)
+- 표가 자동 레이아웃이라 로딩 문구 행 → 행 20개 → 고정폭 글꼴 적용마다 열 폭을 다시 계산했다. `#` 104→57px, 파일명 152→230px, 원격 경로 147→203→237px — 새로고침마다 두 번 옮겨 갔고, 마지막 배치는 표가 화면보다 넓어(오른쪽 끝 1434px > 1385px) 가로 스크롤이 생겼다. 페이지·정렬을 바꿀 때도, 잘린 파일명에 마우스를 올릴 때도(폭 상한 360·480px 로 펼침) 열이 바뀌었다.
+- 세로 스크롤바가 행이 들어온 뒤 생겨 상단바가 15px 움직였다.
+
+### 바꾼 것 (`templates/server-logs.html`)
+- `.ltable { table-layout: fixed; min-width: 1100px; }` + 머리글 폭 클래스: `#` 64 · 상태 108 · 서버 120 · 원격 경로 14% · 크기 100 · 시작 184 · 소요시간 84 · 에러 100px, 파일명만 폭 없음(1400px 206px). ≤640px(원격 경로 숨김) 최소 폭 720 → 960px, ≤900px 의 880px 규칙은 지웠다.
+- 칸 안 요소: `.td-name`·`.td-path` 폭 상한을 `100%` 로(종전 240·320px, hover 360·480px 는 칸 안 줄바꿈으로), `.td-server` 말줄임 + title, 파일명 칸은 종류 배지와 flex 한 줄(`.name-line`), 숫자·날짜 칸 말줄임.
+- 로딩·결과 없음·실패 문구를 표 밖 `#logsMsg` 로(`setTableMessage`) — 표 안 `colspan="9"` 행은 좁은 화면에서 원격 경로 열이 숨어 8칸일 때 빈 열을 만든다(Files 와 같은 원인).
+- `html { overflow-y: scroll; }`.
+
+### 확인
+- 운영 측정(수정 후, 3회): 첫 프레임(행 0개)부터 행 20개까지 머리글 9칸 위치·폭과 상단바 오른쪽 끝(1385px)이 한 번도 바뀌지 않는다. 1400px 에서 표 1123px 로 가로 스크롤 없음.
+- 넘침 검사(1400·1280·800·500px): 고정 열은 내용·머리글이 칸을 넘지 않는다. 말줄임은 파일명·원격 경로만(1400px 20행 중 9·14행, title 로 전체). 중간에 서버 열을 112px 로 줄였을 때 'aibank01d' 11행이 잘려 120px 로 되돌렸고, 파일명·원격 경로를 반씩 나눴을 땐 파일명 172px 로 12행이 잘려 원격 경로를 14% 로 줄였다.
+- 검색 결과 없음 → 표 밖 문구 표시·행 0개, 검색 지움 → 문구 숨김·행 20개, 그동안 파일명 열 위치 그대로.
+- 작업 중 실수: 빌드 확인(JAR 이름 포함)과 `restart.sh` 를 한 명령줄에 넣어 재기동 스크립트가 호출 셸을 죽였다(함정 45, exit 144). 새 프로세스는 정상 기동(16:31:06)했고 이후 재기동은 단독 명령으로 했다.
+- 문서: FRONTEND.md 함정 116(Transfer Logs 덧붙임) · CLAUDE.md(건수) · TEST_INVENTORY.md.
+
+## [2026-12-18] Files 새로고침 시 표 열 위치 깜빡임 (함정 116)
+
+**요청:** "Analysis Files 페이지에서 새로고침시 테이블의 칼럼 위치가 순간적으로 바뀌는 깜빡임 현상이 있습니다."
+
+**버전:** 2.7.15 유지 · `mvn test` **1662건 통과**(새 1건, 라이브 4건 skip) · **운영 반영 12-18 16:12**(재빌드 + `restart.sh`, 기동 16.8초).
+
+### 원인 (운영 sscuser 로그인, 헤드리스 Chrome 1400px·진짜 스크롤바, rAF 마다 머리글 칸 위치 기록)
+1. **로딩 행의 빈 열.** 표 안 로딩 행이 `colspan="9"` 인데 선택 열이 숨어 머리글은 8칸이었다. 고정 레이아웃(`table-layout: fixed`)이 보이지 않는 9번째 열을 만들고 파일명 열이 그 열과 남는 폭을 반씩 나눠 166px 로 그려졌다. 행이 나타나며 로딩 행이 빠지자 317px 로 넓어져 오른쪽 열이 전부 약 150px 옮겨 갔다(모든 탭, 새로고침마다).
+2. **늦은 AI 열 숨김.** 저장된 탭이 GC 로그·스레드 덤프·기타면 `initRows` 가 `hide-ai-col` 을 붙이기 전에 AI 열이 있는 채로 한 번 그려졌다.
+3. **세로 스크롤바.** 행은 `initRows` 전까지 숨어 있어 첫 페인트 땐 스크롤바가 없었다. 행이 나타나며 스크롤바가 생기면 열·상단바가 15px(Windows 17px) 옮겨 갔다.
+
+### 바꾼 것 (`templates/files.html`)
+- 로딩 스피너를 표 밖 블록 `#fileLoading`(`.table-scroll` 뒤)으로 옮겼다. 끄는 지점은 그대로 `onRenderStart`. 모바일 카드용 로딩 행 규칙(`tr.tb-loading-row`·`td.tb-loading-cell`)은 지웠다.
+- `<head>` 끝 스크립트 — 저장된 탭이 others·gclog·threaddump 면 `html.files-hide-ai` 를 붙여 CSS 로 AI 열을 첫 페인트부터 숨긴다. `initRows` 가 표의 `hide-ai-col` 로 넘겨받은 직후 지운다.
+- `html { overflow-y: scroll; }` — 스크롤바를 처음부터 둔다. `scrollbar-gutter: stable` 을 먼저 써 봤으나 본문만 멈추고 fixed 상단바는 여전히 15px 움직여(실측) 바꿨다. 짧은 목록에서 빈 스크롤바 홈이 보인다.
+
+### 확인
+- 운영 측정(수정 후, 저장된 탭 all·heapdump·gclog·others): 첫 프레임부터 행 표시 뒤까지 머리글 칸 위치·폭과 상단바 오른쪽 끝이 한 번도 바뀌지 않는다(all/heapdump 파일명 317px, gclog/others 429px, 상단바 1385px). 종전엔 파일명 166→317px, gclog 탭 166(AI 열 있음)→444px.
+- 저장된 탭 gclog 로 연 뒤 'All' 탭을 누르면 AI 열이 다시 나온다(112px, html 클래스 남지 않음).
+- 테스트: `FilesTemplateSmokeTest` 새 1건(`savedTabHidesAiColumnBeforeFirstPaint`) + 기존 2건 단언 갱신(표 밖 로딩 블록·표 안 colspan 없음·스크롤바 고정·`getElementById('fileLoading')`).
+- 남은 것(미조치): 저장된 탭이 'All' 이 아니면 탭 버튼 강조가 약 0.09초 'All' 로 그려진 뒤 옮겨 간다 — 열 위치와는 무관.
+- 문서: FRONTEND.md 함정 116 · CLAUDE.md(색인·건수) · TEST_INVENTORY.md.
+
+## [2026-12-18] AI Chat 채팅 목록 첫 로딩 스피너
+
+**요청:** "AI Chat 페이지 로딩시 채팅 목록 처음 표시에 '채팅 이력이 없습니다' 문구 표시후 내역이 표시되고 있습니다. 로딩시 스피너를 표기하도록 하세요."
+
+**버전:** 2.7.15 유지 · `mvn test` **1659건 통과**(새 2건, 라이브 4건 skip) · **운영 반영 12-18 14:55**(아래 보정은 15:52)(재빌드 + `restart.sh`, 기동 17.9초).
+
+### 원인
+`templates/ai-chat.html` 의 `#sessionList` 자리표시가 처음부터 '채팅 이력이 없습니다.' 였다. `/api/ai-chat/sessions` 응답이 오기 전까지 그 문구가 보였다가 목록으로 바뀌었다.
+
+### 바꾼 것 (`templates/ai-chat.html`)
+- 자리표시를 스피너로 바꿨다(`.session-loading` > `.tb-loading-wrap[role=status]` + `.tb-spinner`, '채팅 목록을 불러오는 중…'). CSS 는 Files·Accounts 표 스피너와 같은 값(150ms 뒤 페이드인 — 빠른 응답에선 안 보인다, `prefers-reduced-motion` 이면 느리게만).
+- `_sessionsLoaded` 플래그 — 첫 응답 전엔 `renderSessionList()` 가 그리지 않는다(`selectSession` 등이 먼저 불러도 빈 목록 문구가 나오지 않게).
+- `loadSessions` — 응답이 배열이 아니면 실패로 본다. 첫 조회가 실패하면 스피너를 '채팅 목록을 불러오지 못했습니다.' 로 바꾼다(그대로 두면 영영 돈다). 이후 조회 실패는 종전대로 이전 목록 유지.
+- 필터·검색·전송 뒤 다시 읽을 때는 스피너를 띄우지 않는다(이전 목록이 남아 빈 문구가 보일 일이 없다).
+
+### 확인
+- 새 테스트 `AiChatSessionListLoadingTest`(2): 자리표시가 스피너이고 빈 목록 문구가 아님 · 첫 응답 전 렌더 금지·성공 시 플래그 뒤 렌더·첫 실패 시 배너 클론까지 오류 문구.
+- 헤드리스 Chrome(작업 트리 템플릿 + 실제 `common.js`, 세션 API 스텁): 응답 지연 8초에서 2.5초 시점 원본·배너 모바일 클론 모두 스피너만(빈 목록 문구 없음) / 정상 응답 → 목록 / 빈 배열 → '채팅 이력이 없습니다.' / 500 응답 → '채팅 목록을 불러오지 못했습니다.' — 네 경우 모두 두 목록이 같다.
+- 문서: FRONTEND.md('AI Chat 채팅 목록 로딩 스피너') · TEST_INVENTORY.md · CLAUDE.md(테스트 건수).
+
+### 보정 — 목록 불러올 때 깜빡임 (같은 날)
+**요청:** "sscuser / 1234 계정으로 접속해서 확인하세요. 리스트 불러올시 깜빡이는 현상이 있습니다."
+
+**운영 반영 12-18 15:52**(재빌드 + `restart.sh`, 기동 17.0초) · `mvn test` **1661건 통과**(새 2건). ⚠ sscuser 는 2차 인증(OTP) 계정이라 코드 없이는 로그인하지 못했다(코드 입력 대기 10분·30분 두 번 만료). 운영 화면에서는 확인하지 못했고, 측정은 실제 템플릿 + 세션 API 스텁(운영과 같은 no-store 헤더, 30건)으로 했다.
+
+- **원인 1 — 스피너 번쩍임:** 스피너는 150ms 뒤 0.2초에 걸쳐 나타난다. 응답이 0.12~0.2초면 반쯤 나타났다가(불투명도 0.6) 0.1초 만에 목록으로 바뀌었다.
+- **원인 2 — 같은 목록을 두 번 조회:** 처음 열 때 파일 필터용으로 `/api/ai-chat/sessions` 를 같은 URL 로 한 번 더 불렀다. 브라우저 캐시 잠금으로 두 번째(목록용) 요청이 첫 응답을 기다려 목록이 응답 시간의 두 배 뒤에 떴다(응답 0.3초 → 표시 0.65초, no-store 헤더에서도 같다).
+- **바꾼 것**(`templates/ai-chat.html`): `afterSessionSpinner` — 첫 응답은 스피너가 아직 안 보였으면 바로, 나타나기 시작했으면 최소 300ms 보인 뒤 바꾼다(메모장 이력 창과 같은 값). 경과 시간은 보이는 원본 스피너 애니메이션의 `startTime` 기준. `init` 은 목록을 한 번만 부르고 그 결과로 파일 필터를 채운다(`loadFilenameFilter` → `fillFilenameFilter`). 요청 순번 `_sessionsReq` 로 늦게 온 옛 응답을 버린다. 검색 디바운스는 `loadSessions` 를 감싸서 부른다.
+- **측정(수정 후):** 응답 0·100ms → 스피너 안 보임(목록 85·116ms) / 140·160·200·300ms → 스피너 정확히 300ms 보인 뒤 목록(약 0.47~0.49초) / 500ms → 목록 0.53초(종전 1.05초). 목록 요청 1회, 파일 필터 옵션은 종전과 같다.
+- **운영 확인(사용자가 sscuser OTP 해제 후, 15:52 반영본):** 헤드리스 Chrome 으로 sscuser 로그인 → `/ai-chat` 4회. 목록 API 19~25ms·요청 1회, 스피너는 나타나기 전(불투명도 0)에 목록으로 바뀌고 layout-shift 0. 1400px 화면 프레임: 대시보드에서 메뉴로 이동·새로고침 모두 '빈 목록 영역(약 40ms) → 채팅 2건' 한 번뿐, '채팅 이력이 없습니다'·스피너 프레임 없음. 채팅 클릭 시 목록을 다시 그려도 마우스 아래 카드의 호버(그림자·편집/삭제 버튼)가 풀리지 않는다. 사용자 PC 쪽 네트워크(프록시) 지연에서는 재지 못했다 — 0.15초를 넘으면 스피너가 최소 0.3초 보인다.
+
 ## [2026-12-18] 보안 조치 S3 2차 — S3-003·004·005·006·008·010·014 (함정 112~115)
 
 **요청:** "S3-003, 004, 005, 006,008, 010, 014 조치 진행하세요."

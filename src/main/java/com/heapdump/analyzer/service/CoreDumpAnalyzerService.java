@@ -296,6 +296,116 @@ public class CoreDumpAnalyzerService {
         return legacyExec.exists() ? coreFilename + ".exec" : null;
     }
 
+    // ── 업로드 배치 (덮어쓰지 않는 이동 — 보안 조사 S3-009, 2026-12-18) ─────────────
+    //
+    // 종전엔 코어·실행 파일 업로드가 원본 이름 그대로 dumpfiles/ 에 transferTo 했다. 이름을 업로더가 정하므로 남의 코어나
+    // 다른 코어의 실행 파일을 덮어쓸 수 있었고, 덮어쓴 뒤에도 옛 DB 행·분석 결과가 붙어 보였다. 지금은 tmp/ 에 받은 뒤
+    // 같은 이름이 없을 때만 옮긴다(코어는 409). 실행 파일은 아래 규칙으로 판정한다.
+
+    /** 실행 파일을 dumpfiles/ 에 두는 방법. */
+    public enum ExecPlacement {
+        /** 같은 이름이 없다 — 새로 둔다. */
+        NEW,
+        /** 같은 이름이 이 코어에만 연결된 실행 파일이다 — 내용을 바꾼다(자기 코어의 실행 파일 갱신). */
+        REPLACE,
+        /** 같은 이름의 실행 파일이 이미 있고 내용이 같다 — 받은 파일을 버리고 기존 파일을 쓴다. */
+        REUSE
+    }
+
+    /** 업로드를 받을 임시 파일 — tmp/ 아래 무작위 이름이라 옮기기 전까지 목록·분석에 보이지 않는다. */
+    public File newUploadTemp(String kind) throws IOException {
+        File dir = tmpDir();
+        if (!dir.isDirectory() && !dir.mkdirs())
+            throw new IOException("임시 디렉토리 생성 실패: " + dir.getAbsolutePath());
+        return File.createTempFile("upload-" + kind + "-", ".part", dir);
+    }
+
+    /**
+     * 임시 파일을 dumpfiles/{name} 으로 옮긴다. 같은 이름이 있으면 옮기지 않는다.
+     *
+     * @throws IllegalStateException 같은 이름이 이미 있다(동시 업로드 경합 포함) — 호출자는 409 로 답한다
+     */
+    public void moveIntoDumpFiles(File temp, String name) throws IOException {
+        Path target = new File(dumpFilesDir(), name).toPath();
+        Files.createDirectories(target.getParent());
+        try {
+            Files.move(temp.toPath(), target);   // REPLACE_EXISTING 없음 — 있으면 FileAlreadyExistsException
+        } catch (FileAlreadyExistsException e) {
+            throw new IllegalStateException("같은 이름의 파일이 이미 있습니다: " + name);
+        }
+    }
+
+    /** 이 이름의 파일을 실행 파일로 쓰는 코어 목록 — 페어링 + 레거시 {@code {core}.exec}(페어링 키가 없을 때만). */
+    Set<String> coresUsingExec(String execFilename) {
+        Map<String, String> pairings = heapFacade.loadCoreExecPairings();
+        Set<String> users = new HashSet<>();
+        for (Map.Entry<String, String> p : pairings.entrySet()) {
+            if (execFilename.equals(p.getValue())) users.add(p.getKey());
+        }
+        if (execFilename.endsWith(".exec")) {
+            String legacyCore = execFilename.substring(0, execFilename.length() - ".exec".length());
+            if (!legacyCore.isEmpty() && !pairings.containsKey(legacyCore)
+                    && new File(dumpFilesDir(), legacyCore).isFile()) {
+                users.add(legacyCore);
+            }
+        }
+        return users;
+    }
+
+    /**
+     * dumpfiles/ 의 이 파일이 '코어 덤프' 항목인가 — 목록({@link #listExistingDumpFiles})과 같은 기준이다:
+     * {@code .exec} 도 아니고 어느 코어의 실행 파일로도 등록돼 있지 않으면 코어다.
+     */
+    public boolean isCoreDumpEntry(String name) {
+        if (!new File(dumpFilesDir(), name).isFile()) return false;
+        if (name.endsWith(".exec")) return false;
+        return !heapFacade.loadCoreExecPairings().containsValue(name);
+    }
+
+    /**
+     * 이 코어에 이 이름을 실행 파일로 연결해도 되는지 검사한다.
+     * 남의 코어 덤프를 실행 파일로 연결하면 그 코어가 목록에서 '연결된 실행 파일' 로 숨겨지고, 이 코어를 지울 때 함께 지워진다.
+     *
+     * @throws IllegalArgumentException 코어 자신을 실행 파일로 지정했다(400)
+     * @throws IllegalStateException 그 이름이 다른 코어 덤프다(409)
+     */
+    public void checkExecTarget(String coreFilename, String execFilename) {
+        if (execFilename.equals(coreFilename))
+            throw new IllegalArgumentException("실행 파일 이름이 코어 덤프 이름과 같습니다: " + execFilename);
+        if (isCoreDumpEntry(execFilename))
+            throw new IllegalStateException("'" + execFilename + "' 은(는) 코어 덤프 파일이라 실행 파일로 연결할 수 없습니다.");
+    }
+
+    /**
+     * 받은 실행 파일({@code uploaded}, tmp/)을 dumpfiles/{execFilename} 에 어떻게 둘지 정한다. 아무것도 옮기지 않는다.
+     *
+     * @throws IllegalArgumentException 코어 자신의 이름(400)
+     * @throws IllegalStateException 같은 이름이 다른 코어 덤프이거나, 다른 코어의 실행 파일인데 내용이 다르다(409)
+     */
+    public ExecPlacement planExecPlacement(String coreFilename, String execFilename, File uploaded) throws IOException {
+        checkExecTarget(coreFilename, execFilename);
+        File target = new File(dumpFilesDir(), execFilename);
+        if (!target.exists()) return ExecPlacement.NEW;
+        if (!target.isFile())
+            throw new IllegalStateException("같은 이름의 항목이 이미 있습니다: " + execFilename);
+        Set<String> users = coresUsingExec(execFilename);
+        if (users.equals(Set.of(coreFilename))) return ExecPlacement.REPLACE;
+        if (Files.mismatch(target.toPath(), uploaded.toPath()) == -1L) return ExecPlacement.REUSE;
+        throw new IllegalStateException("같은 이름의 실행 파일 '" + execFilename + "' 이(가) 이미 있고 내용이 다릅니다"
+                + (users.isEmpty() ? "" : " (다른 코어 덤프가 사용 중)")
+                + ". 파일 이름을 바꿔 올리거나 목록의 실행 파일을 고르세요.");
+    }
+
+    /** {@link #planExecPlacement} 결과대로 실행 파일을 둔다. REUSE 면 받은 파일을 지운다. */
+    public void applyExecPlacement(ExecPlacement plan, File uploaded, String execFilename) throws IOException {
+        switch (plan) {
+            case NEW -> moveIntoDumpFiles(uploaded, execFilename);
+            case REPLACE -> Files.move(uploaded.toPath(), new File(dumpFilesDir(), execFilename).toPath(),
+                    StandardCopyOption.REPLACE_EXISTING);
+            case REUSE -> Files.deleteIfExists(uploaded.toPath());
+        }
+    }
+
     public void saveExecPairing(String coreFilename, String execFilename) throws IOException {
         heapFacade.saveCoreExecPairing(coreFilename, execFilename);
         logger.info("[CoreDump] exec 페어링 저장: {} → {}", coreFilename, execFilename);
@@ -695,7 +805,8 @@ public class CoreDumpAnalyzerService {
         long timeoutMs = config.getCoreDumpTimeoutMinutes() * 60L * 1000;
         boolean finished = process.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
         if (!finished) {
-            process.destroyForcibly();
+            // S4-006: 시간 초과 경로는 자손까지 정리한다(gdb 는 직접 실행이지만 셸 명령 등으로 자식을 둘 수 있다)
+            com.heapdump.analyzer.util.ProcessTrees.destroyTree(process, logger, "gdb-timeout " + corePath.getName());
             reader.join(3000);
             throw new RuntimeException("GDB 분석 시간 초과 ("
                     + config.getCoreDumpTimeoutMinutes() + "분, file=" + corePath.getName() + ")");

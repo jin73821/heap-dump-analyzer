@@ -116,6 +116,21 @@
         .session-edit-btn:hover { color: #2563EB; }
         .session-del-btn:hover { color: #DC2626; }
         .session-empty { padding: 40px 16px; text-align: center; color: #9CA3AF; font-size: 13px; }
+        /* 채팅 목록 첫 로딩 스피너(2026-12-18) — 첫 응답 전에 '채팅 이력이 없습니다' 가 먼저 보였다가 목록으로 바뀌던 것을 막는다.
+           모양·값은 Files·Accounts 표 스피너(.tb-spinner)와 같다. 150ms 뒤에야 나타나 빠른 응답에선 안 보인다.
+           끄는 지점은 loadSessions 의 첫 응답(성공 → renderSessionList, 실패 → 오류 문구) 한 곳이다.
+           나타나기 시작했으면 최소 300ms 는 보인 뒤 바꾼다(afterSessionSpinner — 반쯤 나타났다 사라지는 번쩍임 방지). */
+        .session-loading { padding: 40px 16px; text-align: center; }
+        .tb-loading-wrap { display: inline-flex; align-items: center; gap: 10px; color: #6B7280; font-size: 13px;
+                           animation: tbFadeIn .2s ease-out .15s both; }
+        .tb-spinner { width: 18px; height: 18px; border: 2px solid #E5E7EB; border-top-color: #2563EB;
+                      border-radius: 50%; animation: tb-spin .8s linear infinite; flex-shrink: 0; }
+        @keyframes tb-spin { to { transform: rotate(360deg); } }
+        @keyframes tbFadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @media (prefers-reduced-motion: reduce) {
+            .tb-spinner { animation-duration: 1.6s; }   /* 멈추면 '로딩 중' 신호가 사라진다 — 느리게만 */
+            .tb-loading-wrap { animation: none; }
+        }
 
         /* ── Chat area ──────────────────────────────── */
         .chat-area { flex: 1; display: flex; flex-direction: column; background: #FAFBFC; }
@@ -279,7 +294,8 @@
             </select>
         </div>
         <div class="session-list" id="sessionList">
-            <div class="session-empty">채팅 이력이 없습니다.</div>
+            <!-- 첫 응답 전 자리표시: 스피너. 배너 모바일 탭 클론도 이 상태로 복제된다(함정 8) -->
+            <div class="session-loading"><span class="tb-loading-wrap" role="status"><span class="tb-spinner" aria-hidden="true"></span>채팅 목록을 불러오는 중…</span></div>
         </div>
     </div>
 
@@ -316,6 +332,9 @@
 <script src="/js/llm-guard.js?v=2026-12-08"></script>
 <script>
 var _sessions = [];
+/* 첫 목록 응답을 받았는가 — 받기 전엔 renderSessionList 가 자리표시 스피너를 덮지 않는다
+   (빈 _sessions 로 그리면 '채팅 이력이 없습니다' 가 잠깐 보인다) */
+var _sessionsLoaded = false;
 var _activeSessionId = null;
 var _messages = [];
 var _sending = false;
@@ -347,28 +366,25 @@ var CURRENT_USER = _layoutEl ? (_layoutEl.getAttribute('data-current-user') || '
 // ── 초기화 ─────────────────────────────────────────────
 
 function init() {
-    loadFilenameFilter();
     if (IS_ADMIN) loadUserFilter();
-    loadSessions();
+    /* 첫 목록 조회 한 번으로 파일 필터 옵션도 채운다(2026-12-18). 종전엔 필터용으로 같은 URL 을 따로 동시에 불렀는데,
+       브라우저 캐시 잠금으로 같은 URL 의 두 번째 요청은 첫 응답 헤더까지 기다려(no-store 여도) 목록이 응답 시간의 두 배 뒤에야 떴다. */
+    loadSessions(fillFilenameFilter);
 }
 
-function loadFilenameFilter() {
-    fetch('/api/ai-chat/sessions').then(function(r){ return r.json(); }).then(function(sessions) {
-        var filenames = [];
-        sessions.forEach(function(s) {
-            if (s.filename && filenames.indexOf(s.filename) === -1) filenames.push(s.filename);
+function fillFilenameFilter(sessions) {
+    var filenames = [];
+    sessions.forEach(function(s) {
+        if (s.filename && filenames.indexOf(s.filename) === -1) filenames.push(s.filename);
+    });
+    // 원본 + 배너 클론 모두 옵션 채움
+    document.querySelectorAll('.session-filter-file').forEach(function(sel) {
+        filenames.forEach(function(f) {
+            var opt = document.createElement('option');
+            opt.value = f;
+            opt.textContent = f.length > 30 ? f.substring(0, 30) + '...' : f;
+            sel.appendChild(opt);
         });
-        // 원본 + 배너 클론 모두 옵션 채움
-        document.querySelectorAll('.session-filter-file').forEach(function(sel) {
-            filenames.forEach(function(f) {
-                var opt = document.createElement('option');
-                opt.value = f;
-                opt.textContent = f.length > 30 ? f.substring(0, 30) + '...' : f;
-                sel.appendChild(opt);
-            });
-        });
-    }).catch(function (e) {
-        if (window.Common) Common.logIgnored('[AI-Chat] 파일 필터 목록 조회 실패', e);
     });
 }
 
@@ -423,7 +439,7 @@ function syncQueryValue(value) {
 function onSessionSearchInput(inputEl) {
     syncQueryValue(inputEl.value);
     clearTimeout(_searchDebounce);
-    _searchDebounce = setTimeout(loadSessions, 300);
+    _searchDebounce = setTimeout(function() { loadSessions(); }, 300);
 }
 
 function onFilterChange(selectEl) {
@@ -436,7 +452,25 @@ function onUserFilterChange(selectEl) {
     loadSessions();
 }
 
-function loadSessions() {
+/* 첫 로딩 스피너 깜빡임 방지(2026-12-18) — 자리표시 스피너는 CSS 로 150ms 뒤에야 페이드인한다.
+   그 전에 응답이 오면 바로 바꾸고(스피너가 안 보인다), 이미 나타나기 시작했으면 최소 300ms 는 보인 뒤 바꾼다.
+   종전엔 응답이 0.12~0.2초면 스피너가 반쯤 나타나자마자 목록으로 바뀌어 번쩍였다.
+   값은 메모장 이력 창(memo.js BUSY_DELAY_MS·BUSY_MIN_MS)과 같다. */
+var SESSION_SPIN_DELAY_MS = 150;   // CSS .tb-loading-wrap animation-delay(.15s) 와 같아야 한다
+var SESSION_SPIN_MIN_MS   = 300;
+function afterSessionSpinner(done) {
+    var w = document.querySelector('.chat-layout > .session-sidebar .tb-loading-wrap');
+    var a = (w && w.getAnimations) ? w.getAnimations().filter(function(x) { return x.animationName === 'tbFadeIn'; })[0] : null;
+    var now = document.timeline ? document.timeline.currentTime : null;
+    // 숨은 목록·동작 줄이기(애니메이션 없음)·미지원 브라우저 — 기다릴 근거가 없다
+    if (!a || a.startTime == null || now == null) { done(); return; }
+    var elapsed = now - a.startTime;   // 페이드인 애니메이션 시작(지연 포함)부터 흐른 시간
+    var wait = elapsed < SESSION_SPIN_DELAY_MS ? 0 : SESSION_SPIN_DELAY_MS + SESSION_SPIN_MIN_MS - elapsed;
+    if (wait > 0) setTimeout(done, wait); else done();
+}
+
+var _sessionsReq = 0;   // 요청 순번 — 늦게 온 옛 응답이 새 목록을 덮지 않게
+function loadSessions(onFirstLoad) {
     var fileF = getCurrentFileFilter();
     var userF = getCurrentUserFilter();
     var q     = getCurrentQuery();
@@ -445,16 +479,33 @@ function loadSessions() {
     if (userF) qs.push('user='     + encodeURIComponent(userF));
     if (q)     qs.push('q='        + encodeURIComponent(q));
     var url = '/api/ai-chat/sessions' + (qs.length ? '?' + qs.join('&') : '');
+    var seq = ++_sessionsReq;
     fetch(url).then(function(r){ return r.json(); }).then(function(sessions) {
-        _sessions = sessions;
-        renderSessionList();
+        if (!Array.isArray(sessions)) throw new Error('목록 응답이 배열이 아니다');
+        if (onFirstLoad) onFirstLoad(sessions);
+        var show = function() {
+            if (seq !== _sessionsReq) return;   // 그 사이 다시 불렀다 — 새 응답이 그린다
+            _sessions = sessions;
+            _sessionsLoaded = true;
+            renderSessionList();
+        };
+        if (_sessionsLoaded) show(); else afterSessionSpinner(show);
     }).catch(function (e) {
-        /* 목록을 갱신하지 못했다 — 이전 목록이 그대로 남는다 */
+        /* 목록을 갱신하지 못했다 — 이전 목록이 그대로 남는다.
+           첫 조회 실패면 남을 목록이 없으니 스피너를 오류 문구로 바꾼다(안 그러면 영영 돈다) */
         if (window.Common) Common.logError('[AI-Chat] 대화 세션 목록 조회 실패', e);
+        if (_sessionsLoaded || seq !== _sessionsReq) return;
+        afterSessionSpinner(function() {
+            if (_sessionsLoaded || seq !== _sessionsReq) return;
+            document.querySelectorAll('.session-list').forEach(function(list) {
+                list.innerHTML = '<div class="session-empty">채팅 목록을 불러오지 못했습니다.</div>';
+            });
+        });
     });
 }
 
 function renderSessionList() {
+    if (!_sessionsLoaded) return;   // 첫 응답 전 — 자리표시 스피너 유지
     var html;
     if (!_sessions.length) {
         html = '<div class="session-empty">채팅 이력이 없습니다.</div>';

@@ -79,6 +79,26 @@
         .panel { background: #fff; border: 1px solid #E5E7EB; border-radius: 10px; overflow: hidden; }
         .table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
         .ltable { width: 100%; border-collapse: collapse; font-size: 13px; }
+        /* 열 폭은 내용이 아니라 머리글이 정한다(2026-12-18, Files 와 같은 방식 — FRONTEND.md 함정 116).
+           자동 레이아웃이면 새로고침 때 로딩 문구 → 행 20개 → 고정폭 글꼴 적용마다 열 폭을 다시 계산해 열이 두 번 옮겨 갔고
+           (실측 1400px: # 104→57px, 파일명 152→230px, 원격 경로 147→203→237px), 페이지·정렬을 바꿀 때도 내용 따라 흔들렸다.
+           폭은 ≥1024px(칸 여백 16px) 실측 내용 폭 + 약간. 원격 경로는 표 폭의 14%(짧은 값이 많고 말줄임 + title),
+           파일명만 폭을 주지 않아 남는 공간을 전부 가진다(1400px 206px — 두 열이 반씩 나누면 172px 로 20행 중 12행이 잘렸다).
+           ⚠ 고정 레이아웃에서 셀 폭(width)은 여백을 포함한 열 전체 폭이다. 칸 안 글자는 넘치면 말줄임(아래 td 규칙). */
+        .ltable { table-layout: fixed; min-width: 1100px; }
+        .ltable th.c-id     { width: 64px; }
+        .ltable th.c-status { width: 108px; }
+        .ltable th.c-server { width: 120px; }
+        .ltable th.c-path   { width: 14%; }
+        .ltable th.c-size   { width: 100px; }
+        .ltable th.c-start  { width: 184px; }
+        .ltable th.c-dur    { width: 84px; }
+        .ltable th.c-err    { width: 100px; }
+        .ltable th { overflow: hidden; text-overflow: ellipsis; }
+        .ltable td.td-mono, .ltable td.td-num { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        /* 세로 스크롤바를 처음부터 둔다 — 로딩 땐 페이지가 짧아 스크롤바가 없다가 행이 들어오며 생겨 열·상단바가 15~17px 옮겨 갔다.
+           scrollbar-gutter 는 position:fixed 상단바에 먹지 않는다(함정 116). */
+        html { overflow-y: scroll; }
         .ltable th { padding: 10px 14px; text-align: left; font-size: 12px; font-weight: 600;
                      color: #6B7280; text-transform: uppercase; letter-spacing: .3px;
                      background: #F9FAFB; border-bottom: 1px solid #E5E7EB; white-space: nowrap; }
@@ -97,18 +117,25 @@
         .td-mono { font-family: 'JetBrains Mono','SF Mono','Fira Code',monospace; font-size: 12px;
                    white-space: nowrap; }
         .td-num { color: #6B7280; font-size: 12px; font-family: 'JetBrains Mono', monospace; }
-        .td-server { font-weight: 500; color: #2563EB; }
+        .td-server { font-weight: 500; color: #2563EB; display: inline-block; max-width: 100%; vertical-align: middle;
+                     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         /* 파일명·경로 셀 공통: inline-block 이어야 max-width + ellipsis 가 실제로 동작한다
-           (인라인 <span> 은 max-width 를 무시해 잘리지 않고 컬럼을 밀어내 우측이 잘림). */
-        .td-name { font-weight: 500; max-width: 240px; overflow: hidden; text-overflow: ellipsis;
+           (인라인 <span> 은 max-width 를 무시해 잘리지 않고 컬럼을 밀어내 우측이 잘림).
+           폭 상한은 칸 폭(100%) — 고정 레이아웃이라 px 상한이 칸보다 크면 옆 칸으로 넘친다.
+           파일명 칸은 종류 배지와 한 줄(.name-line flex) — 이름만 줄고 배지는 줄지 않는다. */
+        .name-line { display: flex; align-items: center; min-width: 0; }
+        .name-line > .badge { flex: none; }
+        .name-line > .td-name { flex: 0 1 auto; min-width: 0; }
+        .td-name { font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
                    white-space: nowrap; display: inline-block; vertical-align: middle; }
-        .td-path { font-size: 11px; color: #6B7280; max-width: 320px; overflow: hidden;
+        .td-path { font-size: 11px; color: #6B7280; max-width: 100%; overflow: hidden;
                    text-overflow: ellipsis; white-space: nowrap; font-family: 'JetBrains Mono', monospace;
                    display: inline-block; vertical-align: middle; }
-        /* 잘린 셀(.is-truncated) 만 hover 시 펼침 및 cursor: help */
+        /* 잘린 셀(.is-truncated) 만 hover 시 칸 안에서 줄바꿈해 펼침 및 cursor: help.
+           (종전엔 max-width 를 360·480px 로 늘려 자동 레이아웃 열 폭이 마우스를 올릴 때마다 바뀌었다) */
         .td-name.is-truncated, .td-path.is-truncated { cursor: help; }
-        .td-name.is-truncated:hover { white-space: normal; word-break: break-all; max-width: 360px; }
-        .td-path.is-truncated:hover { white-space: normal; word-break: break-all; max-width: 480px; }
+        .td-name.is-truncated:hover { white-space: normal; word-break: break-all; }
+        .td-path.is-truncated:hover { white-space: normal; word-break: break-all; }
         /* 에러 컬럼 — 버튼 + 팝오버 (긴 메시지로 다른 행 높이가 부풀지 않도록) */
         .err-btn { font-size: 11px; padding: 3px 9px; border-radius: 14px;
                    background: #FEE2E2; color: #991B1B; border: 1px solid #FCA5A5;
@@ -137,6 +164,9 @@
 
         .empty-state { padding: 48px 24px; text-align: center; color: #9CA3AF; font-size: 14px; }
         .loading-state { padding: 48px 24px; text-align: center; color: #6B7280; font-size: 13px; }
+        /* 로딩·결과 없음·실패 문구는 표 밖 #logsMsg 에 쓴다(2026-12-18) — 표 안 colspan="9" 행은 좁은 화면에서
+           원격 경로 열이 숨어 8칸일 때 빈 열을 만들어, 행이 들어오는 순간 열이 옮겨 갔다(함정 116). */
+        #logsMsg[hidden] { display: none; }
 
         /* ── Pagination ───────────────────────────────────── */
         .pagination-bar { display: none; margin-top: 14px; padding: 10px 14px; gap: 12px;
@@ -153,7 +183,7 @@
         @media (max-width: 900px) {
             .topbar { left: 0; }
             .container { padding-left: 20px; padding-right: 14px; }
-            .ltable { min-width: 880px; }
+            /* 표 최소 폭은 고정 레이아웃 기본값(1100px)을 그대로 쓴다 — 고정 열 760px + 원격 경로 14% + 파일명 */
         }
         @media (max-width: 768px) {
             .kpi-grid { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
@@ -178,7 +208,7 @@
             .kpi-value { font-size: 17px; }
             .kpi-label { font-size: 10px; letter-spacing: .3px; }
             .ltable .col-hide-sm { display: none; }
-            .ltable { min-width: 720px; }
+            .ltable { min-width: 960px; }   /* 원격 경로가 숨으면 고정 열 760px + 파일명 200px */
             /* 콤팩트 3행 툴바: (1) 검색 100% / (2) 상태·서버 50%씩 / (3) 행표시·Export 50%씩 */
             .table-toolbar { gap: 8px; }
             .search-bar { flex: 1 1 100%; width: 100%; min-width: 0; padding: 8px 12px; font-size: 13px; }
@@ -313,32 +343,32 @@
         <table class="ltable" id="logsTable">
             <thead>
                 <tr>
-                    <th class="sortable" data-sort-key="id" onclick="onHeaderSort(this)">
+                    <th class="c-id sortable" data-sort-key="id" onclick="onHeaderSort(this)">
                         # <span class="sort-arrow">▲</span>
                     </th>
-                    <th class="sortable" data-sort-key="transferStatus" onclick="onHeaderSort(this)">
+                    <th class="c-status sortable" data-sort-key="transferStatus" onclick="onHeaderSort(this)">
                         상태 <span class="sort-arrow">▲</span>
                     </th>
-                    <th>서버</th>
+                    <th class="c-server">서버</th>
                     <th class="sortable" data-sort-key="filename" onclick="onHeaderSort(this)">
                         파일명 <span class="sort-arrow">▲</span>
                     </th>
-                    <th class="col-hide-sm">원격 경로</th>
-                    <th class="sortable" data-sort-key="fileSize" onclick="onHeaderSort(this)">
+                    <th class="c-path col-hide-sm">원격 경로</th>
+                    <th class="c-size sortable" data-sort-key="fileSize" onclick="onHeaderSort(this)">
                         크기 <span class="sort-arrow">▲</span>
                     </th>
-                    <th class="sortable sort-active" data-sort-key="startedAt" onclick="onHeaderSort(this)">
+                    <th class="c-start sortable sort-active" data-sort-key="startedAt" onclick="onHeaderSort(this)">
                         시작 <span class="sort-arrow">▼</span>
                     </th>
-                    <th>소요시간</th>
-                    <th>에러</th>
+                    <th class="c-dur">소요시간</th>
+                    <th class="c-err">에러</th>
                 </tr>
             </thead>
-            <tbody id="logsTableBody">
-                <tr><td colspan="9" class="loading-state">불러오는 중...</td></tr>
-            </tbody>
+            <tbody id="logsTableBody"></tbody>
         </table>
       </div>
+      <!-- 로딩·결과 없음·실패 문구 — 표 밖에 둔다(표 안 colspan 행은 숨은 열 때문에 빈 열을 만든다, 함정 116) -->
+      <div id="logsMsg" class="loading-state" role="status">불러오는 중...</div>
     </div>
 
     <!-- Pagination -->
@@ -467,9 +497,8 @@ function loadData() {
         _loading = false;
     }).catch(function(e) {
         _loading = false;
-        var tbody = document.getElementById('logsTableBody');
-        tbody.innerHTML = '<tr><td colspan="9" class="empty-state">불러오기 실패: '
-            + escapeHtml(e.message) + '</td></tr>';
+        document.getElementById('logsTableBody').innerHTML = '';
+        setTableMessage('empty-state', '불러오기 실패: ' + escapeHtml(e.message));
         document.getElementById('paginationBar').classList.remove('show');
     });
 }
@@ -493,15 +522,26 @@ function renderTable(items) {
         var msg = (_params.q || _params.status || _params.serverId)
             ? '검색 조건에 맞는 결과가 없습니다.'
             : '전송 이력이 없습니다.';
-        tbody.innerHTML = '<tr><td colspan="9" class="empty-state">' + msg + '</td></tr>';
+        setTableMessage('empty-state', msg);
         return;
     }
+    setTableMessage(null);
     items.forEach(function(t) {
         var tr = document.createElement('tr');
         tr.innerHTML = renderRow(t);
         tbody.appendChild(tr);
     });
     markTruncated();
+}
+
+// 표 밖 문구(#logsMsg) — 로딩·결과 없음·실패. cls 가 null 이면 숨긴다. html 은 이미 이스케이프된 값만.
+function setTableMessage(cls, html) {
+    var m = document.getElementById('logsMsg');
+    if (!m) return;
+    if (!cls) { m.hidden = true; return; }
+    m.className = cls;
+    m.innerHTML = html;
+    m.hidden = false;
 }
 
 // 렌더 또는 폭 변경 시 실제 truncate 여부 검사하여 .is-truncated 토글
@@ -527,7 +567,7 @@ function renderRow(t) {
     else badge = '<span class="badge">' + escapeHtml(t.transferStatus || '-') + '</span>';
 
     var serverLink = t.serverName
-        ? '<a href="/servers/' + t.serverId + '" class="td-server">' + escapeHtml(t.serverName) + '</a>'
+        ? '<a href="/servers/' + t.serverId + '" class="td-server" title="' + escapeAttr(t.serverName) + '">' + escapeHtml(t.serverName) + '</a>'
         : '<span class="td-server">-</span>';
 
     var pathHtml = t.remotePath
@@ -544,7 +584,7 @@ function renderRow(t) {
         + '<td class="td-num">' + (t.id != null ? t.id : '-') + '</td>'
         + '<td>' + badge + '</td>'
         + '<td>' + serverLink + '</td>'
-        + '<td>' + typeBadge(t.fileType) + '<span class="td-name" title="' + escapeAttr(t.filename || '') + '">' + escapeHtml(t.filename || '-') + '</span></td>'
+        + '<td><span class="name-line">' + typeBadge(t.fileType) + '<span class="td-name" title="' + escapeAttr(t.filename || '') + '">' + escapeHtml(t.filename || '-') + '</span></span></td>'
         + '<td class="col-hide-sm">' + pathHtml + '</td>'
         + '<td class="td-mono">' + escapeHtml(t.formattedSize || '-') + '</td>'
         + '<td class="td-mono">' + escapeHtml(t.startedAt || '-') + '</td>'

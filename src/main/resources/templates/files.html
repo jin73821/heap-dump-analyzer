@@ -129,6 +129,11 @@
            GC 묶음 서랍·페이지·탭을 바꿀 때마다 열이 흔들린다(실측: 파일명 397→577px, 1280px 에서 가로 스크롤 발생).
            파일명 열만 폭을 주지 않아 남는 공간을 전부 가진다. 체크 열·AI 열이 숨어도 파일명 열이 흡수한다. */
         .ftable { min-width: 1000px; table-layout: fixed; }
+        /* 세로 스크롤바를 처음부터 둔다(2026-12-18) — 행은 initRows 전까지 숨어 있어 첫 페인트 땐 페이지가 짧고
+           스크롤바가 없다. 행이 나타나며 스크롤바(Linux 15px·Windows 17px)가 생기면 파일명 열이 그만큼 줄어 오른쪽 열이 전부 옮겨 갔다.
+           ⚠ scrollbar-gutter: stable 로는 부족하다 — 본문은 멈추지만 position:fixed 상단바는 실제 스크롤바만 빼고 그려
+             오른쪽 버튼이 여전히 15px 움직였다(실측). 짧은 목록에서 빈 스크롤바 홈이 보이는 것은 감수한다. */
+        html { overflow-y: scroll; }
         .ftable th { padding: 10px 12px; font-size: 11px; }
         .ftable td { padding: 10px 12px; }
         .ftable th.td-check    { width: 40px; }
@@ -280,6 +285,11 @@
         /* Others 탭: AI 인사이트 컬럼 숨김 */
         .ftable.hide-ai-col th.col-ai,
         .ftable.hide-ai-col td.col-ai { display: none; }
+        /* 저장된 탭이 AI 열을 숨기는 탭이면 첫 페인트 전부터 숨긴다(2026-12-18, <head> 끝 스크립트가 html 에 붙인다).
+           종전엔 initRows 가 hide-ai-col 을 붙이기 전에 한 번 그려져 새로고침마다 AI 열이 보였다 사라지며 열이 옮겨 갔다.
+           initRows 가 표의 hide-ai-col 로 넘겨받은 직후 지운다 — 남으면 'All' 탭으로 바꿔도 AI 열이 안 나온다. */
+        html.files-hide-ai .ftable th.col-ai,
+        html.files-hide-ai .ftable td.col-ai { display: none; }
 
         /* 분류 버튼 */
         .fb.cl:hover { border-color: #A78BFA; background: #F5F3FF; }
@@ -289,8 +299,12 @@
         #fileTableBody.tb-loading tr { display: none; }
 
         /* 목록 로딩 스피너 — 행을 드러내는 신호(tb-loading 해제)와 같은 지점에서 끈다.
-           둘을 갈라 두면 렌더가 끝난 뒤에도 스피너가 남아 "아직 로딩 중"으로 읽힌다. */
-        #fileLoadingBody td { padding: 44px 12px; text-align: center; border-bottom: none; }
+           둘을 갈라 두면 렌더가 끝난 뒤에도 스피너가 남아 "아직 로딩 중"으로 읽힌다.
+           ⚠ 표 밖(.table-scroll 뒤)의 블록이다(2026-12-18). 종전 표 안 로딩 행의 colspan="9" 는 선택 열이 숨은 머리글(8칸)보다
+           많아 빈 9번째 열을 만들었고, 파일명 열이 남는 폭을 그 열과 반씩 나눠(1400px: 166px) 행이 나타나는 순간 317px 로
+           넓어지며 오른쪽 열이 전부 약 150px 옮겨 갔다. 표 안에 colspan 행을 다시 두지 말 것 — 보이는 열 수는
+           선택 모드·AI 열 숨김에 따라 7~9칸으로 바뀐다. */
+        #fileLoading { padding: 44px 12px; text-align: center; }
         .tb-loading-wrap { display: inline-flex; align-items: center; gap: 10px;
                            color: #6B7280; font-size: 13px;
                            /* 빠른 렌더에서 깜빡임 방지 — 150ms 뒤에야 모습을 드러낸다 */
@@ -448,13 +462,6 @@
                 flex-shrink: 0; min-width: 56px; text-align: left;
             }
 
-            /* 로딩 행은 카드 변환 대상이 아니다 — data-label 이 없어 ::before 가 빈 56px
-               칸을 만들고 그만큼 스피너가 왼쪽으로 밀린다. */
-            .ftable tr.tb-loading-row { display: block; background: transparent; border: none;
-                                        box-shadow: none; padding: 0; margin-bottom: 0; }
-            .ftable td.tb-loading-cell { display: block; text-align: center; border-bottom: none; }
-            .ftable td.tb-loading-cell::before { content: none; }
-
             /* (d-1) 카드 모드에서 컬럼 전부 표시 — desktop 의 숨김 override */
             .ftable .col-date, .ftable .col-compressed, .ftable .col-hide-sm { display: flex; }
 
@@ -546,6 +553,14 @@
                               text-align: right; font-size: 13px; }
         }
     </style>
+    <script>
+    /* 저장된 탭이 AI 열을 숨기는 탭이면 첫 페인트 전에 표시해 둔다 — CSS html.files-hide-ai, initRows 가 지운다.
+       탭 판정은 onTabClick·initRows 의 hide-ai-col 조건과 같아야 한다. */
+    (function() {
+        var t = localStorage.getItem('filesActiveTab');
+        if (t === 'others' || t === 'gclog' || t === 'threaddump') document.documentElement.classList.add('files-hide-ai');
+    })();
+    </script>
 </head>
 <body>
 
@@ -700,13 +715,6 @@
                     <th class="col-actions">작업</th>
                 </tr>
             </thead>
-            <tbody id="fileLoadingBody">
-                <tr class="tb-loading-row">
-                    <td colspan="9" class="tb-loading-cell">
-                        <span class="tb-loading-wrap"><span class="tb-spinner"></span>파일 목록을 불러오는 중…</span>
-                    </td>
-                </tr>
-            </tbody>
             <tbody id="fileTableBody" class="tb-loading">
                 <th:block th:each="h : ${analysisHistory}">
                 <tr th:classappend="${h.fileDeleted} ? 'fi-deleted' : (${h.partOf != null} ? 'gclog-subrow' : '')"
@@ -1015,6 +1023,8 @@
             </tbody>
         </table>
         </div>
+        <!-- 목록 로딩 스피너 — 표 밖에 둔다(표 안 colspan 행은 빈 열을 만들어 열 위치를 흔든다, CSS #fileLoading 주석) -->
+        <div id="fileLoading"><span class="tb-loading-wrap" role="status"><span class="tb-spinner" aria-hidden="true"></span>파일 목록을 불러오는 중…</span></div>
         <div class="no-match" id="noMatch">No files matching your search.</div>
         <div class="pagination-bar" id="paginationBar">
             <div class="pg-info" id="pgInfo">-</div>
@@ -1212,7 +1222,7 @@ var MAX_UPLOAD_GB    = /*[[${maxUploadSizeGb}]]*/ 5;
 var ALLOW_ALL_EXT    = /*[[${allowAllExtensions}]]*/ false;
 /*]]>*/
 </script>
-<script src="/js/upload-queue.js?v=2026-11-27"></script>
+<script src="/js/upload-queue.js?v=2026-12-18"></script>
 <script src="/js/analyze-confirm.js?v=2026-11-27p"></script>
 <script src="/js/table-grid.js?v=2026-09-13"></script>
 <script src="/js/select-mode.js?v=2026-08-02"></script>
@@ -1924,7 +1934,7 @@ var _grid = TableGrid.create({
         drawerFlush();   // 연출 중인 행을 먼저 마감한다 — 아래에서 노출을 다시 정한다
         if (_nameTip) _nameTip.close();
         document.getElementById('fileTableBody').classList.remove('tb-loading');
-        var _lb = document.getElementById('fileLoadingBody');
+        var _lb = document.getElementById('fileLoading');
         if (_lb) _lb.style.display = 'none';
         Object.keys(_subrowMap).forEach(function(k) {
             _subrowMap[k].forEach(function(r) { r.style.display = 'none'; });
@@ -2013,6 +2023,8 @@ function initRows() {
         var table = document.getElementById('filesTable');
         if (table && (_activeTab === 'others' || _activeTab === 'gclog' || _activeTab === 'threaddump')) table.classList.add('hide-ai-col');
     }
+    // <head> 스크립트가 첫 페인트용으로 붙인 AI 열 숨김 — 위에서 표의 hide-ai-col 로 넘겨받았으니 지운다(같은 프레임이라 화면 변화 없음)
+    document.documentElement.classList.remove('files-hide-ai');
     _grid.init(_grid.allRows);
     applyFilter();
 }

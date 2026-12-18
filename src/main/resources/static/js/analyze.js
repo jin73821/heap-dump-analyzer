@@ -231,7 +231,8 @@ function showPanel(name, btn) {
 function activateClassLinksInIframe(doc) {
     // FQCN 패턴: 패키지.클래스명 (최소 2단계 이상)
     var FQCN_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*\.[A-Z][\w$]*$/;
-    var links = doc.querySelectorAll('a[href="javascript:void(0)"]');
+    // data-mat-link: 서버가 mat:// 링크에서 href 를 떼고 남긴 표시(S3-013). javascript:void(0) 은 그 전 응답(1시간 캐시)용.
+    var links = doc.querySelectorAll('a[data-mat-link], a[href="javascript:void(0)"]');
     for (var i = 0; i < links.length; i++) {
         var link = links[i];
         if (link._classLinkActivated) continue;
@@ -243,6 +244,7 @@ function activateClassLinksInIframe(doc) {
         link.style.color = '#2563eb';
         link.style.textDecoration = 'underline';
         link.title = text + ' 상세 보기';
+        link.setAttribute('href', '#');   // 키보드 포커스·Enter 를 되살린다 — 이동은 아래 click 에서 막는다
         (function(className) {
             link.addEventListener('click', function(e) {
                 e.preventDefault();
@@ -334,10 +336,13 @@ function openStacktraceModal(url, title, meta) {
                 _stmUpdateStatus(frames, null);
                 if (statusBar) statusBar.style.display = 'flex';
             } else {
-                // 폴백: MAT HTML 그대로 표시
-                var wrap = document.createElement('div');
+                // 폴백: 프레임을 못 뽑았으면 MAT 페이지의 글자만 보여 준다.
+                // 보안 조치 S3-013: 종전엔 MAT 원문을 innerHTML 로 넣었다 — MAT 가 이스케이프를 놓치면 이 화면에서 실행된다.
+                // DOMParser 문서는 스크립트·이미지를 실행·로드하지 않으므로 여기서 글자만 꺼낸다.
+                var wrap = document.createElement('pre');
                 wrap.className = 'stm-fallback';
-                wrap.innerHTML = html;
+                wrap.style.whiteSpace = 'pre-wrap';
+                wrap.textContent = _matHtmlToText(html);
                 bodyEl.innerHTML = '';
                 bodyEl.appendChild(wrap);
             }
@@ -345,6 +350,18 @@ function openStacktraceModal(url, title, meta) {
         .catch(function(e) {
             bodyEl.innerHTML = '<div class="stm-empty" style="color:#fca5a5">로드 실패: ' + Common.escHtml(e.message) + '</div>';
         });
+}
+
+/** MAT 페이지 HTML → 화면에 보여 줄 글자(스크립트·스타일 제외). 마크업으로 해석하지 않는다(S3-013). */
+function _matHtmlToText(html) {
+    try {
+        var doc = new DOMParser().parseFromString(html || '', 'text/html');
+        doc.querySelectorAll('script,style,link,noscript,template').forEach(function(el) { el.remove(); });
+        return (doc.body ? doc.body.textContent : '').replace(/\n{3,}/g, '\n\n').trim();
+    } catch (e) {
+        Common.logIgnored('MAT 스택 폴백 — HTML 해석 실패, 원문 글자로 표시', e);
+        return String(html || '');
+    }
 }
 
 function _parseMatStacktraceHtml(html) {
