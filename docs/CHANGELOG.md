@@ -4,7 +4,7 @@
 
 **요청:** "S3-003, 004, 005, 006,008, 010, 014 조치 진행하세요."
 
-**버전:** 2.7.15 유지 · `mvn test` **1657건 통과**(새 22건, 라이브 4건 skip) · **운영 반영 전**(재빌드·재기동은 사용자 지시 대기). 상세는 `docs/security/S3_INPUT_VALIDATION.md` 7절.
+**버전:** 2.7.15 유지(사용자 지시) · `mvn test` **1657건 통과**(새 22건, 라이브 4건 skip) · **운영 반영 12-18 14:38**(재빌드 + `restart.sh`, 기동 17.1초, ERROR 없음 — WARN 은 기존 dominator_tree ZIP 8건). 반영 뒤 운영이 새 `analyze.js`(`gotoLeakSuspectByTitle`)·`gc-log-index.js`(`this.dataset.name`)를 서빙하고 비인증 `/api/llm/insight/*` 는 401. 커밋 aaae055(푸시). 상세는 `docs/security/S3_INPUT_VALIDATION.md` 7절.
 
 ### 바꾼 것
 - **S3-003 데이터 섬** — `util/JsonDataIsland`(신규)가 `<`·`>`·`&` 를 JSON 유니코드 이스케이프로 바꾼다. 대시보드 탐지 섬(`HeapDumpViewController.toDataIsland`)·GC 결과 섬(`GcLogViewController`)이 함께 쓴다. 종전 `</` 치환만으로는 `<!--<script>` 한 줄(서버 시리즈 이름·GC 로그 첫 줄)이 뒤 마크업·스크립트를 삼켰다. GC_LOG.md 함정 51 갱신.
