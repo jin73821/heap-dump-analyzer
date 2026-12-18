@@ -944,7 +944,7 @@
                         </div>
                         <div class="det-breakdown-list" id="dailyBreakdownList"></div>
                     </div>
-                    <!-- 차트 데이터 섬 — 부분 갱신 후 renderDetectChart 가 읽는다. 컨트롤러가 '</' 를 이스케이프한다(함정 51) -->
+                    <!-- 차트 데이터 섬 — 부분 갱신 후 renderDetectChart 가 읽는다. 컨트롤러가 꺾쇠·앰퍼샌드를 \u 이스케이프한다(함정 51) -->
                     <script type="application/json" id="dashDetectData" th:utext="${dailyDetectJson}">null</script>
                 </div>
                 <div th:unless="${kpiTotal14d > 0}" class="det-empty-chart"

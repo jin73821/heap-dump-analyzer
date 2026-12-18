@@ -1932,7 +1932,7 @@
         cmpAiSetState('Result');
         // result 는 분석 응답({success, data, model, latencyMs, ...}) 또는 저장본 응답({found, summary, ...}) 둘 다 처리
         var d = result.data || result;  // 분석 응답이면 result.data, 저장본이면 result 자체
-        var sev = (d.severity || '').toLowerCase();
+        var sev = String(d.severity || '').toLowerCase();
         var sevMap = {
             critical: { color: '#7F1D1D', bg: '#FECACA', icon: '🔥', label: 'CRITICAL' },
             high:     { color: '#7C2D12', bg: '#FED7AA', icon: '⚠️',  label: 'HIGH' },
@@ -1950,7 +1950,7 @@
         html += '  <div class="ai-sev-icon">' + sm.icon + '</div>';
         html += '  <div style="flex:1;min-width:0">';
         html += '    <div class="ai-sev-label">위험도</div>';
-        html += '    <div class="ai-sev-value">' + sm.label + '</div>';
+        html += '    <div class="ai-sev-value">' + escHtml(sm.label) + '</div>';
         if (d.severityDesc) html += '    <div style="font-size:14px;line-height:1.5;margin-top:6px;opacity:.92">' + escHtml(d.severityDesc) + '</div>';
         html += '  </div>';
         html += '  <div style="text-align:right;font-size:11px;opacity:.65">';
@@ -1962,7 +1962,9 @@
             html += '    <div>' + escHtml(atStr) + '</div>';
         }
         if (result.model || d.model) html += '    <div>model: ' + escHtml(result.model || d.model) + '</div>';
-        if (result.latencyMs || d.latencyMs) html += '    <div>latency: ' + (result.latencyMs || d.latencyMs) + 'ms</div>';
+        // 저장본은 저장 API 를 거친 값이라 숫자라는 보장이 없다 — 숫자로 바꿔 쓴다(S3-001).
+        var latency = Number(result.latencyMs || d.latencyMs);
+        if (isFinite(latency) && latency > 0) html += '    <div>latency: ' + Math.round(latency) + 'ms</div>';
         html += '  </div>';
         html += '</div>';
 

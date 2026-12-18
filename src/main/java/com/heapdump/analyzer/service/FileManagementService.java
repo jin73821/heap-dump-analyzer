@@ -3,6 +3,7 @@ package com.heapdump.analyzer.service;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.HeapAnalysisResult;
 import com.heapdump.analyzer.model.HeapDumpFile;
+import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.FilenameValidator;
 import com.heapdump.analyzer.util.FormatUtils;
 import org.slf4j.Logger;
@@ -124,6 +125,23 @@ public class FileManagementService {
         }
         int dot = name.lastIndexOf('.');
         return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    /** MAT 가 덤프 옆에 만드는 인덱스 종류 — {@code {base}.{종류}.index} (MAT 1.16 실측). */
+    static final java.util.Set<String> MAT_INDEX_KINDS = java.util.Set.of(
+            "a2s", "domIn", "domOut", "i2sv2", "idx", "inbound", "o2c", "o2hprof", "o2ret", "outbound");
+
+    /**
+     * {@code name} 이 덤프 {@code base} 의 MAT 산출물인가 — {@code {base}.index}·{@code {base}.threads}·
+     * {@code {base}.{종류}.index}({@link #MAT_INDEX_KINDS})만 참이다 (보안 조사 S3-008).
+     * 이름 앞부분만 같은 다른 덤프({@code app.prod.hprof}·{@code app.20261215.hprof.gz})나 실행 파일은 거짓이다.
+     */
+    public static boolean isMatArtifactOf(String base, String name) {
+        if (base == null || base.isEmpty() || name == null || !name.startsWith(base + ".")) return false;
+        String rest = name.substring(base.length() + 1);
+        if (rest.equals("index") || rest.equals("threads")) return true;
+        if (!rest.endsWith(".index")) return false;
+        return MAT_INDEX_KINDS.contains(rest.substring(0, rest.length() - ".index".length()));
     }
 
     public String getExtension(String name) {
@@ -299,6 +317,11 @@ public class FileManagementService {
                     logger.warn("[Upload] Rejected: invalid or missing filename");
                     return new IllegalArgumentException("Invalid filename");
                 });
+        // 보안 조사 S3-010: 줄바꿈·탭·ESC 가 든 이름은 받지 않는다 — 감사 로그·DB 에 그대로 들어가 가짜 로그 줄을 만든다
+        if (FilenameValidator.hasControlChars(filename)) {
+            logger.warn("[Upload] Rejected: control characters in filename '{}'", AuthUtil.logSafe(filename));
+            throw new IllegalArgumentException("Invalid filename: contains control characters");
+        }
 
         logger.info("[Upload] Started: filename={}, size={}, contentType={}, allowAllExtensions={}",
                 filename, FormatUtils.formatBytes(file.getSize()), file.getContentType(), allowAllExtensions);
@@ -405,10 +428,10 @@ public class FileManagementService {
         }
 
         // 관련 MAT 인덱스 파일 삭제 (예: heapdump.a2s.index, heapdump.threads 등)
+        // 보안 조사 S3-008: 종전엔 '{base}.' 로 시작하는 파일을 전부 지워 app.hprof 삭제가 app.prod.hprof·app.20261215.hprof.gz 까지 지웠다.
         String baseName = stripExtension(safe);
         File parentDir = dumpFilesDirectory();
-        File[] relatedFiles = parentDir.listFiles((dir, name) ->
-                name.startsWith(baseName + ".") && !name.equals(safe));
+        File[] relatedFiles = parentDir.listFiles((dir, name) -> isMatArtifactOf(baseName, name));
         int relatedCount = 0;
         if (relatedFiles != null) {
             for (File related : relatedFiles) {

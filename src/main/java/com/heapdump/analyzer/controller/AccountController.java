@@ -73,6 +73,8 @@ public class AccountController {
                 .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
         model.addAttribute("user", user);
         model.addAttribute("memoAutosave", UserService.isMemoAutosaveOn(user));
+        // 메모장 폰트도 렌더 시점에 내려준다 — 스크립트로 나중에 바꾸면 다른 글꼴로 한 번 그려져 흔들린다 (함정 111)
+        model.addAttribute("memoFont", UserService.memoFontOf(user));
         // 레이아웃은 서버가 렌더 시점에 <html> 클래스로 내려준다 — 클라이언트 스크립트로 적용하면 화면이 한 번 튄다
         model.addAttribute("accountLayout", UserService.accountLayoutOf(user));
         // 비밀번호 만료 정책 상태 (본인 계정 기준) — 표시 문자열은 컨트롤러에서 조립(Thymeleaf 단순화)
@@ -149,6 +151,7 @@ public class AccountController {
                 .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
         model.addAttribute("user", user);
         model.addAttribute("memoAutosave", UserService.isMemoAutosaveOn(user));
+        model.addAttribute("memoFont", UserService.memoFontOf(user));   // 함정 111
         return "account-memo";
     }
 

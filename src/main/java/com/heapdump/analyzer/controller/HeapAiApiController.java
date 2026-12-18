@@ -205,6 +205,8 @@ public class HeapAiApiController {
         String prompt = (String) body.get("prompt");
         String filename = (String) body.get("filename");
         Boolean save = body.get("save") instanceof Boolean ? (Boolean) body.get("save") : true;
+        // S3-001: 이 값이 그대로 인사이트 저장 키가 된다 — 다른 분석 종류의 키(__compare__: 등)를 쓰지 못하게 LLM 호출 전에 막는다.
+        if (filename != null && !filename.isEmpty()) filename = heapInsightKey(filename);
 
         if (prompt == null || prompt.trim().isEmpty()) {
             logger.warn("[AI-Insight] 분석 요청 거부 — 프롬프트 비어있음 (file={})", filename);
@@ -278,13 +280,14 @@ public class HeapAiApiController {
 
         if (success && filename != null && !filename.isEmpty() && Boolean.TRUE.equals(save)) {
             Map<String, Object> toStore = new LinkedHashMap<>();
-            toStore.put("model", result.get("model"));
-            toStore.put("latencyMs", result.get("latencyMs"));
             if (dataObj instanceof Map) {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> dataMap = (Map<String, Object>) dataObj;
                 toStore.putAll(dataMap);
             }
+            // 서버 값은 LLM 응답 뒤에 넣는다 — 프롬프트는 클라이언트가 보내므로 응답 JSON 이 이 필드를 덮어쓰면 안 된다(S3-001).
+            toStore.put("model", result.get("model"));
+            toStore.put("latencyMs", result.get("latencyMs"));
             try {
                 aiInsight.saveAiInsight(filename, toStore);
                 result.put("saved", true);
@@ -329,14 +332,20 @@ public class HeapAiApiController {
             resp.put("error", "insightData 가 비어있거나 형식이 올바르지 않습니다.");
             return ResponseEntity.badRequest().body(resp);
         }
+        // S3-001: 키는 힙 덤프 파일명만 받는다 — 비교·GC·스레드·코어 인사이트 키(__compare__: 등)에 쓰면 그 화면에 그대로 나간다.
+        filename = heapInsightKey(filename);
         @SuppressWarnings("unchecked")
         Map<String, Object> insightData = (Map<String, Object>) dataObj;
+        // 클라이언트가 보낸 맵이다 — 숫자 필드는 숫자만 받는다(화면이 단위를 붙여 그대로 출력하는 값).
+        if (insightData.containsKey("latencyMs") && !(insightData.get("latencyMs") instanceof Number)) {
+            insightData.remove("latencyMs");
+        }
         // ⚠ 우회 저장 경로 — retryPayload 는 클라이언트가 돌려보내는 값이라 다시 가린다(이미 가린 값은 건수 0).
         MaskResult remasked = guard.maskInPlace(insightData);
         if (!remasked.isEmpty()) guard.recordOutput(AuthUtil.who(authentication), remasked);
 
         logger.info("[AI-Insight][SAVE-RETRY] 수동 저장 요청 — file='{}', severity={}, model={}",
-            filename, insightData.get("severity"), insightData.get("model"));
+            filename, AuthUtil.logSafe(insightData.get("severity")), AuthUtil.logSafe(insightData.get("model")));
 
         try {
             aiInsight.saveAiInsight(filename, insightData);
@@ -358,6 +367,8 @@ public class HeapAiApiController {
     @GetMapping("/api/llm/insight/{filename}")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> getAiInsight(@PathVariable String filename) {
+        // S3-005: 힙 덤프 파일명만 받는다 — 합성 키(__gclog__: 등)로 다른 분석 종류의 AI 결과를 읽지 못하게 (거부는 400)
+        filename = heapInsightKey(filename);
         logger.debug("[AI-Insight][LOAD] 저장된 인사이트 조회 시작 — file='{}'", filename);
         Map<String, Object> insight = aiInsight.loadAiInsight(filename);
         if (insight == null) {
@@ -377,6 +388,8 @@ public class HeapAiApiController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> deleteAiInsight(@PathVariable String filename,
                                                                Authentication authentication) {
+        // S3-005: 저장·분석과 같은 키 검사 — 합성 키(__compare__:·__gclog__: 등)로 다른 화면의 AI 결과를 지우지 못하게 (거부는 400)
+        filename = heapInsightKey(filename);
         boolean deleted = aiInsight.deleteAiInsight(filename);
         if (deleted) {
             logger.info("[AI-Insight] action=delete-insight file={} deleted=true by={}",
@@ -441,6 +454,8 @@ public class HeapAiApiController {
         if (dataObj instanceof Map) {
             @SuppressWarnings("unchecked")
             Map<String, Object> dm = (Map<String, Object>) dataObj;
+            // S3-001: 프롬프트를 클라이언트가 정하므로 응답 JSON 도 믿지 않는다 — 위험도는 4개 값으로 맞춰 응답·저장 둘 다에 쓴다.
+            normalizeCompareSeverity(dm);
             severity = (String) dm.get("severity");
         }
         if (success) {
@@ -453,15 +468,16 @@ public class HeapAiApiController {
 
         if (success && Boolean.TRUE.equals(save)) {
             Map<String, Object> toStore = new LinkedHashMap<>();
-            toStore.put("model",     result.get("model"));
-            toStore.put("latencyMs", result.get("latencyMs"));
-            toStore.put("compareBase",   base);
-            toStore.put("compareTarget", target);
             if (dataObj instanceof Map) {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> dataMap = (Map<String, Object>) dataObj;
                 toStore.putAll(dataMap);
             }
+            // 서버 값은 LLM 응답 뒤에 넣어 응답 JSON 이 덮어쓰지 못하게 한다(S3-001 — 종전엔 putAll 이 뒤라 latencyMs 를 LLM 이 정할 수 있었다).
+            toStore.put("model",     result.get("model"));
+            toStore.put("latencyMs", result.get("latencyMs"));
+            toStore.put("compareBase",   base);
+            toStore.put("compareTarget", target);
             try {
                 aiInsight.saveAiInsight(key, toStore);
                 result.put("saved", true);
@@ -520,6 +536,51 @@ public class HeapAiApiController {
         res.put("base", base);
         res.put("target", target);
         return ResponseEntity.ok(res);
+    }
+
+    /**
+     * 힙 덤프 AI 인사이트 저장 키 (S3-001).
+     *
+     * <p>{@code ai_insights} 는 키 앞머리로 분석 종류를 나눈다 — {@code __compare__:}·{@code __gclog__:}·{@code __threaddump__:}·
+     * {@code __core__:}·{@code __heapthreads__:}. 힙 API 가 이 모양의 키를 받으면 다른 화면의 AI 결과를 덮어쓴다
+     * (비교 화면은 그 값을 그대로 그렸다). 그래서 힙 파일명 검사({@link FilenameValidator#validate})를 거친 뒤
+     * <b>밑줄로 시작하고 콜론이 든 이름</b>을 거부한다.
+     *
+     * <p>확장자 제한을 끈 상태(관리자 토글)에서도 막히도록 앞머리를 따로 보고, DB 비교 규칙(대소문자·전각·악센트를
+     * 같게 볼 수 있다)에 기대지 않도록 전각·결합 문자·서식 문자를 걷어 낸 모양으로 판정한다.
+     */
+    static String heapInsightKey(String filename) {
+        String safe = FilenameValidator.validate(filename);
+        if (looksLikeSyntheticInsightKey(safe)) {
+            throw new IllegalArgumentException("Invalid filename: reserved AI insight key");
+        }
+        return safe;
+    }
+
+    static boolean looksLikeSyntheticInsightKey(String name) {
+        String folded = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKD)
+                .replaceAll("[\\p{M}\\p{Cf}]", "");
+        folded = java.text.Normalizer.normalize(folded, java.text.Normalizer.Form.NFKC).stripLeading();
+        return folded.startsWith("_") && folded.indexOf(':') >= 0;
+    }
+
+    private static final List<String> COMPARE_SEVERITIES = List.of("critical", "high", "medium", "low");
+
+    /**
+     * 비교 인사이트 위험도를 {@code critical|high|medium|low} 로 맞춘다 (S3-001). "High (근거…)" 처럼 앞머리만 맞으면 그 값,
+     * 모르면 지우고 원문 앞 200자를 {@code severityRaw} 로 남긴다(화면은 UNKNOWN). 비교 프롬프트는 소문자 4개 값을 요구한다.
+     */
+    static void normalizeCompareSeverity(Map<String, Object> data) {
+        Object v = data.get("severity");
+        if (v == null) return;
+        String s = String.valueOf(v).trim();
+        String head = s.split("[\\s(:,;/|-]", 2)[0].toLowerCase(java.util.Locale.ROOT);
+        if (COMPARE_SEVERITIES.contains(head)) {
+            data.put("severity", head);
+            return;
+        }
+        data.remove("severity");
+        if (!s.isEmpty()) data.put("severityRaw", s.length() > 200 ? s.substring(0, 200) : s);
     }
 
     /** "__compare__:" + sha256(base+"|"+target).substring(0,40). 순서 바뀌면 다른 키. */

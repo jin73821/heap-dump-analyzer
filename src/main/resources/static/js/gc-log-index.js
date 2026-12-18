@@ -127,7 +127,8 @@
         if (chips) {
             chips.innerHTML = _files.length < 2 ? '' : _files.map(function (f) {
                 return '<span class="gcl-chip-file"><span class="gcl-chip-name" title="' + esc(f.name) + '">' + esc(f.name) + '</span>'
-                    + '<button type="button" class="gcl-chip-x" onclick="removeGcFile(\'' + esc(f.name).replace(/'/g, "\\'") + '\')" aria-label="제외">&times;</button></span>';
+                    // S3-006: 파일명은 data-* 로만 넘긴다 — onclick 의 JS 문자열에 넣으면 &#39; 가 ' 로 되돌아가 문자열을 벗어난다(함정 112)
+                    + '<button type="button" class="gcl-chip-x" data-name="' + esc(f.name) + '" onclick="removeGcFile(this.dataset.name)" aria-label="제외">&times;</button></span>';
             }).join('');
         }
         syncCta();

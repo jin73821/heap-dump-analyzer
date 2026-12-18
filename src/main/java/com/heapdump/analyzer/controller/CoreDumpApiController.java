@@ -7,6 +7,7 @@ import com.heapdump.analyzer.model.entity.TargetServer;
 import com.heapdump.analyzer.service.CoreDumpAnalyzerService;
 import com.heapdump.analyzer.service.CoreDumpPdfReportService;
 import com.heapdump.analyzer.service.CoreDumpSysrootService;
+import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.FormatUtils;
 import com.heapdump.analyzer.util.HttpHeaderValues;
 import org.slf4j.Logger;
@@ -68,7 +69,7 @@ public class CoreDumpApiController {
             safe = analyzerService.validateCoreDumpFilename(originalName);
         } catch (IllegalArgumentException e) {
             logger.warn("[CoreDump] 파일명 검증 실패: originalName='{}', reason='{}', by={}",
-                    originalName, e.getMessage(), who);
+                    AuthUtil.logSafe(originalName), e.getMessage(), who);
             return ResponseEntity.badRequest().body(Map.of("status", "error",
                     "message", e.getMessage()));
         }

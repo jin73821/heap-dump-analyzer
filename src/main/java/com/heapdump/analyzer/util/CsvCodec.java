@@ -115,6 +115,28 @@ public final class CsvCodec {
     }
 
     /**
+     * 표계산(엑셀)으로 여는 내보내기용 셀 — {@link #neutralizeFormula} 뒤 {@link #cell} (보안 조사 S3-014).
+     * 숫자 값은 그대로 둔다(음수가 {@code '-1} 이 되지 않게).
+     *
+     * <p>⚠ RAG 학습 CSV({@code RagCorpusService.exportLearningCsv})에는 쓰지 않는다 — 색인기가 읽고, 가져오기와
+     * 바이트 단위로 왕복해야 하는 기계용 파일이라 앞에 붙인 {@code '} 가 본문이 된다.
+     */
+    public static String spreadsheetCell(Object v) {
+        if (v == null || v instanceof Number) return cell(v);
+        return cell(neutralizeFormula(String.valueOf(v)));
+    }
+
+    /**
+     * 엑셀 수식 주입(CSV Injection) 중화 — {@code = + - @} 탭·CR 로 시작하는 값은 앞에 {@code '} 를 붙여 글자로 열리게 한다
+     * (OWASP 'CSV Injection' 권고 문자). null·빈 값은 그대로.
+     */
+    public static String neutralizeFormula(String v) {
+        if (v == null || v.isEmpty()) return v;
+        char c = v.charAt(0);
+        return (c == '=' || c == '+' || c == '-' || c == '@' || c == '\t' || c == '\r') ? "'" + v : v;
+    }
+
+    /**
      * 셀 이스케이프 (RFC 4180 최소 인용). {@code ServerController.csvCell} 에서 옮겨 왔다 —
      * 두 곳에 같은 규칙이 흩어지면 언젠가 갈라진다.
      */

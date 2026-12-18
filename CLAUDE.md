@@ -28,10 +28,10 @@ Always respond in Korean (한국어). Code and technical identifiers remain in E
 
 | 문서 | 함정 번호 |
 |---|---|
-| `FRONTEND.md` | 4 · 6 · 7 · 8 · 11 · 12 · 13 · 14 · 17 · 18 · 19 · 22 · 23 · 26 · 30 · 33 · 35 · 36 · 59 · 65 · 92 · 96 · 97 · 102 |
+| `FRONTEND.md` | 4 · 6 · 7 · 8 · 11 · 12 · 13 · 14 · 17 · 18 · 19 · 22 · 23 · 26 · 30 · 33 · 35 · 36 · 59 · 65 · 92 · 96 · 97 · 102 · 111 · 112 |
 | `AUTH_SECURITY.md` | 1 · 2 · 3 · 15 · 21 · 27 · 38 · 47 · 69 · 70 · 93 · 99 · 104 · 105 · 106 · 108 |
-| `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 · 98 · 100 · 101 · 103 · 107 · 109 |
-| `LLM_RAG.md` | 31 · 32 · 39 · 40 · 41 · 42 · 43 · 44 · 81 · 82 · 83 · 84 · 85 · 86 · 87 · 88 · 89 · 94 |
+| `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 · 98 · 100 · 101 · 103 · 107 · 109 · 113 · 114 · 115 |
+| `LLM_RAG.md` | 31 · 32 · 39 · 40 · 41 · 42 · 43 · 44 · 81 · 82 · 83 · 84 · 85 · 86 · 87 · 88 · 89 · 94 · 110 |
 | `GC_LOG.md` | 49 · 50 · 51 · 52 · 53 · 54 · 55 · 57 · 58 · 60 · 61 · 62 · 63 · 64 · 66 · 67 · 68 |
 | `THREAD_DUMP.md` | 72 · 73 · 74 · 75 · 76 · 77 · 78 · 79 · 80 · 90 · 91 · 95 |
 
@@ -57,7 +57,7 @@ Java Spring Boot **4.1.3** + Java **17** (런타임 OpenJDK 21) 웹앱. 분석 �
 
 ```bash
 mvn clean package -DskipTests           # 빌드 (10~13초)
-mvn test                                 # 단위 테스트 전체 1618건 (라이브 4건 기본 skip, 약 35초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
+mvn test                                 # 단위 테스트 전체 1657건 (라이브 4건 기본 skip, 약 35초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
 mvn test -Dtest=HttpHeaderValuesTest     # 단일 클래스
 mvn test -Dtest='HttpHeaderValuesTest#메서드명'   # 단일 메서드
 mvn test -Dtest=ChromaLiveIntegrationTest -Dchroma.live=true   # Chroma 라이브 통합 (실행 중인 Chroma 스택 필요)
@@ -111,6 +111,7 @@ Spring MVC + JPA + MariaDB. **하이브리드 저장**: 메타데이터 + 분석
 - **클라이언트 IP 는 `ClientIp.resolve(req)` 로만 얻는다.** `X-Forwarded-For` 를 직접 읽지 말 것. 프록시 뒤 배포는 계정 관리 → 설정 → "Client IP (Proxy)" 에서 프록시 IP 사용을 켜고 프록시 주소를 넣는다(기본 OFF).
 - **파일 조작(업로드·삭제·다운로드·분류·페어링·전송·분석 시작/취소) 핸들러는 `Authentication`/`Principal` 을 받아 `by=AuthUtil.who(…)` 를 남긴다.** 별도 스레드에서 끝나는 작업은 요청 스레드에서 수행자를 잡아 넘긴다. `FileOpAuditActorTest` 가 파일 컨트롤러 7종의 POST/DELETE·다운로드 핸들러를 검사한다.
 - **빈 catch 금지.** JS 는 `Common.logIgnored`/`logError`, Java 는 `logger.debug`/`warn` 을 쓴다.
+- **인라인 `onclick="…"` 의 JS 문자열에 값을 이어 붙이지 않는다.** `escHtml` 은 JS 문자열을 지키지 못한다 — 값은 `data-*`(escHtml)에 두고 `this.dataset` 으로 읽는다 (함정 112).
 - **런타임 설정 추가는 5곳 동기화** (`HeapDumpConfig` `@Value` · `init()` · 3-hook). 변경은 `HeapDumpAnalyzerService` setter 를 거친다 (함정 40). `application.properties` 에 기본값 줄도 넣는다 — 동기화는 있는 줄만 바꾼다.
 - **`application.properties` 에 값을 쓰는 코드는 `PropertiesLines.replaceValues` 를 거친다.** `key + "=" + value` 로 이으면 줄바꿈으로 다른 속성 줄이 생긴다 (함정 107).
 - **ID/PW 인증 제공자는 `SecurityConfig.daoAuthenticationProvider` 빈 하나다.** `HttpSecurity` 에 따로 등록하지 말 것 — 잠김 검사가 비밀번호 앞으로 돌아온다 (함정 106).

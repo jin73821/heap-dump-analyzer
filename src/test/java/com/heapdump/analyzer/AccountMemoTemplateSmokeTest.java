@@ -94,6 +94,7 @@ class AccountMemoTemplateSmokeTest {
         m.put("_csrf", new CsrfStub());
         m.put("user", user);
         m.put("memoAutosave", true);
+        m.put("memoFont", "d2coding");
         m.put("accountLayout", "stack");
         m.put("isAdmin", false);
         // 비밀번호 만료 정책 비활성 상태
@@ -267,5 +268,77 @@ class AccountMemoTemplateSmokeTest {
         assertFalse(popup.contains("saveBtn.disabled"), "/account/memo 가 disabled 를 직접 만진다 — 헬퍼와 다툰다");
         assertTrue(popup.contains(".bar button.memo-spin-btn:disabled { opacity: 1; }"),
                 "/account/memo 저장 중 버튼이 흐려져 흰 스피너가 묻힌다");
+    }
+
+    /** {@code <textarea id="memoBox" ...>} 여는 태그만. */
+    private static String memoBoxTag(String html) {
+        int s = html.indexOf("<textarea id=\"memoBox\"");
+        assertTrue(s >= 0, "메모 칸이 없다");
+        return html.substring(s, html.indexOf('>', s) + 1);
+    }
+
+    /** {@code <select id=...>} … {@code </select>} 블록. */
+    private static String selectBlock(String html, String id) {
+        int s = html.indexOf("<select id=\"" + id + "\"");
+        assertTrue(s >= 0, id + " 선택 상자가 없다");
+        return html.substring(s, html.indexOf("</select>", s));
+    }
+
+    private static String head(String html) {
+        return html.substring(0, html.indexOf("</head>"));
+    }
+
+    @Test
+    @DisplayName("메모 글꼴은 서버가 렌더한다 — 칸의 data-memo-font·선택값·글꼴 preload (함정 111, 2026-12-18)")
+    void memoFontIsServerRendered() {
+        for (String font : new String[] {"d2coding", "jb+nanum", "nanum", "system"}) {
+            Map<String, Object> model = memoModel();
+            model.put("memoFont", font);
+            for (String[] page : new String[][] {{"account", "memoFontSelect"}, {"account-memo", "fontSel"}}) {
+                String html = render(page[0], model);
+                String where = page[0] + "/" + font + ": ";
+
+                assertTrue(memoBoxTag(html).contains("data-memo-font=\"" + font + "\""),
+                        where + "메모 칸에 저장된 글꼴이 실려 있지 않다 — 스크립트가 바꾸기 전까지 다른 글꼴로 그려진다: " + memoBoxTag(html));
+
+                String sel = selectBlock(html, page[1]);
+                int n = sel.split("selected=\"selected\"", -1).length - 1;
+                assertTrue(n == 1 && sel.contains("value=\"" + font + "\" selected=\"selected\""),
+                        where + "선택 상자에 저장값이 선택돼 있지 않다 — 스크립트가 바꿀 때 상자 폭이 바뀌어 도구줄이 움직인다: " + sel);
+
+                String h = head(html);
+                boolean d2 = h.contains("rel=\"preload\" href=\"/fonts/D2Coding-Regular.woff2\" as=\"font\" type=\"font/woff2\" crossorigin");
+                boolean jb = h.contains("rel=\"preload\" href=\"/fonts/JetBrainsMono-Regular-latin.woff2\" as=\"font\" type=\"font/woff2\" crossorigin");
+                assertTrue(d2 == font.equals("d2coding") && jb == font.equals("jb+nanum"),
+                        where + "글꼴 preload 가 저장값과 다르다 (d2=" + d2 + ", jb=" + jb + ")");
+                assertTrue(!d2 && !jb || h.indexOf("rel=\"preload\"") < h.indexOf("/css/common.css"),
+                        where + "preload 는 common.css 보다 먼저 와야 받기 시작이 늦지 않다");
+
+                // 글꼴은 속성으로만 바꾼다 — 인라인 font-family 가 남으면 CSS 규칙(단일 출처)을 가린다
+                assertFalse(html.contains("style.fontFamily"), where + "스크립트가 인라인 font-family 를 쓴다");
+                assertFalse(html.contains("Memo.FONTS") || html.contains("Memo.fontFamily"),
+                        where + "없앤 Memo.FONTS/fontFamily 를 아직 부른다");
+            }
+        }
+        // /account 의 .memo-area 기본 글꼴이 남으면 저장값과 다른 글꼴(D2Coding)로 먼저 그려진다
+        String acct = render("account", memoModel());
+        int a = acct.indexOf(".memo-area {");
+        String rule = acct.substring(a, acct.indexOf('}', a));
+        assertFalse(rule.contains("font-family"), ".memo-area 가 글꼴을 정한다 — data-memo-font 규칙과 다툰다: " + rule);
+    }
+
+    @Test
+    @DisplayName("저장된 글꼴이 없거나 목록 밖이면 d2coding 으로 내려준다 (UserService.memoFontOf)")
+    void memoFontOfFallsBackToD2coding() {
+        User u = new User();
+        assertTrue("d2coding".equals(com.heapdump.analyzer.service.UserService.memoFontOf(u)), "null 이 d2coding 으로 바뀌지 않는다");
+        assertTrue("d2coding".equals(com.heapdump.analyzer.service.UserService.memoFontOf(null)));
+        u.setMemoFont("comic-sans");
+        assertTrue("d2coding".equals(com.heapdump.analyzer.service.UserService.memoFontOf(u)),
+                "목록 밖 값이 그대로 나간다 — 맞는 CSS 규칙이 없어 브라우저 기본 글꼴로 그려진다");
+        for (String k : com.heapdump.analyzer.service.UserService.ALLOWED_MEMO_FONTS) {
+            u.setMemoFont(k);
+            assertTrue(k.equals(com.heapdump.analyzer.service.UserService.memoFontOf(u)), k + " 가 그대로 나가지 않는다");
+        }
     }
 }

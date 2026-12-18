@@ -105,11 +105,11 @@ public class HeapFileApiController {
         String originalName = file.getOriginalFilename();
         Map<String, Object> resp = new LinkedHashMap<>();
         String who = authentication != null ? authentication.getName() : "unknown";
-        logger.info("[Upload API] Request: filename={}, size={}, by={}", originalName, FormatUtils.formatBytes(file.getSize()), who);
+        logger.info("[Upload API] Request: filename={}, size={}, by={}", AuthUtil.logSafe(originalName), FormatUtils.formatBytes(file.getSize()), who);
         // 중복 내용 경고 모달에서 [업로드] 를 누른 경우 — 클라이언트만 아는 결정이라 여기서 남기지 않으면 흔적이 없다
         if (dupContentOf != null && !dupContentOf.isBlank()) {
             logger.warn("[Upload API] Proceeding despite duplicate content: '{}' has same content as existing '{}' (user ignored warning), by={}",
-                    originalName, new File(dupContentOf).getName(), who);
+                    AuthUtil.logSafe(originalName), AuthUtil.logSafe(new File(dupContentOf).getName()), who);
         }
         try {
             if (file.isEmpty()) {
@@ -126,12 +126,12 @@ public class HeapFileApiController {
             logger.info("[Upload API] Success: {} (by={})", filename, who);
             return ResponseEntity.ok(resp);
         } catch (IllegalArgumentException e) {
-            logger.warn("[Upload API] Validation failed for '{}' by={}: {}", originalName, who, e.getMessage());
+            logger.warn("[Upload API] Validation failed for '{}' by={}: {}", AuthUtil.logSafe(originalName), who, e.getMessage());
             resp.put("status", "error");
             resp.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(resp);
         } catch (IOException e) {
-            logger.error("[Upload API] IO error for '{}' by={}: {}", originalName, who, e.getMessage(), e);
+            logger.error("[Upload API] IO error for '{}' by={}: {}", AuthUtil.logSafe(originalName), who, e.getMessage(), e);
             resp.put("status", "error");
             resp.put("message", "Upload failed: " + e.getMessage());
             return ResponseEntity.status(500).body(resp);

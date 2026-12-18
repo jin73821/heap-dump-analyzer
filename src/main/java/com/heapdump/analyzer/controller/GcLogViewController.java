@@ -94,8 +94,9 @@ public class GcLogViewController {
         GcLogResult result = null;
         if (GcLogAnalysisEntity.STATUS_SUCCESS.equals(status)) result = service.loadResult(safe).orElse(null);
         model.addAttribute("result", result);
-        // 결과 JSON 은 <script type="application/json"> 에 th:utext 로 넣는다(함정 23 회피). '</' 는 반드시 이스케이프.
-        model.addAttribute("resultJson", result == null ? "null" : GcLogResultCodec.toJson(result).replace("</", "<\\/"));
+        // 결과 JSON 은 <script type="application/json"> 에 th:utext 로 넣는다(함정 23 회피). < > & 는 반드시 이스케이프 —
+        // 결과에 로그 원문 앞 40줄이 들어가 '<!--<script>' 한 줄이 화면을 통째로 삼켰다(보안 조사 S3-003).
+        model.addAttribute("resultJson", result == null ? "null" : com.heapdump.analyzer.util.JsonDataIsland.escape(GcLogResultCodec.toJson(result)));
         model.addAttribute("candidates", entity.map(matchService::candidatesOf).orElse(List.of()));
         // 이어 붙인 구성 — 화면이 '구성 파일 N개' 알약과 누락 안내를 서버 렌더로 띄운다(함정 63: 파일이 사라지면 재분석이 막힌다)
         List<String> members = entity.map(e -> service.parseMembers(e.getMemberFiles()).stream()

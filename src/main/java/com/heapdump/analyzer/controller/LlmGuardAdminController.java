@@ -364,11 +364,9 @@ public class LlmGuardAdminController {
         return new ResponseEntity<>("﻿" + CsvCodec.write(header, out), headers, HttpStatus.OK);
     }
 
-    /** 엑셀 수식 주입 방지 — =,+,-,@ 로 시작하는 셀은 앞에 ' 를 붙인다(관리자 입력·사용자 발췌가 들어간다). */
+    /** 엑셀 수식 주입 방지 — =,+,-,@ 로 시작하는 셀은 앞에 ' 를 붙인다(관리자 입력·사용자 발췌가 들어간다). 규칙은 {@link CsvCodec#neutralizeFormula} 한 곳. */
     static String safeCell(String v) {
-        if (v == null || v.isEmpty()) return v;
-        char c = v.charAt(0);
-        return (c == '=' || c == '+' || c == '-' || c == '@' || c == '\t' || c == '\r') ? "'" + v : v;
+        return CsvCodec.neutralizeFormula(v);
     }
 
     @GetMapping("/stats")

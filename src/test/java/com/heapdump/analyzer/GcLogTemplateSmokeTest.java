@@ -187,10 +187,11 @@ class GcLogTemplateSmokeTest {
         GcLogResult.Finding f = new GcLogResult.Finding();
         f.setCode("HUMONGOUS_HEAVY"); f.setSeverity("Medium"); f.setTitle("Humongous <script>alert(1)</script>"); f.setDetail("d"); f.setAdvice("a");
         r.getFindings().add(f);
-        r.getRawSample().getHead().add("</script><b>x</b>");   // 결과 JSON 안의 닫힘 태그 — 컨트롤러가 '</' 를 이스케이프한다
+        r.getRawSample().getHead().add("</script><b>x</b>");   // 결과 JSON 안의 닫힘 태그 — 컨트롤러가 < > & 를 이스케이프한다
+        r.getRawSample().getHead().add("<!--<script>");        // S3-003: 이중 이스케이프 상태로 뒤 마크업을 삼키던 줄
         GcLogResult.FullGcSummary fs = new GcLogResult.FullGcSummary(); fs.setTotal(3); fs.setHeapPressureCount(2); fs.getPressureByCause().put("Ergonomics", 2);
         r.setFullGcSummary(fs);
-        String json = GcLogResultCodec.toJson(r).replace("</", "<\\/");
+        String json = com.heapdump.analyzer.util.JsonDataIsland.escape(GcLogResultCodec.toJson(r));
         Map<String, Object> ok = new LinkedHashMap<>();
         ok.put("filename", "gc.log.0");
         ok.put("entity", entity("gc.log.0", "SUCCESS", "was01", "app_20260914.hprof", "auto"));
@@ -229,7 +230,9 @@ class GcLogTemplateSmokeTest {
         assertTrue(payload.contains("HUMONGOUS_HEAVY"), "결과 JSON 이 실렸다");
         assertTrue(payload.contains("\"fullGcSummary\":{") && payload.contains("\"heapPressureCount\":2"), "분류 블록이 JSON 에 실린다");
         assertFalse(payload.contains("</script>"), "JSON 안의 '</script>' 가 살아 있으면 스크립트 블록이 조기 종료된다");
-        assertTrue(payload.contains("<\\/script>"), "이스케이프된 닫힘 태그");
+        assertFalse(payload.substring(payload.indexOf('>') + 1).contains("<"), "S3-003: 섬 안에 '<' 가 남으면 '<!--<script>' 로 뒤 마크업을 삼킨다");
+        assertTrue(payload.contains("\\u003c/script\\u003e") && payload.contains("\\u003c!--\\u003cscript\\u003e"), "유니코드 이스케이프된 태그");
+        assertTrue(h.indexOf("/js/gc-log-analyze.js") > jsEnd, "섬 뒤 스크립트가 살아 있다");
         assertTrue(h.contains("app_20260914.hprof") && h.contains(">자동</span>"), "매칭 칩");
         assertTrue(h.contains("id=\"matchPickModal\"") && h.contains("id=\"matchPickList\""), "힙 덤프 선택 모달");
         assertTrue(h.contains("/js/lib/chart.umd.min.js") && h.contains("/js/table-grid.js"), "Chart.js·table-grid 로드");

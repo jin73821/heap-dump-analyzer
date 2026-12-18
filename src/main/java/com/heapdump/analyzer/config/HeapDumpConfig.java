@@ -365,6 +365,15 @@ public class HeapDumpConfig {
     @Value("${coredump.timeout.minutes:10}")
     private int coreDumpTimeoutMinutes;
 
+    /**
+     * 코어 덤프 소스 보기가 여는 디렉토리(쉼표 구분, 절대경로) — 보안 조사 S3-004. @Value 전용(화면 설정 없음).
+     * 업로드한 코어·실행 파일의 디버그 정보({@code #line})가 프레임 위치를 정하므로, 이 루트 밖은 열지 않는다.
+     */
+    @Value("${coredump.source.allowed-roots:" + DEFAULT_CORE_SOURCE_ROOTS + "}")
+    private String coreDumpSourceAllowedRoots;
+
+    public static final String DEFAULT_CORE_SOURCE_ROOTS = "/usr/src,/usr/include,/usr/local/src,/usr/local/include";
+
     // ── 스레드 덤프 설정 (2026-11-26) — @Value 전용: 런타임 변경 없음(gclog.* 와 같은 정책, 5-place 미적용) ──
     @Value("${threaddump.directory:/opt/threaddumps}")
     private String threadDumpDirectory;
@@ -745,6 +754,19 @@ public class HeapDumpConfig {
     public boolean isGdbCliReady()               { return gdbCliReady; }
     public String  getGdbCliStatusMessage()      { return gdbCliStatusMessage; }
     public int     getCoreDumpTimeoutMinutes()   { return coreDumpTimeoutMinutes; }
+
+    /** 소스 보기 허용 루트 — 절대경로만, 빈 칸·상대경로는 버린다. 비면 소스 보기가 모두 거부된다. */
+    public java.util.List<String> getCoreDumpSourceAllowedRoots() {
+        return parseSourceRoots(coreDumpSourceAllowedRoots);
+    }
+
+    public static java.util.List<String> parseSourceRoots(String raw) {
+        if (raw == null || raw.isBlank()) return java.util.List.of();
+        return java.util.Arrays.stream(raw.split(","))
+                .map(String::trim)
+                .filter(s -> s.startsWith("/"))
+                .toList();
+    }
 
     // ── 스레드 덤프 getters ───────────────────────────────────────
     public String  getThreadDumpDirectory()              { return threadDumpDirectory; }

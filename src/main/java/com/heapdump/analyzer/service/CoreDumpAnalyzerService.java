@@ -8,6 +8,7 @@ import com.heapdump.analyzer.model.dto.AnalysisHistoryItem;
 import com.heapdump.analyzer.model.dto.CoreDumpRevision;
 import com.heapdump.analyzer.model.entity.CoreDumpAnalysisEntity;
 import com.heapdump.analyzer.repository.CoreDumpAnalysisRepository;
+import com.heapdump.analyzer.util.FilenameValidator;
 import com.heapdump.analyzer.util.FormatUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -112,6 +113,9 @@ public class CoreDumpAnalyzerService {
             throw new IllegalArgumentException("유효하지 않은 파일명입니다.");
         if (safe.trim().isEmpty() || safe.equals("."))
             throw new IllegalArgumentException("유효하지 않은 파일명입니다.");
+        // 보안 조사 S3-010: 줄바꿈·탭 등 제어문자 — 감사 로그 줄 위조
+        if (FilenameValidator.hasControlChars(safe))
+            throw new IllegalArgumentException("파일명에 줄바꿈·탭 같은 제어문자를 쓸 수 없습니다.");
         return safe;
     }
 
@@ -1536,7 +1540,9 @@ public class CoreDumpAnalyzerService {
     //   ③ 소스 확장자일 것 — 요청 경로와 링크를 따라간 실제 경로 둘 다
     //   ④ 시스템·앱 디렉토리 밖일 것
     //   ⑤ 일반 파일이고 크기 상한 이내일 것
+    //   ⑥ 허용 루트(coredump.source.allowed-roots) 아래일 것 — 보안 조사 S3-004(2026-12-18)
     // ①만으로는 부족하다 — 업로드한 코어·실행파일의 디버그 정보(DWARF)가 프레임 위치 문자열을 정하기 때문이다. (CLAUDE.md 함정 101)
+    // ①~⑤ 만으로는 #line N "/home/누군가/x.c" 한 줄로 금지 목록 밖의 아무 소스 파일이나 읽혔다(S3-004 재현) — 그래서 ⑥.
 
     /** 소스 보기에서 대상 줄 앞뒤로 보여 줄 최대 줄 수. 화면은 6·8 을 쓴다. */
     static final int SOURCE_CONTEXT_MAX = 30;
@@ -1590,6 +1596,10 @@ public class CoreDumpAnalyzerService {
             return sourceDenied(filename, locationStr, "real-extension", who, "소스 파일(.c·.cpp·.h 등)만 볼 수 있습니다: " + rawPath);
         if (isUnderDeniedRoot(path))
             return sourceDenied(filename, locationStr, "denied-root", who, "이 위치의 파일은 볼 수 없습니다: " + rawPath);
+        // ⑥ 허용 루트 아래 — 링크를 따라간 실제 경로로 본다
+        if (!isUnderAllowedRoot(path, config.getCoreDumpSourceAllowedRoots()))
+            return sourceDenied(filename, locationStr, "outside-allowed-root", who,
+                    "소스 보기 허용 디렉토리(coredump.source.allowed-roots) 밖의 파일입니다: " + rawPath);
         // ⑤ 일반 파일 + 크기
         if (!Files.isRegularFile(path) || !Files.isReadable(path))
             return Map.of("error", "소스 파일을 읽을 수 없습니다: " + rawPath);
@@ -1665,6 +1675,25 @@ public class CoreDumpAnalyzerService {
         roots.add(System.getProperty("user.dir", "/nonexistent-app-dir"));
         for (String root : roots) {
             if (realPath.startsWith(Paths.get(root))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 실제 경로가 허용 루트 중 하나 아래인가 (S3-004). 루트도 실제 경로로 풀어 비교한다(심볼릭 링크 루트 대응).
+     * 경로 구성요소 단위 비교라 {@code /usr/srcx} 는 {@code /usr/src} 아래가 아니다.
+     */
+    static boolean isUnderAllowedRoot(Path realPath, List<String> roots) {
+        if (roots == null) return false;
+        for (String root : roots) {
+            if (root == null || !root.startsWith("/")) continue;
+            Path r;
+            try {
+                r = Paths.get(root).toRealPath();
+            } catch (IOException | InvalidPathException e) {
+                continue;   // 없는 루트 — 그 아래 파일도 없다
+            }
+            if (realPath.startsWith(r)) return true;
         }
         return false;
     }

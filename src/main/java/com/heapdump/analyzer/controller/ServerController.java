@@ -696,9 +696,12 @@ public class ServerController {
         return sw.toString();
     }
 
-    /** RFC 4180 이스케이프. 규칙은 {@link com.heapdump.analyzer.util.CsvCodec#cell} 단일 출처에 있다. */
-    private static String csvCell(Object v) {
-        return com.heapdump.analyzer.util.CsvCodec.cell(v);
+    /**
+     * RFC 4180 이스케이프 + 엑셀 수식 중화. 규칙은 {@link com.heapdump.analyzer.util.CsvCodec#spreadsheetCell} 단일 출처에 있다.
+     * 보안 조사 S3-014: 서버 이름(USER 입력)·원격 파일명·경로·ssh 오류 문구가 {@code =HYPERLINK(…)} 같은 수식으로 열렸다.
+     */
+    static String csvCell(Object v) {
+        return com.heapdump.analyzer.util.CsvCodec.spreadsheetCell(v);
     }
 
     private String renderJson(List<TransferLogItem> items) {

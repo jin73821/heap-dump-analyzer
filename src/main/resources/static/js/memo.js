@@ -27,17 +27,44 @@
     /** 저장 한도 — UserService.MEMO_MAX_BYTES 미러 */
     Memo.MAX = 10 * 1024 * 1024;
 
-    /** 폰트 select value → CSS font-family (UserService.ALLOWED_MEMO_FONTS 와 키 일치) */
-    Memo.FONTS = {
-        'd2coding': "'D2Coding', monospace",
-        'jb+nanum': "'JetBrains Mono', 'Nanum Gothic Coding', Consolas, monospace",
-        'nanum':    "'Nanum Gothic Coding', monospace",
-        'system':   "ui-monospace, monospace"
+    /** 폰트 select value (UserService.ALLOWED_MEMO_FONTS 와 키 일치).
+        글꼴 목록(font-family)은 common.css 의 [data-memo-font] 규칙이 단일 출처다 — 여기에 두지 않는다. */
+    Memo.FONT_KEYS = ['d2coding', 'jb+nanum', 'nanum', 'system'];
+
+    Memo.isFont = function (key) {
+        return Memo.FONT_KEYS.indexOf(key) >= 0;
     };
 
-    Memo.fontFamily = function (val) {
-        return Memo.FONTS[val] || Memo.FONTS['d2coding'];
+    /**
+     * 메모 칸의 글꼴을 바꾼다 — data-memo-font 속성만 바꾸고 글꼴 목록은 CSS 가 정한다.
+     * 처음 값은 서버가 렌더 시점에 같은 속성으로 내려주므로 초기화 때 불러도 화면이 바뀌지 않는다(함정 111).
+     * 목록 밖 키는 d2coding 으로 바꿔 적용하고, 실제 적용한 키를 돌려준다.
+     */
+    Memo.applyFont = function (el, key) {
+        if (!Memo.isFont(key)) key = 'd2coding';
+        if (el) el.setAttribute('data-memo-font', key);
+        if (key === 'nanum' || key === 'jb+nanum') warmNanumLater();
+        return key;
     };
+
+    /* 나눔고딕코딩은 부분 집합 93개(unicode-range)라 처음 보는 글자를 칠 때마다 그 조각을 받는다.
+       받는 동안 그 글자가 비었다가(font-display: block) 나타나 입력 중인 줄이 흔들린다 — 화면이 다 뜬 뒤
+       나머지 조각을 한 번에 받아 둔다(처음 한 번 약 1.5MB, 그 뒤엔 1년 캐시). */
+    var nanumWarmed = false;
+    function warmNanum() {
+        if (nanumWarmed || !document.fonts || typeof document.fonts.forEach !== 'function') return;
+        nanumWarmed = true;
+        document.fonts.forEach(function (f) {
+            if (f.status === 'unloaded' && f.family.replace(/["']/g, '') === 'Nanum Gothic Coding') {
+                f.load().catch(function (e) { ignored('나눔고딕코딩 조각 미리 받기', e); });
+            }
+        });
+    }
+    function warmNanumLater() {
+        if (nanumWarmed) return;
+        if (document.readyState === 'complete') { setTimeout(warmNanum, 0); return; }
+        window.addEventListener('load', function () { setTimeout(warmNanum, 0); }, { once: true });
+    }
 
     /** 서버 검증(UTF-8 byte)과 같은 기준으로 클라이언트에서 미리 계산 */
     Memo.utf8ByteLen = function (str) {

@@ -389,7 +389,7 @@
 
 <div class="cd-toast-wrap" id="cdToastWrap"></div>
 
-<!-- 결과 JSON — th:utext 로 그대로 싣는다(함정 23: 인라인 표현식 시작 문자열 회피). 컨트롤러가 슬래시 닫힘 태그를 이스케이프했다. -->
+<!-- 결과 JSON — th:utext 로 그대로 싣는다(함정 23: 인라인 표현식 시작 문자열 회피). 컨트롤러가 꺾쇠·앰퍼샌드를 \u 이스케이프했다(JsonDataIsland). -->
 <script type="application/json" id="gcResult" th:utext="${resultJson}">null</script>
 <script th:inline="javascript">
     var GC_FILENAME = /*[[${filename}]]*/ '';

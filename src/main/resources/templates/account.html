@@ -9,6 +9,8 @@
     <meta name="_csrf" th:content="${_csrf.token}">
     <meta name="_csrf_header" th:content="${_csrf.headerName}">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <!-- 저장된 메모 글꼴을 미리 받는다 (함정 111) -->
+    <th:block th:replace="~{fragments/memo-font :: preload(${memoFont})}"></th:block>
     <link rel="stylesheet" href="/css/common.css?v=2026-09-20">
     <title>My Account — Heap Dump Analyzer</title>
     <style>
@@ -99,7 +101,9 @@
         /* 메모장 */
         .memo-area {
             width: 100%; min-height: 240px; padding: 12px 14px;
-            font-size: 13px; line-height: 1.7; font-family: 'D2Coding', 'JetBrains Mono', 'Nanum Gothic Coding', Consolas, monospace;
+            /* font-family 는 두지 않는다 — textarea 의 data-memo-font(서버 렌더)가 common.css 규칙으로 정한다(함정 111).
+               여기 기본값이 있으면 저장된 글꼴이 아니라 이 글꼴로 먼저 그려졌다가 바뀌어 흔들렸다 */
+            font-size: 13px; line-height: 1.7;
             border: 1px solid #E5E7EB; border-radius: 8px; background: #FCFCFD;
             color: #1F2937; outline: none; resize: vertical;
         }
@@ -343,10 +347,10 @@
         <div class="memo-font-bar">
             <span class="memo-font-label">폰트</span>
             <select id="memoFontSelect" class="memo-font-select" onchange="applyMemoFont(this.value, true)">
-                <option value="d2coding">D2Coding</option>
-                <option value="jb+nanum">JetBrains Mono + 나눔고딕코딩</option>
-                <option value="nanum">나눔고딕코딩</option>
-                <option value="system">시스템 기본</option>
+                <option value="d2coding" th:selected="${memoFont == 'd2coding'}">D2Coding</option>
+                <option value="jb+nanum" th:selected="${memoFont == 'jb+nanum'}">JetBrains Mono + 나눔고딕코딩</option>
+                <option value="nanum" th:selected="${memoFont == 'nanum'}">나눔고딕코딩</option>
+                <option value="system" th:selected="${memoFont == 'system'}">시스템 기본</option>
             </select>
             <span class="memo-autosave">
                 <span class="flabel">자동 저장</span>
@@ -372,6 +376,7 @@
             </span>
         </div>
         <textarea id="memoBox" class="memo-area"
+                  data-memo-font="d2coding" th:data-memo-font="${memoFont}"
                   placeholder="자유 메모… 본인만 볼 수 있습니다."
                   spellcheck="false"
                   th:text="${user.memo}"
@@ -481,12 +486,12 @@
     </div>
 </div>
 
-<script src="/js/memo.js?v=2026-10-19"></script>
+<script src="/js/memo.js?v=2026-12-18"></script>
 <!-- [data-tip] KRDS 앵커드 팝오버 툴팁 공통 모듈 (history·settings 와 공유, 로드만 하면 자동 활성) -->
 <script src="/js/krds-tooltip.js?v=2026-10-31"></script>
 <script th:inline="javascript">
-/* 계정별 저장된 메모장 폰트 (서버 영속화 — DB). 없으면 빈 문자열 → JS 에서 d2coding 폴백. */
-window.SERVER_MEMO_FONT = /*[[${user.memoFont}]]*/ '';
+/* 계정별 저장된 메모장 폰트 (서버 영속화 — DB). 서버가 목록 밖·빈 값을 d2coding 으로 맞춰 내려준다. */
+window.SERVER_MEMO_FONT = /*[[${memoFont}]]*/ 'd2coding';
 window.MEMO_USERNAME    = /*[[${user.username}]]*/ '';
 </script>
 <script>
@@ -603,14 +608,10 @@ function changePassword() {
 }
 
 /* ── 메모장 폰트 선택 ───────────────────────── */
-/* 폰트 정의는 /js/memo.js (Memo.FONTS) 단일 원본 — 새창과 공유 */
-var MEMO_FONT_MAP = Memo.FONTS;
-
+/* 글꼴 목록은 common.css [data-memo-font] 규칙, 키 목록은 /js/memo.js (Memo.FONT_KEYS) — 새창과 공유.
+   처음 값은 서버가 textarea·선택 상자에 렌더해 내려준다(함정 111). */
 function applyMemoFont(val, persist) {
-    var ff = MEMO_FONT_MAP[val] || MEMO_FONT_MAP['d2coding'];
-    var box = document.getElementById('memoBox');
-    if (box) box.style.fontFamily = ff;
-    localStorage.setItem('memoFont', val);  // 빠른 캐시 (서버가 최종 출처)
+    val = Memo.applyFont(document.getElementById('memoBox'), val);
     // 계정별 서버 영속화 + 새창 전파 — 사용자 액션일 때만 (초기 적용은 조용히)
     if (persist) {
         Memo.post('font', { font: val });
@@ -619,16 +620,15 @@ function applyMemoFont(val, persist) {
             if (window.Common) Common.logIgnored('[Memo] 메모장 폰트 저장 실패', e);
         });
     }
+    return val;
 }
 
 (function initMemoFont() {
-    // 우선순위: 서버 저장값(계정별) > localStorage(캐시) > 기본값
-    var server = (window.SERVER_MEMO_FONT || '').trim();
-    var saved = server || localStorage.getItem('memoFont') || 'd2coding';
-    if (!MEMO_FONT_MAP[saved]) saved = 'd2coding';
+    // 글꼴·선택값은 서버가 이미 렌더했다 — 같은 값을 맞추고 나눔 조각 미리 받기만 시작한다.
+    // (예전의 localStorage 'memoFont' 캐시는 서버 값이 늘 있어 쓰이지 않으므로 없앴다)
+    var saved = applyMemoFont(window.SERVER_MEMO_FONT, false);  // 초기 적용은 서버 저장 안 함
     var sel = document.getElementById('memoFontSelect');
     if (sel) sel.value = saved;
-    applyMemoFont(saved, false);  // 초기 적용은 서버 저장 안 함
 })();
 
 (function initAutosaveTip() {

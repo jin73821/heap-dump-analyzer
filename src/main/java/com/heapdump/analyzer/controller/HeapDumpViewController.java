@@ -250,19 +250,19 @@ public class HeapDumpViewController {
             logger.warn("[Dashboard] 코어덤프·GC 로그 탐지 현황 조회 실패 — 토글의 두 탭이 비어 보인다: {}", ex.getMessage());
         }
         // Detections 차트 데이터 섬 — 조각 안 <script type="application/json"> 에 th:utext 로 실린다.
-        // '</' 는 반드시 이스케이프(함정 51). 직렬화 실패는 차트만 비우고 대시보드는 연다.
+        // < > & 는 반드시 이스케이프(함정 51·S3-003 — 서버 시리즈 이름은 USER 가 정한다). 직렬화 실패는 차트만 비우고 대시보드는 연다.
         model.addAttribute("dailyDetectJson", toDataIsland(agg.getDailyDetections(), agg.getServerSeries()));
     }
 
     private static final tools.jackson.databind.json.JsonMapper DATA_ISLAND_MAPPER = tools.jackson.databind.json.JsonMapper.builder().build();
 
-    /** {@code {daily:[…],series:[…]}} JSON — 데이터 섬용, {@code </} 이스케이프. */
+    /** {@code {daily:[…],series:[…]}} JSON — 데이터 섬용, {@code < > &} 이스케이프({@link com.heapdump.analyzer.util.JsonDataIsland}). */
     static String toDataIsland(Object daily, Object series) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("daily", daily != null ? daily : Collections.emptyList());
         m.put("series", series != null ? series : Collections.emptyList());
         try {
-            return DATA_ISLAND_MAPPER.writeValueAsString(m).replace("</", "<\\/");
+            return com.heapdump.analyzer.util.JsonDataIsland.escape(DATA_ISLAND_MAPPER.writeValueAsString(m));
         } catch (tools.jackson.core.JacksonException e) {
             logger.warn("[Dashboard] 탐지 차트 데이터 직렬화 실패 — 차트를 비운다: {}", e.getMessage());
             return "null";
@@ -750,7 +750,7 @@ public class HeapDumpViewController {
                              Authentication authentication) {
         String originalName = file.getOriginalFilename();
         String who = AuthUtil.who(authentication);
-        logger.info("[Upload] Request received: filename={}, size={}, by={}", originalName, FormatUtils.formatBytes(file.getSize()), who);
+        logger.info("[Upload] Request received: filename={}, size={}, by={}", AuthUtil.logSafe(originalName), FormatUtils.formatBytes(file.getSize()), who);
 
         try {
             if (file.isEmpty()) {
@@ -782,10 +782,10 @@ public class HeapDumpViewController {
                 logger.debug("[Upload] Failed to check disk usage", ex);
             }
         } catch (IllegalArgumentException e) {
-            logger.warn("[Upload] Validation failed for '{}' by={}: {}", originalName, who, e.getMessage());
+            logger.warn("[Upload] Validation failed for '{}' by={}: {}", AuthUtil.logSafe(originalName), who, e.getMessage());
             redirectAttributes.addFlashAttribute("error", e.getMessage());
         } catch (IOException e) {
-            logger.error("[Upload] IO error for '{}' by={}: {}", originalName, who, e.getMessage(), e);
+            logger.error("[Upload] IO error for '{}' by={}: {}", AuthUtil.logSafe(originalName), who, e.getMessage(), e);
             redirectAttributes.addFlashAttribute("error", "Upload failed: " + e.getMessage());
         }
         return "redirect:/";

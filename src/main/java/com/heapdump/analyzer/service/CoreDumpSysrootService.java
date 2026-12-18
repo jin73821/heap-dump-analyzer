@@ -407,7 +407,8 @@ public class CoreDumpSysrootService {
     /** 업로드 파일명에서 경로 성분·제어문자를 제거해 basename 만 남긴다. */
     static String safeUploadName(String original, String fallback) {
         String n = (original == null || original.isBlank()) ? fallback : original;
-        n = n.replace('\\', '/').replace("\0", "");
+        // 보안 조사 S3-010: 주석대로 제어문자를 지운다(종전엔 NUL 만) — 이 이름이 번들 파일명·로그에 들어간다
+        n = n.replace('\\', '/').replaceAll("[\\p{Cntrl}\\u0085\\u2028\\u2029]", "");
         int slash = n.lastIndexOf('/');
         if (slash >= 0) n = n.substring(slash + 1);
         n = n.trim();

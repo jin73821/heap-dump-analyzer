@@ -2701,14 +2701,11 @@ public class HeapDumpAnalyzerService {
         }
 
         // 2) MAT 인덱스 파일 삭제 (baseName.*.index, baseName.threads 등)
-        //    힙덤프 파일 자체(.hprof, .bin, .dump 및 .gz)는 제외
+        //    보안 조사 S3-008: MAT 산출물 이름만 지운다. 종전 '{base}.' 접두 일치는 deleteHeapDump=true 일 때
+        //    이름 앞부분이 같은 다른 덤프(app.prod.hprof 등)까지 지웠다. 이 덤프 자체와 .gz 는 1) 에서 지운다.
         String baseName = stripExtension(safe);
         File parentDir = dumpFilesDirectory();
-        File[] relatedFiles = parentDir.listFiles((dir, name) -> {
-            if (!name.startsWith(baseName + ".") || name.equals(safe)) return false;
-            if (!deleteHeapDump && isValidHeapDumpFile(name)) return false;
-            return true;
-        });
+        File[] relatedFiles = parentDir.listFiles((dir, name) -> FileManagementService.isMatArtifactOf(baseName, name));
         if (relatedFiles != null) {
             for (File related : relatedFiles) {
                 if (related.isFile()) {

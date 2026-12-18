@@ -1999,6 +1999,32 @@ function formatBytesHuman(str) {
 }
 
 // Leak Suspects에서 클래스명이 언급된 항목 검색
+/**
+ * 구성요소 상세 모달 → Leak Suspect 패널의 같은 제목 항목을 연다.
+ * 보안 조사 S3-006: 종전엔 제목을 onclick 의 JS 문자열에 escHtml 로 넣었다 — 속성값을 읽을 때 &#39; 가 ' 로 되돌아가
+ * 문자열을 벗어났다. 지금은 data-suspect-title 에 두고 this.dataset 으로 받는다(FRONTEND.md 함정 112).
+ */
+function gotoLeakSuspectByTitle(title) {
+    showPanel('suspects');
+    setTimeout(function() {
+        document.querySelectorAll('#panel-suspects .suspect-item').forEach(function(el) {
+            var t = el.querySelector('.suspect-title-text');
+            if (t && t.textContent.trim() === title) {
+                el.classList.add('open');
+                el.scrollIntoView({behavior: 'smooth', block: 'center'});
+            }
+        });
+    }, 200);
+    document.getElementById('componentDetailModal').classList.remove('open');
+}
+
+/** 구성요소 상세 모달을 닫고 Top Consumers 의 그 클래스 상세를 다시 연다 (S3-006 — 클래스명은 data-* 로만 받는다). */
+function gotoTopConsumerDetail(className, idx) {
+    document.getElementById('componentDetailModal').classList.remove('open');
+    var n = parseInt(idx, 10);
+    setTimeout(function() { showComponentDetail(className, isNaN(n) ? idx : n); }, 300);
+}
+
 function findRelatedLeakSuspects(className) {
     var suspects = [];
     var shortName = className.indexOf('.') >= 0 ? className.substring(className.lastIndexOf('.') + 1) : className;
@@ -2197,11 +2223,9 @@ function renderHistogramFallback(className, info) {
         h += '<div style="margin-top:14px;padding:14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px">';
         h += '<div style="font-size:12px;font-weight:700;color:#991b1b;margin-bottom:8px">&#9888; 관련 Leak Suspect</div>';
         suspects.forEach(function(s) {
+            // S3-006: 값은 data-* 에(escHtml), 핸들러는 this.dataset 으로 읽는다 — JS 문자열 안에 넣지 않는다(FRONTEND.md 함정 112)
             h += '<div style="font-size:13px;color:#991b1b;padding:4px 0;cursor:pointer;text-decoration:underline" ';
-            h += 'onclick="showPanel(\'suspects\');setTimeout(function(){document.querySelectorAll(\'#panel-suspects .suspect-item\').forEach(function(el){';
-            h += 'if(el.querySelector(\'.suspect-title-text\')&&el.querySelector(\'.suspect-title-text\').textContent.trim()===\'' + escHtml(s.title).replace(/'/g, "\\'") + '\'){';
-            h += 'el.classList.add(\'open\');el.scrollIntoView({behavior:\'smooth\',block:\'center\'});}});},200);';
-            h += 'document.getElementById(\'componentDetailModal\').classList.remove(\'open\');">';
+            h += 'data-suspect-title="' + escHtml(s.title) + '" onclick="gotoLeakSuspectByTitle(this.dataset.suspectTitle)">';
             h += '&#8594; ' + escHtml(s.title);
             h += '</div>';
         });
@@ -2214,8 +2238,9 @@ function renderHistogramFallback(className, info) {
         h += '<div style="margin-top:14px;padding:14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px">';
         h += '<div style="font-size:12px;font-weight:700;color:#1e40af;margin-bottom:6px">&#128204; Top Consumers 상세 분석 가능</div>';
         h += '<div style="font-size:13px;color:#1e40af;cursor:pointer;text-decoration:underline" ';
-        h += 'onclick="document.getElementById(\'componentDetailModal\').classList.remove(\'open\');';
-        h += 'setTimeout(function(){showComponentDetail(\'' + escHtml(className).replace(/'/g, "\\'") + '\',' + tcMatch.idx + ');},300);">';
+        // S3-006: 클래스명은 업로드한 힙 덤프가 정한다('·괄호 가능) — data-* 로만 넘긴다
+        h += 'data-class-name="' + escHtml(className) + '" data-idx="' + escHtml(String(tcMatch.idx)) + '" ';
+        h += 'onclick="gotoTopConsumerDetail(this.dataset.className, this.dataset.idx)">';
         h += '&#8594; Top Consumers에서 상세 분석 보기';
         h += '</div>';
         h += '</div>';
@@ -2701,10 +2726,7 @@ function renderParsedDetail(data) {
             h += '<div style="margin-top:10px;padding-top:10px;border-top:1px solid ' + summaryBorder + '">';
             suspects.forEach(function(s) {
                 h += '<div style="font-size:12px;color:' + summaryColor + ';padding:3px 0;cursor:pointer;text-decoration:underline" ';
-                h += 'onclick="showPanel(\'suspects\');setTimeout(function(){document.querySelectorAll(\'#panel-suspects .suspect-item\').forEach(function(el){';
-                h += 'if(el.querySelector(\'.suspect-title-text\')&&el.querySelector(\'.suspect-title-text\').textContent.trim()===\'' + escHtml(s.title).replace(/'/g, "\\'") + '\'){';
-                h += 'el.classList.add(\'open\');el.scrollIntoView({behavior:\'smooth\',block:\'center\'});}});},200);';
-                h += 'document.getElementById(\'componentDetailModal\').classList.remove(\'open\');">';
+                h += 'data-suspect-title="' + escHtml(s.title) + '" onclick="gotoLeakSuspectByTitle(this.dataset.suspectTitle)">';
                 h += '&#128270; Leak Suspect로 이동: ' + escHtml(s.title);
                 h += '</div>';
             });

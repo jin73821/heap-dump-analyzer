@@ -37,14 +37,17 @@ class CoreDumpSourceViewGuardTest {
 
     @TempDir Path tmp;
     private CoreDumpAnalyzerService service;
+    private HeapDumpConfig config;
     private Path srcDir;
 
     @BeforeEach
     void setUp() throws Exception {
         Path coreRoot = Files.createDirectories(tmp.resolve("coredump"));
         srcDir = Files.createDirectories(tmp.resolve("src"));
-        HeapDumpConfig config = mock(HeapDumpConfig.class);
+        config = mock(HeapDumpConfig.class);
         when(config.getCoreDumpDirectory()).thenReturn(coreRoot.toString());
+        // S3-004: 소스 보기는 허용 루트 아래만 — 이 테스트의 소스 디렉토리를 루트로 준다
+        when(config.getCoreDumpSourceAllowedRoots()).thenReturn(List.of(srcDir.toString()));
         service = new CoreDumpAnalyzerService(config, mock(CoreDumpAnalysisRepository.class), new ObjectMapper(),
                 mock(HeapDumpAnalyzerService.class), mock(LlmConfigService.class), mock(AiInsightManager.class),
                 mock(CoreDumpSysrootService.class));
@@ -175,6 +178,68 @@ class CoreDumpSourceViewGuardTest {
         }
         seed(List.of(big + ":1"), List.of());
         assertTrue(String.valueOf(read(big + ":1", 5).get("error")).contains("너무 큽니다"));
+    }
+
+    // ── S3-004: 허용 루트 ─────────────────────────────────────────
+
+    @Test
+    @DisplayName("S3-004 공격: #line 으로 프레임 위치를 허용 루트 밖 .c 파일로 정해도 열지 않는다")
+    void lineDirectiveOutsideAllowedRootRejected() throws Exception {
+        // 업로드한 실행 파일의 #line 2 "<다른 사용자 디렉토리>/notes.c" 가 gdb 프레임 위치가 된 상황
+        Path other = Files.createDirectories(tmp.resolve("home/victim"));
+        Path victim = Files.writeString(other.resolve("notes.c"), "int secret = 42;\n", StandardCharsets.UTF_8);
+        seed(List.of(victim + ":1"), List.of());
+        Map<String, Object> r = read(victim + ":1", 30);
+        assertFalse(r.containsKey("lines"), "허용 루트 밖은 열리면 안 된다");
+        assertTrue(String.valueOf(r.get("error")).contains("허용 디렉토리"), String.valueOf(r.get("error")));
+    }
+
+    @Test
+    @DisplayName("S3-004 공격: 허용 루트 안의 .c 링크가 루트 밖 .c 를 가리키면 실제 경로로 거부")
+    void symlinkEscapingAllowedRootRejected() throws Exception {
+        Path other = Files.createDirectories(tmp.resolve("elsewhere"));
+        Path target = Files.writeString(other.resolve("real.c"), "x\n", StandardCharsets.UTF_8);
+        Path link = Files.createSymbolicLink(srcDir.resolve("inside.c"), target);
+        seed(List.of(link + ":1"), List.of());
+        Map<String, Object> r = read(link + ":1", 5);
+        assertFalse(r.containsKey("lines"));
+        assertTrue(String.valueOf(r.get("error")).contains("허용 디렉토리"), String.valueOf(r.get("error")));
+    }
+
+    @Test
+    @DisplayName("S3-004: 허용 루트가 비어 있으면 소스 보기가 모두 거부된다")
+    void emptyAllowedRootsDenyAll() throws Exception {
+        Path c = writeLines("crash.c", 10);
+        seed(List.of(c + ":5"), List.of());
+        when(config.getCoreDumpSourceAllowedRoots()).thenReturn(List.of());
+        assertFalse(read(c + ":5", 2).containsKey("lines"));
+    }
+
+    @Test
+    @DisplayName("S3-004: 허용 루트 판정 — 경로 구성요소 단위, 없는·상대 루트는 무시, 링크 루트는 실제 경로로")
+    void allowedRootPredicate() throws Exception {
+        Path a = Files.createDirectories(tmp.resolve("roots/src"));
+        Path ax = Files.createDirectories(tmp.resolve("roots/srcx"));
+        Path f = Files.writeString(a.resolve("a.c"), "x\n");
+        Path fx = Files.writeString(ax.resolve("b.c"), "x\n");
+        List<String> roots = List.of(a.toString());
+        assertTrue(CoreDumpAnalyzerService.isUnderAllowedRoot(f.toRealPath(), roots));
+        assertFalse(CoreDumpAnalyzerService.isUnderAllowedRoot(fx.toRealPath(), roots), "/…/srcx 는 /…/src 아래가 아니다");
+        assertFalse(CoreDumpAnalyzerService.isUnderAllowedRoot(f.toRealPath(), List.of("roots/src", tmp + "/nope")));
+        assertFalse(CoreDumpAnalyzerService.isUnderAllowedRoot(f.toRealPath(), null));
+        Path linkRoot = Files.createSymbolicLink(tmp.resolve("linkroot"), a);
+        assertTrue(CoreDumpAnalyzerService.isUnderAllowedRoot(f.toRealPath(), List.of(linkRoot.toString())), "링크 루트");
+    }
+
+    @Test
+    @DisplayName("S3-004: 설정 파싱 — 쉼표 구분·공백 제거·절대경로만, 기본값은 시스템 소스 디렉토리")
+    void allowedRootsParsing() throws Exception {
+        assertEquals(List.of("/usr/src", "/srv/build"), HeapDumpConfig.parseSourceRoots(" /usr/src , relative, ,/srv/build "));
+        assertEquals(List.of(), HeapDumpConfig.parseSourceRoots(""));
+        assertEquals(List.of(), HeapDumpConfig.parseSourceRoots(null));
+        assertTrue(HeapDumpConfig.parseSourceRoots(HeapDumpConfig.DEFAULT_CORE_SOURCE_ROOTS).contains("/usr/src"));
+        String props = Files.readString(Path.of("src/main/resources/application.properties"));
+        assertTrue(props.lines().anyMatch(l -> l.startsWith("coredump.source.allowed-roots=")), "기본값 줄이 있어야 운영자가 찾는다");
     }
 
     @Test

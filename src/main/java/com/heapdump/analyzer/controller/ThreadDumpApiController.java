@@ -147,10 +147,10 @@ public class ThreadDumpApiController {
             ok.put("size", e.getFileSize());
             return ResponseEntity.ok(ok);
         } catch (ThreadDumpAnalyzerService.UploadRejectedException ex) {
-            logger.warn("[ThreadDump] action=upload-rejected file={} reason={} size={} by={}", name, ex.code(), file.getSize(), who);
+            logger.warn("[ThreadDump] action=upload-rejected file={} reason={} size={} by={}", AuthUtil.logSafe(name), ex.code(), file.getSize(), who);
             return ResponseEntity.status(ex.httpStatus()).body(err(ex.code(), ex.getMessage()));
         } catch (IOException ex) {
-            logger.error("[ThreadDump] action=upload-failed file={} reason=IO_ERROR by={} — {}", name, who, ex.getMessage(), ex);
+            logger.error("[ThreadDump] action=upload-failed file={} reason=IO_ERROR by={} — {}", AuthUtil.logSafe(name), who, ex.getMessage(), ex);
             return ResponseEntity.internalServerError().body(err("IO_ERROR", "파일 저장 중 오류: " + ex.getMessage()));
         }
     }

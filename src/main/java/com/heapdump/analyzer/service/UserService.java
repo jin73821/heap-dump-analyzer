@@ -492,9 +492,20 @@ public class UserService {
         }
     }
 
-    /** 메모장 폰트 설정 — 계정별 영속화(브라우저 localStorage 가 아닌 DB). 화이트리스트 검증. */
-    private static final java.util.Set<String> ALLOWED_MEMO_FONTS =
+    /** 메모장 폰트 설정 — 계정별 영속화(브라우저 localStorage 가 아닌 DB). 화이트리스트 검증.
+     *  키 목록은 memo.js {@code Memo.FONT_KEYS}·common.css {@code [data-memo-font]} 규칙과 같아야 한다(MemoFontSourceTest). */
+    public static final java.util.Set<String> ALLOWED_MEMO_FONTS =
             java.util.Set.of("d2coding", "jb+nanum", "nanum", "system");
+
+    /**
+     * 화면에 내려줄 메모장 폰트 키 — 저장값이 없거나 목록 밖이면 d2coding.
+     * 두 메모 화면은 이 값을 렌더 시점에 textarea 의 {@code data-memo-font}·선택 상자·글꼴 preload 로 내려준다.
+     * 스크립트로 나중에 적용하면 다른 글꼴로 한 번 그렸다가 바꿔 그려 글자가 흔들린다 (FRONTEND.md 함정 111).
+     */
+    public static String memoFontOf(User user) {
+        String v = (user == null) ? null : user.getMemoFont();
+        return (v != null && ALLOWED_MEMO_FONTS.contains(v)) ? v : "d2coding";
+    }
 
     public void saveMemoFont(String username, String font) {
         String f = (font == null || font.isBlank()) ? "d2coding" : font.trim();

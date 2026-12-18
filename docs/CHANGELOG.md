@@ -1,5 +1,110 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2026-12-18] 보안 조치 S3 2차 — S3-003·004·005·006·008·010·014 (함정 112~115)
+
+**요청:** "S3-003, 004, 005, 006,008, 010, 014 조치 진행하세요."
+
+**버전:** 2.7.15 유지 · `mvn test` **1657건 통과**(새 22건, 라이브 4건 skip) · **운영 반영 전**(재빌드·재기동은 사용자 지시 대기). 상세는 `docs/security/S3_INPUT_VALIDATION.md` 7절.
+
+### 바꾼 것
+- **S3-003 데이터 섬** — `util/JsonDataIsland`(신규)가 `<`·`>`·`&` 를 JSON 유니코드 이스케이프로 바꾼다. 대시보드 탐지 섬(`HeapDumpViewController.toDataIsland`)·GC 결과 섬(`GcLogViewController`)이 함께 쓴다. 종전 `</` 치환만으로는 `<!--<script>` 한 줄(서버 시리즈 이름·GC 로그 첫 줄)이 뒤 마크업·스크립트를 삼켰다. GC_LOG.md 함정 51 갱신.
+- **S3-004 코어 소스 보기** — ⑥ 허용 루트 검사. `coredump.source.allowed-roots`(application.properties 새 줄, @Value 전용, 기본 `/usr/src,/usr/include,/usr/local/src,/usr/local/include`) 아래의 실제 경로만 연다. `#line` 으로 프레임 위치를 정해 다른 사용자 디렉토리의 소스를 읽던 길을 막는다. `HeapDumpConfig`·`CoreDumpAnalyzerService.isUnderAllowedRoot`. BACKEND_NOTES.md 함정 101 갱신.
+- **S3-005 AI 인사이트 조회·삭제** — `GET`·`DELETE /api/llm/insight/{filename}` 도 `heapInsightKey` 를 거친다(합성 키 400). LLM_RAG.md 함정 110 갱신.
+- **S3-006 인라인 onclick** — `analyze.js`(Leak Suspect 이동 2곳·Top Consumers 이동 1곳 → `gotoLeakSuspectByTitle`·`gotoTopConsumerDetail`)·`leak-rules.html`(삭제 버튼 2곳)·`gc-log-index.js`(업로드 칩 ×)를 `data-*` + `this.dataset` 으로 바꿨다. FRONTEND.md 함정 112, CLAUDE.md '어디서든 지킬 규칙'에 한 줄.
+- **S3-008 힙 삭제 접두 일치** — 'MAT 인덱스 정리'를 MAT 산출물 이름만(`FileManagementService.isMatArtifactOf`)으로 좁혔다. `deleteFile`·`deleteHistory` 둘 다. 함정 113.
+- **S3-010 업로드 파일명 제어문자** — `FilenameValidator.hasControlChars`(신규)로 `validate`·`validateSafe`·힙 업로드·코어 검증에서 거부, sysroot 번들 안 이름은 지움, 검증 전 원문 이름 로그 10줄은 `AuthUtil.logSafe`(`HeapFileApiController`·`HeapDumpViewController`·`CoreDumpApiController`·`ThreadDumpApiController`). 함정 114.
+- **S3-014 CSV 수식** — `CsvCodec.neutralizeFormula`·`spreadsheetCell`(신규)로 규칙을 한 곳에 두고 전송 이력 CSV(`ServerController.csvCell`)·LLM Guard 이력(`safeCell`)이 쓴다. RAG 학습 CSV 는 기계용이라 그대로. 함정 115.
+
+### 확인
+- 새 테스트 22건: `JsonDataIslandTest` 2 · `CoreDumpSourceViewGuardTest` +5 · `AiInsightKeyGuardTest` +2 · `InlineHandlerStringGuardTest` 2 · `HeapDeleteMatArtifactTest` 3 · `UploadFilenameControlCharTest` 5 · `CsvCodecTest` +1 · `CsvExportFormulaGuardTest` 2. `UiRefreshWiringTest`·`GcLogTemplateSmokeTest` 는 새 이스케이프 모양으로 단언을 바꿨다.
+- `InlineHandlerStringGuardTest` 의 검사 정규식은 git HEAD 소스에서 고치기 전 6곳을 정확히 잡고, 작업 트리에서는 0곳이다.
+- 헤드리스 Chrome(실제 `common.js`): 고치기 전 모양은 `O'Reilly` 에서 문법 오류, `x');window.pwned++;//` 에서 주입 코드 실행 → 고친 모양은 4종 이름이 원문 그대로 넘어가고 오류·실행 없음. analyze.js 새 함수로 따옴표가 든 Suspect 제목 이동·악성 클래스명 전달 확인.
+- S3-004 기능 손실 확인: 이 서버 코어 분석 결과 3건에는 소스 위치가 든 프레임이 없다(읽기 전용 조회).
+- 문서: `docs/security/S3_INPUT_VALIDATION.md`(상태·7절) · `SECURITY_REVIEW_PLAN.md`(상태줄·진행표) · FRONTEND.md(112) · BACKEND_NOTES.md(101·113~115) · GC_LOG.md(51) · LLM_RAG.md(110) · TEST_INVENTORY.md · CLAUDE.md(색인·건수·규칙 한 줄).
+
+## [2026-12-18] 개인 메모장 글꼴 흔들림 점검·수정 (함정 111)
+
+**요청:** "개인 메모장 폰트가 흔들리는 현상을 점검하세요."
+
+**버전:** 2.7.15 유지(사용자 지시) · `mvn test` **1635건 통과**(새 6건, 라이브 4건 skip) · **운영 반영 12-18 14:06**(재빌드 + `restart.sh`, 기동 17.4초). 반영 뒤 운영 18080 이 새 `common.css`(메모 글꼴 규칙 4·나눔 `block` 93)와 `memo.js`(`FONT_KEYS`·`applyFont`)를 내려주는 것, 글꼴 1년 캐시 헤더 유지, JAR 안 새 템플릿·`fragments/memo-font.html` 을 확인했다. 로그인이 필요한 두 화면을 운영에서 직접 열어 보지는 못했다.
+
+### 원인 (헤드리스 Chrome 실측)
+12-05 v2.7.11 의 글꼴 1년 캐시(함정 96)는 운영에 들어가 있었다. 메모장에는 그것으로 풀리지 않는 원인이 셋 더 있었다.
+1. **저장된 글꼴을 본문 끝 스크립트가 늦게 적용했다.** 브라우저는 그 전에 한 번 그린다(`no-cache` 재검증으로 스크립트를 기다리는 동안, 새 창은 렌더러가 막 떠서). `/account` 는 `.memo-area` 의 CSS 기본값 D2Coding 으로, `/account/memo` 는 textarea 기본 monospace 로 먼저 그렸다가 저장된 글꼴로 바꿨다. '시스템 기본' 사용자도 쓰지 않는 D2Coding(1.5MB)을 받았다. 새창의 글꼴 선택 상자도 처음엔 'D2Coding' 으로 그려졌다가 바뀌면서 폭이 달라져 도구줄이 옆으로 움직였다.
+2. **`font-display: swap`.** 글꼴이 아직 준비되지 않았으면 대체 글꼴로 그렸다가 바꾼다. 같은 탭 이동·새로고침은 렌더러 메모리 캐시라 괜찮지만, 새 창(새 렌더러)은 HTTP 캐시에 있어도 D2Coding 을 읽고 푸는 데 약 100ms 가 걸려 그 사이 대체 글꼴이 보였다.
+3. **나눔고딕코딩은 조각 93개(`unicode-range`).** 처음 보는 한글을 칠 때마다 그 조각을 받고, 받는 동안 그 글자만 대체 글꼴로 그려져 입력 중인 줄이 흔들렸다.
+
+### 바꾼 것
+- `UserService.memoFontOf`(신규 — 목록 밖·빈 값은 `d2coding`), `ALLOWED_MEMO_FONTS` 공개. `AccountController` 의 `/account`·`/account/memo` 가 모델에 `memoFont` 를 싣는다.
+- `templates/account.html`·`account-memo.html` — textarea 에 `data-memo-font`, 선택 상자 `selected` 를 서버가 렌더. `<head>` 에서 `fragments/memo-font.html`(신규)로 저장된 글꼴 파일 preload(D2Coding → `D2Coding-Regular.woff2`, JetBrains+나눔 → `JetBrainsMono-Regular-latin.woff2`, `crossorigin` 포함). `.memo-area` 의 `font-family` 삭제. 스크립트는 `Memo.applyFont` 로 속성만 바꾼다. `/account` 의 localStorage `memoFont` 캐시는 서버 값이 늘 있어 없앴다. `memo.js` 캐시 키 `?v=2026-12-18`.
+- `static/css/common.css` — 메모 글꼴 규칙 `[data-memo-font="…"]` 4개(글꼴 목록의 단일 출처). 나눔고딕코딩 `@font-face` 93개만 `font-display: block`(메모리에 있으면 바로 그리고 받는 중일 때만 최대 3초 숨김). D2Coding·JetBrains Mono 는 모든 화면이 `--font-mono` 로 쓰므로 `swap` 그대로.
+- `static/js/memo.js` — `Memo.FONTS`·`Memo.fontFamily` → `Memo.FONT_KEYS`·`Memo.isFont`·`Memo.applyFont(el, key)`. 나눔 계열이면 `load` 뒤 남은 조각을 전부 받아 둔다(처음 한 번 1.55MB·93요청, 이후 1년 캐시).
+- 시도했다가 버린 것: 글꼴 준비까지 JS 로 글자를 숨기는 방식은 나눔 계열에서 새로고침마다 글자가 30~70ms 비었다. 파싱 시점에는 메모리 캐시에 있는 조각도 '안 불러옴'으로 보여 판정이 거짓이 됐다. `block` 은 브라우저가 실제 준비 여부로 판단해 이런 깜빡임이 없었다.
+
+### 확인
+- 헤드리스 Chrome 128 측정. 실제 템플릿을 Thymeleaf 로 렌더한 화면에 요청마다 40ms 지연을 넣었다. 화면 프레임을 연속으로 찍어 메모 칸을 글꼴별 기준 이미지와 대조했다. 단계는 첫 방문 → 같은 탭 재이동 → 새로고침 → 새 탭 → 한글 5글자 입력이다. 수정 전은 HEAD 템플릿과 운영 중인 CSS·JS로, 수정 후는 작업 트리로 쟀다. 수치는 각 3회 중 다른 글꼴이 먼저 보인 횟수다.
+
+| 화면 · 글꼴 | 첫 방문 | 같은 탭 이동 | 새로고침 | 새 탭 | 입력 5글자 화면 변화 |
+|---|---|---|---|---|---|
+| 새창 · D2Coding | 3 → **0** | 0 → 0 | 1 → **0** | 3 → **0** | 4~5 → 4~5 |
+| 새창 · JetBrains+나눔 | 3 → **0** | 2 → **0** | 1 → **0** | 3 → **0** | 7~8 → **4~5** |
+| 새창 · 나눔고딕코딩 | 3 → **0** | 3 → **0** | 0 → 0 | 3 → **0** | 8 → **4~5** |
+| 새창 · 시스템 기본 | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 4~5 → 4~5 |
+| /account · D2Coding | 3 → **0** | 0 → 0 | 0 → 0 | 0 → 0 | 5 → 5 |
+| /account · JetBrains+나눔 | 3 → **0** | 1 → **0** | 1 → **0** | 3 → **0** | 8 → **5** |
+| /account · 나눔고딕코딩 | 3 → **0** | 1 → **0** | 3 → **0** | 1 → **0** | 8 → **5** |
+| /account · 시스템 기본 | 0 → 0 | 3 → **0** | 1 → **0** | 1 → **0** | 5 → 5 |
+
+  ('/account · 나눔' 의 새로고침 3회와 '시스템 기본' 의 같은 탭 이동 3회는 CSS 기본값 D2Coding 이 먼저 그려진 것이다. 입력 변화가 4인 경우는 두 글자가 한 프레임에 들어간 것이다.)
+- 새로고침 때 메모 칸이 잠깐 비는 것은 수정 전후·모든 글꼴에서 같다. 배너 스크립트를 기다리는 동안 본문 전에 배경이 먼저 그려지는 것으로, 글꼴과 무관하다.
+- 수정안 측정 중 D2Coding 첫 방문이 1회 대체 글꼴로 먼저 그려졌다(전체 테스트와 동시에 돌아 CPU 경합이 있던 때). 1.5MB 다운로드가 첫 그림보다 늦으면 생길 수 있고, 그 뒤는 1년 캐시라 반복되지 않는다.
+- ⚠ **미검증:** 실제 로그인 화면·사내 `/dump` 프록시 경유, Windows 클라이언트(대체 글꼴이 Consolas·굴림체 등으로 달라 수정 전 흔들림이 더 크게 보였을 것으로 추정). 운영 DB 조회 안 함.
+- 작업 중 루트 파일 시스템이 100% 찼다(남은 1.3MB). 측정 산출물 264MB 를 지웠고, 그 밖의 파일은 건드리지 않았다.
+
+### 문서·테스트
+- `docs/guide/FRONTEND.md` 함정 111, `CLAUDE.md` 색인·테스트 건수, `TEST_INVENTORY.md`.
+- 테스트 `MemoFontSourceTest`(4 — 키 목록 세 곳 일치·나눔만 block·나눔 메모장 밖 사용 금지·preload 파일/경로/crossorigin), `AccountMemoTemplateSmokeTest` 추가 2(두 화면 × 4개 글꼴 서버 렌더·`memoFontOf` 기본값).
+
+## [2026-12-15] 보안 조치 S3-001 — 비교 화면 AI 결과 저장형 XSS · 힙 AI 인사이트 API 합성 키 거부
+
+**요청:** "S3-001 개선 진행하세요."
+
+**버전:** 2.7.15 유지 · `mvn test` **1629건 통과**(새 11건, 라이브 4건 skip) · 사용자 지시("운영에 반영하세요. 2.7.15 유지 입니다.")로 **16:31 운영 재기동**(`bash restart.sh`) — 기동 16.3초, ERROR 없음. WARN 8건(`No ZIP found … dominator_tree`)은 12-14 기동마다 같은 8건이 있던 기존 경고. 비로그인 확인(읽기 전용 GET): `/login` 200, `/api/llm/compare/insight` 401.
+
+### 바꾼 것
+- `templates/compare.html` `cmpAiShowResult` — 위험도 라벨을 `escHtml` 로 감싼다(모르는 값은 원문 대문자를 그대로 붙였다). `latencyMs` 는 `Number()` 로 바꿔 양수일 때만 정수로 쓴다(저장본이 문자열이면 그대로 `innerHTML` 에 들어갔다). `severity` 는 `String()` 으로 읽어 숫자·객체여도 화면이 깨지지 않는다.
+- `controller/HeapAiApiController.java`
+  - `heapInsightKey` 신규 — 힙 API(`POST /api/llm/analyze`·`/api/llm/insight/save`)의 본문 `filename` 을 `FilenameValidator.validate` 로 검사하고, **밑줄로 시작하고 콜론이 든 이름**(`__compare__:`·`__gclog__:` 등 다른 분석 종류의 인사이트 키 모양)을 400 으로 거부한다. 확장자 제한을 끈 상태에서도 막히고, 대소문자·전각·결합 문자·폭 없는 문자 변형을 접어서 판정한다(DB 비교 규칙에 기대지 않음). 분석 요청은 LLM 을 부르기 전에 거부한다.
+  - 수동 저장 — 숫자가 아닌 `latencyMs` 는 버린다. 요청 로그의 severity·model 은 `AuthUtil.logSafe` 를 거친다.
+  - 힙·비교 분석 저장 — LLM 응답 JSON 을 먼저 합치고 `model`·`latencyMs`(·`compareBase`·`compareTarget`)를 뒤에 넣는다. 종전엔 응답 JSON 이 뒤라 클라이언트가 정한 프롬프트로 서버 값을 덮을 수 있었다.
+  - `normalizeCompareSeverity` 신규 — 비교 위험도를 `critical|high|medium|low` 로 맞추고("High (근거…)" → `high`) 모르는 값은 지운다(원문 앞 200자는 `severityRaw`). 응답과 저장 둘 다에 적용.
+- 테스트 `AiInsightKeyGuardTest` 11건.
+
+### 확인
+- 조사 때 쓴 헤드리스 Chrome 재현(실제 `compare.html` 스크립트 블록 + 응답 스텁, `latencyMs`·`severity` 에 `onerror` 페이로드)을 다시 돌렸다. 수정본은 둘 다 실행되지 않았다(라벨은 글자 그대로, latency 줄 생략). 수정 전 블록은 `latencyMs` 페이로드가 실행됐다(대조군).
+- 운영 접촉: 재기동 뒤 비로그인 GET 2건만(위). 운영 DB 조회 안 함.
+
+### 문서
+- `docs/guide/LLM_RAG.md` 함정 110(인사이트 키 접두 예약 · LLM 응답 JSON 은 클라이언트 입력 — 서버 필드는 뒤에), `CLAUDE.md` 색인·테스트 건수, `TEST_INVENTORY.md`.
+- `docs/security/S3_INPUT_VALIDATION.md` S3-001 조치됨 · S3-005 일부 조치(쓰기 경로) — 조회·삭제 키 검사는 남음, `data/xss-sinks.csv`, `SECURITY_REVIEW_PLAN.md` 상태·진행표.
+
+## [2026-12-15] 보안취약점 조사 S3 — 입력 검증·웹 인젝션·파일 처리 (문서만, 코드 무수정)
+
+**요청:** "S3 조사를 시작하세요."
+
+**결과:** `docs/security/S3_INPUT_VALIDATION.md` 신규 — 중 2 · 하 13 · 정보 4.
+- **S3-001 [중]** 일반 USER 가 `POST /api/llm/insight/save` 로 비교 결과 키(`__compare__:` + sha256 앞 40자, 누구나 계산 가능)에 아무 내용이나 저장한다. `compare.html` 이 열릴 때 저장본을 자동으로 불러 `latencyMs`·위험도 라벨을 이스케이프 없이 `innerHTML` 로 넣는다 → 그 비교 화면을 여는 사람(관리자 포함)의 브라우저에서 클릭 없이 실행. 실제 스크립트 블록 + 응답 스텁으로 헤드리스 Chrome 재현.
+- **S3-002 [중]** GC 로그 업로드 형식 판별(`sniffFormat`) 등 5곳이 `readLine()` 으로 한 줄을 끝까지 모은 뒤에 길이를 잰다 → 개행 없는 `.gz` 583KB 로 512MB 힙 OOM(교차 검토 재현, 이쪽은 64MB 힙 재현). 스레드 덤프는 읽는 도중에 잘라 안전.
+- 하: S3-003 결과 JSON 데이터 섬이 `</` 만 바꿔 `<!--<script>` 한 줄로 대시보드 탐지 구역·GC 결과 화면이 멈춤(Chrome 재현) · S3-004 코어 소스 보기 '프레임 위치' 검사를 `#line` 으로 우회(S1-007 잔여, gcc·gdb·앱 파서 재현) · S3-005 힙 AI 인사이트 API 키 미검사 · S3-006 JS 문자열 문맥에 HTML 이스케이프만(4곳) · S3-007 이스케이프 누락(4곳) · S3-008 힙 삭제가 이름 접두로 다른 덤프까지 지움(재현) · S3-009 코어 실행 파일 덮어쓰기·sysroot 번들 이름 선점·staging 충돌(재현) · S3-010 업로드 파일명 제어문자 로그 위조(Tomcat 파서 재현) · S3-011 힙 `.gz` 해제 무제한(1029:1 재현) · S3-012 RAG 연결 시험이 저장된 자격 증명을 요청 URL 로 보냄(ADMIN) · S3-013 MAT HTML 심층 방어(S1-012 확정) · S3-014 전송 이력 CSV 수식 미중화 · S3-015 SSH 연결 시험으로 내부 포트 탐지.
+- 정보: S3-016 누수 권장 조치 치환값 무이스케이프 · S3-017 업로드 실패 잔존물·오류 응답 절대경로 · S3-018 LIKE 와일드카드 · S3-019 MAT 로그 범위 오버플로.
+- 가설: H10 확인(`th:utext` 실제 5곳, DOM 싱크 401곳 전수 → `data/xss-sinks.csv`) · H22 반증(Thymeleaf 3.1.7 실측, 3.1.5 는 재현 — 사내망 2.7.10 은 반입 때 해소). 조작한 힙 덤프로 MAT 1.16.1 을 돌려 덤프 문자열이 모두 이스케이프되는 것을 실측.
+- 양호·해당 없음: SQL 바인딩, 리다이렉트, 응답 분할, 압축 해제 가드(sysroot 11가지 실측), 업로드 디렉토리 비서빙, XML·LDAP·코드 삽입 미사용, PDF 입력, 보안 결정 입력, 형식 문자열, DNS.
+- AI 교차 검토 1회(독립 에이전트, 읽기 전용) — 새로 확인한 것은 CSV 수식(S3-014)·SSH 포트 탐지(S3-015)·MAT 로그 범위(S3-019). `coreexec` 원격 파일 반출은 S4-001(수용)이라 다시 올리지 않음.
+
+**운영 접촉:** 없음 — 운영 앱 요청·운영 DB 조회·원격 접속 모두 하지 않았다. 로컬 스크래치에서 MAT CLI 1회(10:32, `-Xmx384m`, 약 10초)·gcc/gcore/gdb·헤드리스 Chrome(`file://`)·앱 클래스 직접 호출만 했다.
+
+**문서:** `docs/security/S3_INPUT_VALIDATION.md`(신규), `docs/security/data/xss-sinks.csv`(신규, 401행), `SECURITY_REVIEW_PLAN.md`(상태·진행표·H10·H22·S1 행), `S1_ATTACK_SURFACE.md`(S1-007 잔여·S1-012 상태).
+
 ## [2026-12-14] 동시 로그인으로 끊긴 사용자 안내를 로그인 화면 모달로 (S2-006 후속)
 
 **요청:** 두 브라우저 실측 — "1번 브라우저(admin 접속) → 2번 브라우저 admin 로그인 → 1번 브라우저에 변동 사항이 없습니다. 다른 페이지 이동시 로그아웃 표시됩니다. 안내 문구를 모달 형태로 표시하도록 하세요."

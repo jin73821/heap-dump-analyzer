@@ -1,0 +1,402 @@
+id,file,line,sink,context,data_source,escape,verdict,finding,notes
+X001,static/js/alert-bell.js,132,insertAdjacentHTML,html,BELL_SVG 상수,-,안전-상수,,
+X002,static/js/alert-bell.js,201,innerHTML,html/attr/url,"GET /api/alerts/top: title/filename/serverName/key/link/severity/occurredAtLabel (b: 파일명, a: 분석결과)",esc=Common.escHtml; link=서버 고정 접두사+UriUtils.encodePathSegment,안전-이스케이프,,"href 는 AlertBoardService.link() 가 ""/core-dump/analyze/""·""/gc-log/analyze/"" 등 고정 접두사 생성 — javascript: 불가; count 숫자"
+X003,static/js/alert-bell.js,286,innerHTML,html,state.alerts[].title/domain/filename/serverName,esc,안전-이스케이프,,
+X004,static/js/analyze-confirm.js,3,(comment),-,-,-,안전-상수,,주석(sink 아님)
+X005,static/js/analyze-confirm.js,202,innerHTML,html,literal,-,안전-상수,,모달 골격; 파일명 등은 textContent
+X006,static/js/analyze-confirm.js,271,innerHTML,html,"setQueue 호출부: GET /api/queue/status currentAnalysis(b: 파일명), waiting 숫자",esc=Common.escHtml,안전-이스케이프,,
+X007,static/js/analyze-confirm.js,332,innerHTML,html,opts.filename(b),esc,안전-이스케이프,,
+X008,static/js/analyze-confirm.js,351,innerHTML,html,"literal """"",-,안전-상수,,
+X009,static/js/analyze-confirm.js,432,innerHTML,html,literal,-,안전-상수,,
+X010,static/js/analyze-confirm.js,508,innerHTML,html,"GET /api/gc-log/{fn}/group-suggestion .reason, excludedGrouped 숫자",esc,안전-이스케이프,,
+X011,static/js/analyze-confirm.js,595,innerHTML,html/attr,"group-suggestion: members[].filename/start/end/size, serverName, series, representative, warnings, collector (b·a)",esc / axisChip(escHtml),안전-이스케이프,,excludedGrouped·maxMembers·ms.length 숫자 원문 삽입(서버 int)
+X012,static/js/analyze.js,310,innerHTML,html,literal,-,안전-상수,,
+X013,static/js/analyze.js,330,innerHTML,html,"literal """"",-,안전-상수,,
+X014,static/js/analyze.js,340,innerHTML,html,"GET /report/{fn}/mat-page/suspects/{page} — MAT 생성 HTML 원문(스택트레이스 페이지, a: 스레드명·프레임)",앱 측 새니타이즈 없음(서버 matPageFile 은 suppressMatProtocolLinks 만),MAT전제,S3-013,프레임 파싱 실패 시 폴백으로 MAT HTML 그대로 삽입. 방어는 MAT 자체 HTML 이스케이프뿐(샘플 zip 에서 <→&lt; 확인). HtmlSanitizer.sanitize 적용 권고 / 조작 덤프로 MAT 1.16.1 실행 — 덤프 문자열 전부 이스케이프(실측). 심층 방어로 정제 권고
+X015,static/js/analyze.js,341,innerHTML,html,"literal """"",-,안전-상수,,
+X016,static/js/analyze.js,346,innerHTML,html,fetch Error.message,Common.escHtml,안전-이스케이프,,
+X017,static/js/analyze.js,680,innerHTML,html,"프레임 textContent(MAT 스택, a) + 검색어",Common.escHtml,안전-이스케이프,,
+X018,static/js/analyze.js,1050,innerHTML,html/attr,"_domFill 호출부: _renderDomRefsTable(SSE /api/dominator-refs className/objectAddress/heapHuman, a), _domSkeleton(waiting message), _domErrorHtml, _renderClassLoaderTable",_escapeHtml=Common.escHtml,안전-이스케이프,,pct 숫자
+X019,static/js/analyze.js,1292,innerHTML,html,_buildDomDrawerHtml 상수,-,안전-상수,,"onclick=""loadClassLoaderClasses(this)"" 상수"
+X020,static/js/analyze.js,1464,innerHTML,html/attr,"_renderClassLoaderTable: SSE /api/classloader-classes className(a), addr",_escapeHtml(따옴표 속성),안전-이스케이프,,onclick 은 this 만 전달
+X021,static/js/analyze.js,1534,innerHTML,html,literal,-,안전-상수,,
+X022,static/js/analyze.js,1540,innerHTML,html,_renderInstanceTable: objectAddress/heapHuman,_escapeHtml,안전-이스케이프,,
+X023,static/js/analyze.js,1561,innerHTML,html,literal via _domErrorHtml,_escapeHtml,안전-이스케이프,,
+X024,static/js/analyze.js,1567,innerHTML,html,SSE /api/class-instances inst-waiting .message,_escapeHtml,안전-이스케이프,,
+X025,static/js/analyze.js,1571,innerHTML,html,SSE instances,_escapeHtml,안전-이스케이프,,
+X026,static/js/analyze.js,1575,innerHTML,html,SSE inst-error .error,_domErrorHtml(_escapeHtml),안전-이스케이프,,
+X027,static/js/analyze.js,1581,innerHTML,html,literal via _domErrorHtml,_escapeHtml,안전-이스케이프,,
+X028,static/js/analyze.js,1586,innerHTML,html,Error.message,_domErrorHtml,안전-이스케이프,,
+X029,static/js/analyze.js,1608,innerHTML,html,literal,-,안전-상수,,
+X030,static/js/analyze.js,1625,innerHTML,html,literal via _domErrorHtml,_escapeHtml,안전-이스케이프,,
+X031,static/js/analyze.js,1631,innerHTML,html,SSE cl-waiting .message,_escapeHtml,안전-이스케이프,,
+X032,static/js/analyze.js,1642,innerHTML,html,SSE cl-error .error,_domErrorHtml,안전-이스케이프,,
+X033,static/js/analyze.js,1648,innerHTML,html,literal via _domErrorHtml,_escapeHtml,안전-이스케이프,,
+X034,static/js/analyze.js,1653,innerHTML,html,Error.message,_domErrorHtml,안전-이스케이프,,
+X035,static/js/analyze.js,1821,innerHTML,html,"THREAD_STACKS[idx](서버 인라인, a: 스레드 스택)",줄마다 Common.escHtml,안전-이스케이프,,oomLineCount 숫자
+X036,static/js/analyze.js,1827,innerHTML,html,literal,-,안전-상수,,
+X037,static/js/analyze.js,1884,innerHTML,html,"literal """"",-,안전-상수,,
+X038,static/js/analyze.js,1886,innerHTML,html,"literal """"",-,안전-상수,,
+X039,static/js/analyze.js,1898,innerHTML,html/attr/js-in-attr,"renderParsedDetail: GET /report/{fn}/component-detail-parsed sections/tables/metadata(a), className",escHtml/escAttr; summaryPoints 는 숫자·DOM textContent(서버 포맷 숫자),안전-이스케이프,,"Leak Suspect 링크 onclick 에 escHtml(s.title).replace(/'/g) — JS 문맥 이스케이프로는 무효하나 s.title 은 서버 고정값(""Suspect #N""/""Leak Analysis"")이라 안전"
+X040,static/js/analyze.js,1928,innerHTML,html,GET /report/{fn}/component-detail — MAT HTML(a),서버 HtmlSanitizer(OWASP) 저장 시 적용,안전-이스케이프,,OWASP 정책이 href 에 javascript: 프로토콜 허용·style 전역 허용 → 심층방어 약점(MAT 가 공격자 href 를 내지 않는 한 실행 불가)
+X041,static/js/analyze.js,1933,innerHTML (read),-,-,-,안전-상수,,읽기 조건식 — sink 아님
+X042,static/js/analyze.js,1942,innerHTML,js-in-attr,"renderHistogramFallback(className): className = 힙덤프 클래스명(a, histogram data-class → dataset)","escHtml(className).replace(/'/g,""\\'"") — HTML 이스케이프 후 JS 이스케이프라 무효",발견,S3-006,"onclick=""...showComponentDetail('""+cls+""',idx)"" — &#39; 가 속성 파싱 때 ' 로 복원돼 JS 문자열 탈출. 조건: component-detail 404(상세 페이지 없음) + 같은 클래스가 Top Consumers 에 존재 + 링크 클릭 / 싱크는 analyze.js:2218 renderHistogramFallback"
+X043,static/js/analyze.js,1947,innerHTML,html,"err = fetch Error(""Not found""/TypeError)",-,안전-출처,,고정 에러 문자열
+X044,static/js/analyze.js,2251,innerHTML,html,literal,-,안전-상수,,
+X045,static/js/analyze.js,2258,innerHTML,html,GET /report/{fn}/component-detail — MAT HTML(a),서버 HtmlSanitizer(OWASP),안전-이스케이프,,1928 과 동일 — javascript: href 허용 정책 주의
+X046,static/js/analyze.js,2261,innerHTML,html,literal,-,안전-상수,,
+X047,static/js/analyze.js,3122,innerHTML,html,"literal """"",-,안전-상수,,
+X048,static/js/analyze.js,3181,innerHTML,html,"OBJ_NAMES(서버 인라인 Top Consumer 클래스명, a), 크기·비율 숫자",escHtml,안전-이스케이프,,
+X049,static/js/analyze.js,3247,innerHTML,html,"literal """"",-,안전-상수,,
+X050,static/js/analyze.js,3248,innerHTML,html,"literal """"",-,안전-상수,,
+X051,static/js/analyze.js,3267,innerHTML,html,"seg.name(a), 숫자",escHtml,안전-이스케이프,,
+X052,static/js/analyze.js,3296,innerHTML,html/attr,"seg.shortName(a), seg.color(상수 팔레트), 숫자",escHtml,안전-이스케이프,,
+X053,static/js/analyze.js,3694,innerHTML,html,SVG 상수,-,안전-상수,,
+X054,static/js/analyze.js,4014,innerHTML,html,_SEV_CONFIG[severity].icon — LLM severity 는 키 조회에만 쓰임,-,안전-상수,,아이콘은 상수 SVG; 미지정 키는 Unknown 폴백
+X055,static/js/analyze.js,4126,innerHTML (read),-,-,-,안전-상수,,버튼 원래 내용 저장(읽기)
+X056,static/js/analyze.js,4130,innerHTML,html,literal,-,안전-상수,,
+X057,static/js/analyze.js,4157,innerHTML,html,원래 버튼 내용 복원(상수),-,안전-상수,,
+X058,static/js/analyze.js,4163,innerHTML,html,원래 버튼 내용 복원(상수),-,안전-상수,,
+X059,static/js/analyze.js,4207,innerHTML,html,_ERROR_HINTS 상수,escapeHtml,안전-상수,,
+X060,static/js/analyze.js,4220,innerHTML,html,"LLM 인사이트 summary/rootCause 등(d), 오류 메시지",escapeHtml=Common.escHtml 후 \n→<br>,안전-이스케이프,,
+X061,static/js/analyze.js,4231,innerHTML,html,"literal ""-""",escapeHtml,안전-상수,,
+X062,static/js/analyze.js,4267,innerHTML,html,LLM recommendations(d),escapeHtml; 번호는 숫자,안전-이스케이프,,
+X063,static/js/analyze.js,4358,innerHTML,html,literal,-,안전-상수,,
+X064,static/js/analyze.js,4477,innerHTML,html,"저장된 채팅 assistant 메시지(LLM, d)","renderChatMarkdown(먼저 &<> 이스케이프, 속성 생성 없음)",안전-이스케이프,,user 메시지는 textContent
+X065,static/js/analyze.js,4592,innerHTML,html,"literal """"",-,안전-상수,,
+X066,static/js/analyze.js,4596,innerHTML,html,"literal """"",-,안전-상수,,
+X067,static/js/analyze.js,4615,innerHTML,html,literal,-,안전-상수,,첨부명은 textContent/title 프로퍼티
+X068,static/js/analyze.js,4819,innerHTML,html,"SSE 채팅 스트림 fullText(LLM, d)",renderChatMarkdown,안전-이스케이프,,
+X069,static/js/analyze.js,4886,innerHTML,html,literal,-,안전-상수,,
+X070,static/js/analyze.js,4909,innerHTML,html,"스트리밍 텍스트(LLM, d)",renderChatMarkdown,안전-이스케이프,,
+X071,static/js/analyze.js,4947,innerHTML,html,"assistant 응답(LLM, d)",renderChatMarkdown,안전-이스케이프,,
+X072,static/js/analyze.js,4995,innerHTML,html,literal,-,안전-상수,,
+X073,static/js/analyze.js,5041,innerHTML,html,"literal """"",-,안전-상수,,
+X074,static/js/analyze.js,5093,innerHTML,html,SVG 상수,-,안전-상수,,
+X075,static/js/analyze.js,5097,innerHTML,html,SVG 상수,-,안전-상수,,
+X076,static/js/analyze.js,5204,innerHTML,html,SVG 상수,-,안전-상수,,tip 은 setAttribute
+X077,static/js/analyze.js,5226,innerHTML,html,"literal """"",-,안전-상수,,
+X078,static/js/analyze.js,5361,innerHTML,html,literal,-,안전-상수,,
+X079,static/js/analyze.js,5379,innerHTML,html/attr,GET /api/history/{fn}/jvm-heap candidates: pid/user/mainClass/markers/flagLabels(원격 서버 ps 결과),esc=Common.escHtml(따옴표 속성),안전-이스케이프,,Common 미로딩 시 폴백이 원문이나 banner 가 항상 common.js 로드
+X080,static/js/analyze.js,5393,innerHTML,html,literal,-,안전-상수,,
+X081,static/js/analyze.js,5397,innerHTML,html,오류 메시지,Common.escHtml,안전-이스케이프,,
+X082,static/js/analyze.js,5425,innerHTML,html,literal,-,안전-상수,,
+X083,static/js/analyze.js,5577,innerHTML,html,"literal """"",-,안전-상수,,
+X084,static/js/analyze.js,5614,innerHTML,html,literal,-,안전-상수,,
+X085,static/js/analyze.js,5619,innerHTML,html,오류 메시지,Common.escHtml,안전-이스케이프,,
+X086,static/js/analyze.js,5626,innerHTML,html,literal,-,안전-상수,,
+X087,static/js/analyze.js,5627,innerHTML,html/attr,GET gc-log options: filename/serverName/collector/logStart/matchedDumpFilename/status (b),esc(따옴표 속성),안전-이스케이프,,
+X088,static/js/analyze.js,5667,innerHTML,html,cands.length 숫자 + 상수,-,안전-출처,,onclick 상수
+X089,static/js/analyze.js,5674,innerHTML,html,literal,-,안전-상수,,
+X090,static/js/analyze.js,5679,innerHTML,html/url,"오류 메시지, logfn(href)",esc + encodeURIComponent(고정 접두사),안전-이스케이프,,
+X091,static/js/analyze.js,5692,innerHTML,html/url,m.filename/status(b),esc + encodeURIComponent,안전-이스케이프,,
+X092,static/js/analyze.js,5726,innerHTML,html/attr/url,"GET /api/gc-log/{fn}/summary: meta.collector/jdkVersion, findings.title/detail/severity, 숫자 KPI (a: GC 로그 내용)","esc(card·본문 전부), href encodeURIComponent",안전-이스케이프,,view.count 숫자
+X093,static/js/calendar.js,210,innerHTML,html,"Date 객체에서 만든 숫자(year/month/day, toISO/toDisplay)",-,안전-출처,,사용자 문자열 없음
+X094,static/js/core-dump-analyze.js,46,innerHTML,html,리터럴,-,안전-상수,,
+X095,static/js/core-dump-analyze.js,48,innerHTML,html,리터럴,-,안전-상수,,
+X096,static/js/core-dump-analyze.js,237,innerHTML,html,"GET /api/core-dump/{fn}/source: filePath(a gdb 프레임 경로), lines[].content(서버 로컬 소스 파일)","escSrc(& < > "")",안전-이스케이프,,텍스트 문맥만이라 ' 미처리 무방; lineNum Java int
+X097,static/js/core-dump-analyze.js,247,innerHTML,html,리터럴,-,안전-상수,,
+X098,static/js/core-dump-analyze.js,248,innerHTML,html,리터럴,-,안전-상수,,
+X099,static/js/core-dump-analyze.js,249,innerHTML,html,리터럴,-,안전-상수,,
+X100,static/js/core-dump-analyze.js,250,innerHTML,html,리터럴,-,안전-상수,,
+X101,static/js/core-dump-analyze.js,255,innerHTML,html,source error 문구(경로 포함) / renderSourceView,escSrc,안전-이스케이프,,
+X102,static/js/core-dump-analyze.js,257,innerHTML,html,리터럴,-,안전-상수,,
+X103,static/js/core-dump-analyze.js,273,innerHTML,html,리터럴,-,안전-상수,,
+X104,static/js/core-dump-analyze.js,307,innerHTML,html,"REGISTERS(th:inline, gdb info registers — a)",Common.escHtml (없으면 무변환 폴백),안전-이스케이프,,banner.html 가 common.js 를 항상 먼저 로드
+X105,static/js/core-dump-analyze.js,350,innerHTML,html,리터럴,-,안전-상수,,
+X106,static/js/core-dump-analyze.js,366,innerHTML,html,_SEV_CONFIG[severity].icon (상수 SVG),-,안전-상수,,"severity 는 맵 조회 키로만 사용, 미일치→Unknown"
+X107,static/js/core-dump-analyze.js,471,innerHTML,html,libs status fileCount(int)/totalBytes,formatBytes,안전-출처,,숫자
+X108,static/js/core-dump-analyze.js,475,innerHTML,html,리터럴,-,안전-상수,,
+X109,static/js/core-dump-analyze.js,478,innerHTML,html,originServerName (등록 서버명 f),Common.escHtml,안전-이스케이프,,
+X110,static/js/core-dump-analyze.js,481,innerHTML,html,리터럴,-,안전-상수,,
+X111,static/js/core-dump-analyze.js,519,innerHTML,html,버튼/라벨 자신의 원래 innerHTML 저장·복원,-,안전-상수,,자기 마크업 복원
+X112,static/js/core-dump-analyze.js,525,innerHTML,html,버튼/라벨 자신의 원래 innerHTML 저장·복원,-,안전-상수,,자기 마크업 복원
+X113,static/js/core-dump-analyze.js,540,innerHTML,html,버튼/라벨 자신의 원래 innerHTML 저장·복원,-,안전-상수,,자기 마크업 복원
+X114,static/js/core-dump-analyze.js,552,innerHTML,html,버튼/라벨 자신의 원래 innerHTML 저장·복원,-,안전-상수,,자기 마크업 복원
+X115,static/js/core-dump-analyze.js,561,innerHTML,html,버튼/라벨 자신의 원래 innerHTML 저장·복원,-,안전-상수,,자기 마크업 복원
+X116,static/js/core-dump-analyze.js,576,innerHTML,html,버튼/라벨 자신의 원래 innerHTML 저장·복원,-,안전-상수,,자기 마크업 복원
+X117,static/js/core-dump-index.js,440,innerHTML,html,'',-,안전-상수,,
+X118,static/js/core-dump-index.js,841,innerHTML,html,'',-,안전-상수,,
+X119,static/js/core-dump-index.js,842,innerHTML,html,'',-,안전-상수,,
+X120,static/js/gc-log-analyze.js,245,innerHTML,html,kpi.fullCount,esc,안전-이스케이프,,
+X121,static/js/gc-log-analyze.js,293,innerHTML,html,fullGcSummary(pressureByCause 키=GC cause 문자열 a),esc + 숫자 포맷,안전-이스케이프,,"toFixed/pct 숫자, 칩 라벨 esc"
+X122,static/js/gc-log-analyze.js,355,innerHTML,html|attr,"meta.collector/jdkVersion(a), 수치",esc via kpiCard,안전-이스케이프,,
+X123,static/js/gc-log-analyze.js,699,innerHTML,html,cfg.pauseNote: 고정 HTML + series.mergeFactor(Java int) + esc(상수),-,안전-출처,,mergeFactor int
+X124,static/js/gc-log-analyze.js,779,innerHTML,html,cfg.pauseNote: 고정 HTML + series.mergeFactor(Java int) + esc(상수),-,안전-출처,,mergeFactor int
+X125,static/js/gc-log-analyze.js,801,innerHTML,html,리터럴,-,안전-상수,,
+X126,static/js/gc-log-analyze.js,802,innerHTML,html,findings title/detail/advice,esc,안전-이스케이프,,
+X127,static/js/gc-log-analyze.js,833,innerHTML,html|attr,events: cause/flags/type(a 로그 내용),esc,안전-이스케이프,,"seq/line Java int, 시간·바이트 포맷 숫자"
+X128,static/js/gc-log-analyze.js,901,innerHTML,html,리터럴,-,안전-상수,,
+X129,static/js/gc-log-analyze.js,909,innerHTML,html,events.length,-,안전-상수,,숫자
+X130,static/js/gc-log-analyze.js,917,innerHTML,html,event type(a),esc,안전-이스케이프,,counts 숫자
+X131,static/js/gc-log-analyze.js,976,innerHTML,html,segments filename(b),esc,안전-이스케이프,,value=i 숫자
+X132,static/js/gc-log-analyze.js,983,innerHTML,html|attr,segments filename(b),esc,안전-이스케이프,,"firstLine/lastLine/runIndex/eventCount Java int, onclick 인자 i 숫자"
+X133,static/js/gc-log-analyze.js,1031,innerHTML,html,rawSample head/tail 원문(a),esc,안전-이스케이프,,줄 번호 숫자
+X134,static/js/gc-log-analyze.js,1041,innerHTML,html,rawSample head/tail 원문(a),esc,안전-이스케이프,,줄 번호 숫자
+X135,static/js/gc-log-analyze.js,1059,innerHTML,html,리터럴,-,안전-상수,,
+X136,static/js/gc-log-analyze.js,1074,innerHTML,html,오류 메시지,esc,안전-이스케이프,,
+X137,static/js/gc-log-analyze.js,1093,innerHTML,html|attr,combine-options filename(b)/analysisName/size,esc,안전-이스케이프,,checkbox value 큰따옴표 + esc
+X138,static/js/gc-log-analyze.js,1094,innerHTML,html|attr,combine-options filename(b)/analysisName/size,esc,안전-이스케이프,,checkbox value 큰따옴표 + esc
+X139,static/js/gc-log-analyze.js,1152,innerHTML,html,"combine/preview order filename(b), warnings",esc,안전-이스케이프,,
+X140,static/js/gc-log-analyze.js,1158,innerHTML,html,오류 메시지,esc,안전-이스케이프,,
+X141,static/js/gc-log-analyze.js,1238,innerHTML,html,리터럴,-,안전-상수,,
+X142,static/js/gc-log-analyze.js,1241,innerHTML,html,오류 메시지,esc,안전-이스케이프,,
+X143,static/js/gc-log-analyze.js,1248,innerHTML,html,리터럴,-,안전-상수,,
+X144,static/js/gc-log-analyze.js,1249,innerHTML,html|attr,match-options filename(b)/serverName/reasons/status,esc,안전-이스케이프,,score Java double
+X145,static/js/gc-log-analyze.js,1339,innerHTML,html,GET/POST .../ai-*: LLM 출력(d),aiText=esc 후 JVM 옵션만 <code> 래핑,안전-이스케이프,,"정규식 값 문자에 & < > "" ' 없음 — 엔티티 분리 불가"
+X146,static/js/gc-log-analyze.js,1396,innerHTML,html,리터럴,-,안전-상수,,
+X147,static/js/gc-log-analyze.js,1410,innerHTML,html,오류 메시지,esc,안전-이스케이프,,
+X148,static/js/gc-log-analyze.js,1431,innerHTML,html,리터럴,-,안전-상수,,
+X149,static/js/gc-log-index.js,81,innerHTML,html,CHART_ICON 상수 + 파일 개수,-,안전-상수,,
+X150,static/js/gc-log-index.js,128,innerHTML,js-in-attr,"로컬 File.name (업로더 본인이 고른 파일명, b-자기)","esc() 후 .replace(/'/g,""\\'"") — esc 가 ' 를 &#39; 로 바꿔 replace 무효",발견,S3-006,"onclick=""removeGcFile('…')"" 안: &#39; 는 속성 디코딩 후 ' 로 돌아와 JS 문자열 탈출. 자기 선택 파일·2개 이상·× 클릭 필요(셀프 XSS, 낮음) / onclick 은 130행, 셀프"
+X151,static/js/gc-log-index.js,313,innerHTML,html|attr,"POST /api/gc-log/group/auto: groups analysisName/members(b), singles, singleReasons",esc,안전-이스케이프,,memberCount int
+X152,static/js/gc-log-index.js,659,innerHTML,html,선택 파일명(b),esc,안전-이스케이프,,
+X153,static/js/gc-log-index.js,982,innerHTML,html,'',-,안전-상수,,
+X154,static/js/gc-log-index.js,983,innerHTML,html,'',-,안전-상수,,
+X155,static/js/heap-threads-card.js,27,innerHTML,html,GET /api/thread-dump/heap/{fn}/summary .error,esc=Common.escHtml,안전-이스케이프,,
+X156,static/js/heap-threads-card.js,61,innerHTML,html/attr/url,"summary: findings.title/severity, topMemory.name/top, groups.top, linkedThreadDumps.filename (a: 힙 덤프 스레드명·프레임, b: 파일명)","esc(Common.escHtml, 따옴표 속성) + href=encodeURIComponent 고정 접두사",안전-이스케이프,,"fmtNum 숫자; href ""/thread-dump/analyze/""+encodeURIComponent"
+X157,static/js/heap-threads-card.js,77,innerHTML,html/url,"POST .../export 응답 filename/analysisError, 오류 b.filename/b.error",esc + listLink(encodeURIComponent),안전-이스케이프,,"msg() 호출부 5곳 모두 esc 경유; onclick=""htcExport(true)"" 상수"
+X158,static/js/live-refresh.js,20,(comment),-,-,-,안전-상수,,주석(sink 아님)
+X159,static/js/live-refresh.js,57,innerHTML,html,GET /api/alerts/fragments·대시보드 fragments — 서버 Thymeleaf 조각(DOMParser 파싱 후 innerHTML 복사),서버 th:text 이스케이프,안전-출처,,"초기 렌더와 동일 신뢰. index/alerts 조각에 th:utext 는 dailyDetectJson(서버가 ""</"" 이스케이프)뿐"
+X160,static/js/live-refresh.js,118,outerHTML (read),-,-,-,안전-상수,,읽기(비교용 캐시) — sink 아님
+X161,static/js/llm-guard-admin.js,130,innerHTML,html,오류 메시지,esc,안전-이스케이프,,
+X162,static/js/llm-guard-admin.js,145,innerHTML,html,리터럴/상수 HINT,-,안전-상수,,
+X163,static/js/llm-guard-admin.js,148,innerHTML,html|attr,/api/admin/llm-guard/rules name/description/category(관리자 f),esc,안전-이스케이프,,
+X164,static/js/llm-guard-admin.js,229,innerHTML,html,리터럴/상수 HINT,-,안전-상수,,
+X165,static/js/llm-guard-admin.js,230,innerHTML,html,리터럴/상수 HINT,-,안전-상수,,
+X166,static/js/llm-guard-admin.js,231,innerHTML,html,리터럴/상수 HINT,-,안전-상수,,
+X167,static/js/llm-guard-admin.js,331,innerHTML,html,오류 메시지,esc,안전-이스케이프,,
+X168,static/js/llm-guard-admin.js,351,innerHTML,html,/test 결과 rule명·maskedText(입력 텍스트 가림),esc,안전-이스케이프,,count Java int
+X169,static/js/llm-guard-admin.js,388,innerHTML,html|attr,rule id/name,esc,안전-이스케이프,,
+X170,static/js/llm-guard-admin.js,415,innerHTML,html,리터럴/상수 HINT,-,안전-상수,,
+X171,static/js/llm-guard-admin.js,419,innerHTML,html,리터럴/상수 HINT,-,안전-상수,,
+X172,static/js/llm-guard-admin.js,421,innerHTML,html,"/logs: username, clientIp, ruleName, sample(c/d 사용자 프롬프트 발췌)",esc,안전-이스케이프,,action/feature 는 상수 맵 조회 후 esc
+X173,static/js/llm-guard-admin.js,439,innerHTML,html,오류 메시지,esc,안전-이스케이프,,
+X174,static/js/llm-guard-admin.js,440,innerHTML,html,리터럴/상수 HINT,-,안전-상수,,
+X175,static/js/llm-guard-admin.js,447,innerHTML,html,리터럴/상수 HINT,-,안전-상수,,
+X176,static/js/llm-guard-admin.js,464,innerHTML,html,페이지 번호,-,안전-상수,,숫자
+X177,static/js/llm-guard.js,66,innerHTML,html,"guard.findings rule/sample, imageNote (서버 판정 결과)","esc(L31, 5문자)",안전-이스케이프,,titleId 숫자
+X178,static/js/llm-guard.js,134,innerHTML,html,상수 SVG + 빈 span(이후 textContent),-,안전-상수,,
+X179,static/js/llm-guard.js,156,innerHTML,html,상수 SVG + 빈 span(이후 textContent),-,안전-상수,,
+X180,static/js/llm-guard.js,201,innerHTML,html,상수 SVG + 빈 span(이후 textContent),-,안전-상수,,
+X181,static/js/main.js,112,innerHTML,html,literal,-,안전-상수,,업로드 버튼 라벨
+X182,static/js/memo.js,484,innerHTML,html,literal,-,안전-상수,,뷰어 골격; 본문은 textContent
+X183,static/js/memo.js,558,(comment),-,-,-,안전-상수,,주석(sink 아님) — 내용은 textContent로 넣는다는 설명
+X184,static/js/memo.js,704,innerHTML,html,literal,-,안전-상수,,라벨은 textContent
+X185,static/js/memo.js,889,innerHTML,html,literal,-,안전-상수,,이력 뷰어 골격
+X186,static/js/memo.js,1068,innerHTML,html,res.added/removed (diff 줄 수 숫자 toLocaleString),-,안전-출처,,숫자만
+X187,static/js/memo.js,1121,innerHTML,html,showConfirm 호출부: items.length 숫자 / describeItem(item),describeItem=Common.escHtml,안전-이스케이프,,호출부 1170·1273 확인
+X188,static/js/memo.js,1228,innerHTML,html,TRASH_SVG 상수,-,안전-상수,,
+X189,static/js/pw-change-gate.js,41,innerHTML,html,literal,-,안전-상수,,모달 골격 고정 문자열
+X190,static/js/server-scan.js,3,.html(,-,주석(servers.html(…) 문자열),-,안전-상수,,오탐 — 주석 줄
+X191,static/js/server-scan.js,297,innerHTML,html|attr,스캔 대상 picker: 경로(관리자 설정 f),esc,안전-이스케이프,,
+X192,static/js/server-scan.js,366,innerHTML,html,리터럴,-,안전-상수,,
+X193,static/js/server-scan.js,402,innerHTML,html,경과 초(숫자),-,안전-상수,,
+X194,static/js/server-scan.js,418,innerHTML,html,scan types(코드),esc,안전-이스케이프,,
+X195,static/js/server-scan.js,440,innerHTML,html,리터럴,-,안전-상수,,
+X196,static/js/server-scan.js,477,innerHTML,html,"POST /api/servers/{id}/scan: pathErrors.dumpPath/error, d.error(e 원격 SSH 출력)",esc,안전-이스케이프,,
+X197,static/js/server-scan.js,482,innerHTML,html,"POST /api/servers/{id}/scan: pathErrors.dumpPath/error, d.error(e 원격 SSH 출력)",esc,안전-이스케이프,,
+X198,static/js/server-scan.js,493,innerHTML,html,"POST /api/servers/{id}/scan: pathErrors.dumpPath/error, d.error(e 원격 SSH 출력)",esc,안전-이스케이프,,
+X199,static/js/server-scan.js,576,innerHTML,html|attr,scan files: filename/path/sourceDumpPath/executablePath/executableCommand/executableWarning (e 원격 find/ls),esc,안전-이스케이프,,data-path 등 큰따옴표 + esc; 페이지 번호 숫자
+X200,static/js/server-scan.js,612,innerHTML,html|attr,scan files: filename/path/sourceDumpPath/executablePath/executableCommand/executableWarning (e 원격 find/ls),esc,안전-이스케이프,,data-path 등 큰따옴표 + esc; 페이지 번호 숫자
+X201,static/js/server-scan.js,634,innerHTML,html,리터럴,-,안전-상수,,
+X202,static/js/session-timeout.js,346,innerHTML,html,literal,-,안전-상수,,세션 만료 모달 골격
+X203,static/js/table-grid.js,174,innerHTML,html,computed numbers (start/end/total),-,안전-출처,,페이지 번호 숫자만
+X204,static/js/table-grid.js,178,innerHTML,html,"literal """"",-,안전-상수,,비우기; 버튼은 textContent
+X205,static/js/thread-dump-analyze.js,405,innerHTML,html|attr,"GET /api/thread-dump/{fn}/result: findings.title/detail, verdict.headline/points (a 덤프 내용 포함)",esc(L17),안전-이스케이프,,"모든 문자열 esc, sev 도 esc"
+X206,static/js/thread-dump-analyze.js,432,innerHTML,html|attr,"result kpi/meta + nameOf(스레드명, a)",esc via kpiCard,안전-이스케이프,,kpiCard 가 label/value/sub 전부 esc(title 속성은 따옴표)
+X207,static/js/thread-dump-analyze.js,546,innerHTML,html,리터럴,-,안전-상수,,고정 문구
+X208,static/js/thread-dump-analyze.js,549,innerHTML,html|attr,"findings code/title/detail/basis/advice/related, 스레드명(a)",esc,안전-이스케이프,,"data-code esc, onclick 은 this.dataset 사용(보간 없음); t·snapshotIdx 는 Java int"
+X209,static/js/thread-dump-analyze.js,595,innerHTML,html,diagnostics 수치 + 고정 라벨,esc/fmtNum,안전-이스케이프,,"라벨 상수, 값 숫자"
+X210,static/js/thread-dump-analyze.js,618,innerHTML,html,"diagnostics: limitHits, membersWithoutDump(b 파일명), decoratedPrefix·unparsedSamples·oomLines(a 원문)",esc,안전-이스케이프,,전부 esc; 길이만 비이스케이프(숫자)
+X211,static/js/thread-dump-analyze.js,626,innerHTML,html,"deadlocks chain name/addr/cls, raw(a)",esc,안전-이스케이프,,d.snap Java int
+X212,static/js/thread-dump-analyze.js,643,innerHTML,html|attr,"locks addr/cls, 소유 스레드 top frame(a)",esc,안전-이스케이프,,
+X213,static/js/thread-dump-analyze.js,660,innerHTML,html|attr,stuck 스레드명·top frame(a),esc,안전-이스케이프,,from/to/durationSec 숫자(Java int)
+X214,static/js/thread-dump-analyze.js,676,innerHTML,html|attr,cpuTop 스레드명·frame(a),esc,안전-이스케이프,,deltaMs/pct 숫자
+X215,static/js/thread-dump-analyze.js,734,innerHTML,html|attr,스레드명·풀 stem·frame·nat(a),esc,안전-이스케이프,,histHtml 의 상태 문자는 서버 enum 코드(R/B/W/T/N/X/V/U/-) — ThreadDumpParser.stateCode
+X216,static/js/thread-dump-analyze.js,807,innerHTML,html,"detailHtml: 스레드명, tid/nid/hc(a), 락 줄 ops v/a/c(a), frames(a)",esc,안전-이스케이프,,"data-track/data-snap 은 인덱스 숫자, onclick 은 dataset 사용"
+X217,static/js/thread-dump-analyze.js,815,innerHTML,html,"detailHtml: 스레드명, tid/nid/hc(a), 락 줄 ops v/a/c(a), frames(a)",esc,안전-이스케이프,,"data-track/data-snap 은 인덱스 숫자, onclick 은 dataset 사용"
+X218,static/js/thread-dump-analyze.js,843,innerHTML,html,상태 코드 상수 + 개수,esc,안전-상수,,"코드·라벨 상수, 값 숫자"
+X219,static/js/thread-dump-analyze.js,879,innerHTML,html|attr,"snapshots tsText, file(b)",esc,안전-이스케이프,,s.idx Java int
+X220,static/js/thread-dump-analyze.js,885,innerHTML,html,pools stem(a),esc,안전-이스케이프,,
+X221,static/js/thread-dump-analyze.js,919,innerHTML,html|attr,"stackGroups 스레드명·frame(a), state",esc,안전-이스케이프,,count/cut 숫자
+X222,static/js/thread-dump-analyze.js,943,innerHTML,html|attr,pools stem(a),esc,안전-이스케이프,,sizes List<Integer>
+X223,static/js/thread-dump-analyze.js,1086,innerHTML,attr|html,GET .../raw files[](b 구성 파일명),esc,안전-이스케이프,,option value 큰따옴표 + esc
+X224,static/js/thread-dump-analyze.js,1095,insertAdjacentHTML,html,리터럴,-,안전-상수,,고정 문구
+X225,static/js/thread-dump-analyze.js,1111,innerHTML,html,GET .../raw lines[] (a 덤프 원문),esc + 고정 <mark>/<span>,안전-이스케이프,,rawLineHtml: esc(text) 후 하이라이트는 이스케이프된 문자열만 감쌈; STATE_RE [A-Z_]+; data-n 숫자
+X226,static/js/thread-dump-analyze.js,1127,insertAdjacentHTML,html,GET .../raw lines[] (a 덤프 원문),esc + 고정 <mark>/<span>,안전-이스케이프,,rawLineHtml: esc(text) 후 하이라이트는 이스케이프된 문자열만 감쌈; STATE_RE [A-Z_]+; data-n 숫자
+X227,static/js/thread-dump-analyze.js,1146,insertAdjacentHTML,html,GET .../raw lines[] (a 덤프 원문),esc + 고정 <mark>/<span>,안전-이스케이프,,rawLineHtml: esc(text) 후 하이라이트는 이스케이프된 문자열만 감쌈; STATE_RE [A-Z_]+; data-n 숫자
+X228,static/js/thread-dump-analyze.js,1175,innerHTML,html|attr,snapshots tsText/file(b),esc,안전-이스케이프,,idx/firstLine 숫자
+X229,static/js/thread-dump-analyze.js,1258,innerHTML,html,setAiBodies ← renderAi(LLM 출력 d) / 상수 / showErr(esc),esc,안전-이스케이프,,summary/rootCause/recommendations/codeAdvice/model/saveError 전부 esc
+X230,static/js/thread-dump-analyze.js,1259,innerHTML,html,setAiBodies ← renderAi(LLM 출력 d) / 상수 / showErr(esc),esc,안전-이스케이프,,summary/rootCause/recommendations/codeAdvice/model/saveError 전부 esc
+X231,static/js/thread-dump-analyze.js,1454,innerHTML,html|attr,힙 점유 상위: 스레드명·frame(a),esc,안전-이스케이프,,
+X232,static/js/thread-dump-analyze.js,1497,innerHTML,html,리터럴,-,안전-상수,,고정 문구
+X233,static/js/thread-dump-analyze.js,1503,innerHTML,html,리터럴,-,안전-상수,,고정 문구
+X234,static/js/thread-dump-analyze.js,1504,innerHTML,html|attr,GET .../heap-candidates filename(b)/serverName/reasons,esc,안전-이스케이프,,score Java int; onclick 은 dataset
+X235,static/js/thread-dump-analyze.js,1513,innerHTML,html,오류 메시지,esc,안전-이스케이프,,
+X236,static/js/thread-dump-analyze.js,1544,innerHTML,html|attr,"meta.files(b 파일명), membersWithoutDump",esc,안전-이스케이프,,
+X237,static/js/thread-dump-analyze.js,1597,innerHTML,html,exportState(msg) — 호출부가 d.filename/analysisError/body.filename/errMsg 를 esc,esc(호출부),안전-이스케이프,,모든 호출부(L1653~1675) 확인
+X238,static/js/thread-dump-index.js,82,innerHTML,html,리터럴,-,안전-상수,,
+X239,static/js/thread-dump-index.js,103,innerHTML,html,로컬 선택 파일명/업로드 응답 msg,esc,안전-이스케이프,,
+X240,static/js/thread-dump-index.js,147,innerHTML,html,리터럴,-,안전-상수,,
+X241,static/js/thread-dump-index.js,443,innerHTML,html,리터럴,-,안전-상수,,
+X242,static/js/thread-dump-index.js,450,innerHTML,html,combine/preview files filename(b)/note,esc,안전-이스케이프,,meta 도 esc
+X243,static/js/thread-dump-index.js,498,innerHTML,html,group-suggestion files(b)/reason,esc,안전-이스케이프,,files.length/snapshots Java int
+X244,static/js/upload-queue.js,4,(comment),-,-,-,안전-상수,,주석(sink 아님)
+X245,static/js/upload-queue.js,247,innerHTML,html,로컬 선택 파일명/확장자,escapeHtml=Common.escHtml,안전-이스케이프,,
+X246,static/js/upload-queue.js,342,innerHTML,html,"로컬 파일명, MAX_UPLOAD_GB(서버 숫자), fmtB 숫자",escapeHtml,안전-이스케이프,,
+X247,static/js/upload-queue.js,394,innerHTML,html,"item.file.name(로컬), existingName(POST /api/upload/check .existingFilename — 타 사용자 파일명 b)",escapeHtml,안전-이스케이프,,
+X248,static/js/upload-queue.js,416,innerHTML,html,"item.file.name, existingName(b)",escapeHtml,안전-이스케이프,,
+X249,static/js/upload-queue.js,437,innerHTML,html,total 숫자,-,안전-출처,,
+X250,static/js/upload-queue.js,494,innerHTML,html,q._error = 업로드 응답 JSON message/error (POST /api/upload·/api/core-dump/upload·/api/gc-log/upload·/api/thread-dump/upload),없음(label 무이스케이프),발견,S3-007,"저위험 self-XSS: 서버 오류문이 업로더 본인 파일명/확장자를 에코(FileManagementService ""동일한 이름의 파일이 이미 존재합니다: '+filename+'"", ""'+ext+' is not a supported file type"", GcLog ""같은 이름의 GC 로그가 이미 있습니다: ""+safe). uploadName 은 escapeHtml 되지만 _error 는 아님 / 본인 파일명 에코(셀프)"
+X251,static/js/upload-queue.js,505,innerHTML,html,pending 숫자,-,안전-출처,,
+X252,static/js/upload-queue.js,562,innerHTML,html/attr,"q.uploadName(로컬), typeBadgeHtml 상수, fmtB 숫자",escapeHtml,안전-이스케이프,,
+X253,static/js/upload-queue.js,591,innerHTML,html,"drop[].name(로컬), 숫자",escapeHtml,안전-이스케이프,,
+X254,static/js/upload-queue.js,633,innerHTML,html/attr,"q.uploadName, localStorage gcUploadHost(prev → value="""")",escapeHtml(따옴표 escape),안전-이스케이프,,
+X255,static/js/upload-queue.js,844,innerHTML,html,"GET /api/disk/check .usableSpace(서버 포맷 문자열), file.size",-,안전-출처,,서버가 만든 용량 문자열; onclick 상수
+X256,templates/account.html,900,document.write (comment),-,-,-,안전-상수,,주석(과거 구현 설명) — sink 아님
+X257,templates/admin/users.html,1047,innerHTML,html,"showInfoModal(messageHtml) — 호출부 2곳 모두 리터럴(L1053, L1062)",-,안전-상수,,
+X258,templates/admin/users.html,1123,innerHTML,html,/api/admin/users passwordChangedAt/passwordExpiresAt,escHtml,안전-이스케이프,,d = passwordExpiresInDays 정수
+X259,templates/admin/users.html,1127,innerHTML,html,/api/admin/users passwordChangedAt/passwordExpiresAt,escHtml,안전-이스케이프,,d = passwordExpiresInDays 정수
+X260,templates/admin/users.html,1266,innerHTML,html,showTableLoading(text 리터럴),escHtml,안전-이스케이프,,cols·높이 숫자
+X261,templates/admin/users.html,1339,innerHTML,html,리터럴,-,안전-상수,,
+X262,templates/admin/users.html,1372,innerHTML,html,오류 메시지,escHtml,안전-이스케이프,,
+X263,templates/admin/users.html,1414,innerHTML,html,리터럴,-,안전-상수,,
+X264,templates/admin/users.html,1472,innerHTML,html|attr,"/api/admin/users username/displayName(c 계정 신청으로 생성 가능), lastLoginIp, 날짜",escHtml/escAttr,안전-이스케이프,,"u.id Long, 만료 D-일 정수; data-* 위임 클릭"
+X265,templates/admin/users.html,1546,innerHTML,html,메뉴: u.id(Long) + 상수 SVG,-,안전-출처,,문자열 보간 없음
+X266,templates/admin/users.html,1634,innerHTML,html,오류 메시지,escHtml,안전-이스케이프,,
+X267,templates/admin/users.html,1635,innerHTML,html,리터럴,-,안전-상수,,
+X268,templates/admin/users.html,1643,innerHTML,html,리터럴,-,안전-상수,,
+X269,templates/admin/users.html,1644,innerHTML,html,리터럴,-,안전-상수,,
+X270,templates/admin/users.html,1691,innerHTML,html|attr,"GET /api/admin/account-requests: username/displayName/reason(c 비인증 제출), requestIp, rejectReason, processedBy",escHtml/escAttr,안전-이스케이프,,it.id Long; onclick 은 this.dataset 사용
+X271,templates/admin/users.html,1703,innerHTML,html,리터럴,-,안전-상수,,
+X272,templates/admin/users.html,1720,innerHTML,html|js-in-attr,"renderServerPager: fnName 리터럴, page 수 서버 정수",-,안전-출처,,onclick='fnName(n)' — 문자열 보간 없음
+X273,templates/admin/users.html,1850,innerHTML,html,오류 메시지,escHtml,안전-이스케이프,,
+X274,templates/admin/users.html,1851,innerHTML,html,리터럴,-,안전-상수,,
+X275,templates/admin/users.html,1859,innerHTML,html,리터럴,-,안전-상수,,
+X276,templates/admin/users.html,1860,innerHTML,html,리터럴,-,안전-상수,,
+X277,templates/admin/users.html,1880,innerHTML,html|attr,"GET /api/admin/login-history: username(c 비인증 로그인 시도 입력), userAgent(c), failureReason, ip",escHtml,안전-이스케이프,,it.id Long
+X278,templates/admin/users.html,1942,innerHTML,html,오류 메시지,escHtml,안전-이스케이프,,
+X279,templates/admin/users.html,1951,innerHTML,html,리터럴,-,안전-상수,,
+X280,templates/admin/users.html,1956,innerHTML,html|attr,GET /api/admin/active-sessions: username/displayName/userAgent(c)/sessionId/ip,escHtml,안전-이스케이프,,fmtIdle parseInt; onclick 은 dataset
+X281,templates/admin/users.html,2023,innerHTML,html,선택 세션 username/ip (data-* 에서 읽은 값),escHtml,안전-이스케이프,,
+X282,templates/admin/users.html,2204,innerHTML,html,PW_DAYS/LOCK_N (parseInt/typeof number),-,안전-출처,,숫자만
+X283,templates/admin/users.html,2207,innerHTML,html,리터럴,-,안전-상수,,
+X284,templates/admin/users.html,2244,innerHTML,html,PW_DAYS/LOCK_N (parseInt/typeof number),-,안전-출처,,숫자만
+X285,templates/admin/users.html,2248,innerHTML,html,리터럴,-,안전-상수,,
+X286,templates/admin/users.html,2289,innerHTML,html,리터럴,-,안전-상수,,
+X287,templates/admin/users.html,2292,innerHTML,html,리터럴,-,안전-상수,,
+X288,templates/ai-chat.html,508,innerHTML,html/attr/js-in-attr,"GET /api/ai-chat/sessions: title(c 타 사용자 채팅 제목), username, filename, id, updatedAt/analyzedAt",escHtml/escAttr; onclick 인자는 s.id(Long 숫자),안전-이스케이프,,date·analyzedAt 은 서버 LocalDateTime 문자열 substring; messageCount 숫자
+X289,templates/ai-chat.html,561,innerHTML,html,"literal """"",-,안전-상수,,
+X290,templates/ai-chat.html,666,innerHTML,html,"literal """"",-,안전-상수,,
+X291,templates/ai-chat.html,670,innerHTML,html,literal,-,안전-상수,,
+X292,templates/ai-chat.html,696,innerHTML,html,"assistant 메시지(LLM, d)","mdRender(&<> 선이스케이프, 속성 미생성)",안전-이스케이프,,user 는 textContent
+X293,templates/ai-chat.html,772,innerHTML,html,"literal """"",-,안전-상수,,
+X294,templates/ai-chat.html,775,innerHTML,html,"literal """"",-,안전-상수,,
+X295,templates/ai-chat.html,794,innerHTML,html,literal,-,안전-상수,,
+X296,templates/ai-chat.html,829,innerHTML,html,dateStr(로컬 날짜 포맷),escHtml,안전-이스케이프,,
+X297,templates/ai-chat.html,913,innerHTML,html,literal,-,안전-상수,,
+X298,templates/ai-chat.html,922,innerHTML,html,literal,-,안전-상수,,
+X299,templates/ai-chat.html,968,innerHTML,html,스트리밍 LLM 텍스트(d),mdRender,안전-이스케이프,,
+X300,templates/ai-chat.html,1012,innerHTML,html,LLM 최종 응답(d),mdRender,안전-이스케이프,,
+X301,templates/alerts.html,637,innerHTML,html,opt.bodyHtml: 호출부 700(행 textContent .al-ttl/.al-dom/.al-file)·741(n 숫자),Common.escHtml,안전-이스케이프,,
+X302,templates/compare.html,1275,innerHTML,html,"literal """"",-,안전-상수,,
+X303,templates/compare.html,1277,innerHTML,html,literal,-,안전-상수,,
+X304,templates/compare.html,1291,innerHTML,html,"GET /api/history filename/serverName/heapUsed(b), suspectCount(int), dateStr(숫자 변환)",fpEsc(&<> — 텍스트 문맥만이라 충분),안전-이스케이프,,
+X305,templates/compare.html,1425,innerHTML,html,"_baseHeapDate/_targetHeapDate = /api/history dumpCreationTime(MAT Overview Date/Time, hprof 숫자 타임스탬프에서 MAT 가 포맷)",없음,안전-출처,,원문 폴백 경로가 있어 이스케이프 권고(심층방어)
+X306,templates/compare.html,1537,innerHTML,html,"literal """"",-,안전-상수,,
+X307,templates/compare.html,1715,innerHTML,html,literal,-,안전-상수,,
+X308,templates/compare.html,1723,innerHTML,html,literal,-,안전-상수,,
+X309,templates/compare.html,1987,innerHTML,html,"cmpAiShowResult: sm.label(=LLM/저장 insight severity.toUpperCase(), 미정의 값일 때), latencyMs(저장본은 insight JSON 키) — GET /api/llm/compare/insight · POST /api/llm/compare/analyze (c·d)","severityDesc/summary 등은 escHtml, 그러나 sm.label·latencyMs 무이스케이프",조치됨,S3-001,"저장형·타 사용자 대상. 저장 경로 2개: (1) POST /api/llm/insight/save {filename:""__compare__:""+sha256(base|target)[0:40], insightData:{latencyMs:""<img src=x onerror=...>""}} — 키 검증·소유 검증 없음, USER 허용, LLM 불필요 (2) POST /api/llm/compare/analyze 의 prompt 가 클라이언트 제공 → LLM 에 JSON 지정. severity 는 DB 컬럼 length=20 제약, latencyMs 는 문자열이면 JSON 에만 저장돼 길이 제약 없음 / 직접 확인: 헤드리스 Chrome 에서 클릭 없이 실행(compare.html 실제 스크립트 + 응답 스텁) / 12-15 조치: sm.label escHtml · latencyMs Number() · 저장 API 합성 키 거부(S3-001)"
+X310,templates/compare.html,1995,innerHTML,html,오류 메시지,escHtml,안전-이스케이프,,
+X311,templates/compare.html,2023,innerHTML,html,"literal """"",-,안전-상수,,
+X312,templates/files.html,2052,innerHTML,html,cat 상수 + 순번 숫자,-,안전-상수,,
+X313,templates/files.html,2147,innerHTML,html,원본 <select> innerHTML 복사(th:text/th:value 렌더된 serverNames),서버 th:text,안전-출처,,"DOM→DOM 복사, 이스케이프 유지"
+X314,templates/files.html,2229,innerHTML,html,_ANALYZING_SVG 상수,-,안전-상수,,href 는 프로퍼티+encodeURIComponent
+X315,templates/fragments/banner.html,1050,innerHTML,html,literal,-,안전-상수,,DB 오류 상세는 textContent
+X316,templates/history.html,1096,innerHTML,html,"literal """"",-,안전-상수,,
+X317,templates/history.html,1117,innerHTML,html/attr,"GET /api/history/detections datasets[].name(서버명/심각도), counts 합계 숫자",Common.escHtml; color 상수 팔레트,안전-이스케이프,,
+X318,templates/history.html,1209,innerHTML,html,literal,-,안전-상수,,
+X319,templates/history.html,1237,innerHTML,attr,"recent[].severity → class=""det-recent-sev dds-""+sev (LeakSuspect.severity = 관리자 누수 규칙 severityHint, e)",없음(class 속성에 원문); 나머지 필드는 escapeHtml,발견,S3-007,"저위험: 관리자 입력(LeakRuleAdminController 값 검증 없음)이지만 DB 컬럼 length=16·toLowerCase 로 실행 페이로드 구성 곤란(속성 주입 수준). 서버 계산값 critical/high/medium/low 경로는 안전 / ADMIN 입력 16자, 속성 주입 수준"
+X320,templates/history.html,1253,innerHTML,html,"literal """"",-,안전-상수,,
+X321,templates/history.html,1282,innerHTML,html,"literal """"",-,안전-상수,,
+X322,templates/history.html,1284,innerHTML,html,literal,-,안전-상수,,
+X323,templates/history.html,1313,innerHTML,html/attr/url,"GET /api/history/detections/day files[].filename/analysisName(b), 개수(int)",escapeHtml + href encodeURIComponent,안전-이스케이프,,
+X324,templates/index.html,1257,innerHTML,html/attr,"dailyDetectJson series[].name(서버명, 관리자/서버 등록 e)",Common.escHtml; count 숫자; color 상수,안전-이스케이프,,
+X325,templates/index.html,1512,innerHTML,html,literal,-,안전-상수,,
+X326,templates/index.html,1554,innerHTML,html,_ANALYZING_SVG 상수,-,안전-상수,,
+X327,templates/index.html,1600,innerHTML,html,formatQueueElapsed() 숫자,-,안전-출처,,
+X328,templates/index.html,1626,innerHTML,html,literal,-,안전-상수,,
+X329,templates/index.html,1672,innerHTML,html/url,"GET /api/queue/status currentAnalysis(b), waiting 숫자",escHtml + href encodeURIComponent,안전-이스케이프,,
+X330,templates/index.html,1722,(comment),-,-,-,안전-상수,,주석(sink 아님)
+X331,templates/index.html,1750,innerHTML,html,항목 .fname-tooltip innerHTML 복사(th:text 렌더된 파일명 등),서버 th:text,안전-출처,,"DOM→DOM 복사, 이스케이프 유지"
+X332,templates/leak-rules.html,746,innerHTML,html,리터럴,-,안전-상수,,
+X333,templates/leak-rules.html,748,innerHTML,js-in-attr|html,/api/admin/leak-rules/library: libraryName (관리자 입력·JSON 가져오기 f),escHtml — JS 문자열 문맥엔 불충분,발견,S3-006,"L760 onclick=""openDelete('library',id,'+escHtml(libraryName)+')"": &#39; 디코딩 후 JS 탈출. 다른 칸은 esc, id/priority 숫자. 관리자 저장형(낮음) / onclick 은 760행"
+X334,templates/leak-rules.html,823,innerHTML,html,리터럴,-,안전-상수,,
+X335,templates/leak-rules.html,825,innerHTML,js-in-attr|html,/api/admin/leak-rules/fallback: name (관리자 입력·가져오기 f),escHtml — JS 문자열 문맥엔 불충분,발견,S3-006,"L837 openDelete('fallback',id,'+escHtml(name)+') 동일 패턴(낮음) / onclick 은 837행"
+X336,templates/leak-rules.html,874,innerHTML,html,리터럴,-,안전-상수,,
+X337,templates/leak-rules.html,891,innerHTML,html,페이지 번호,-,안전-상수,,숫자
+X338,templates/leak-rules.html,924,innerHTML,html,리터럴,-,안전-상수,,
+X339,templates/leak-rules.html,1100,innerHTML,html,리터럴,-,안전-상수,,
+X340,templates/leak-rules.html,1113,innerHTML,html,가져오기 파일 type,escHtml,안전-이스케이프,,_importKind 는 library/fallback 상수
+X341,templates/leak-rules.html,1135,innerHTML,html,가져오기 파일 exportedAt,escHtml,안전-이스케이프,,건수 숫자
+X342,templates/leak-rules.html,1140,innerHTML,html,중복 키(가져오기 파일),escHtml,안전-이스케이프,,
+X343,templates/leak-rules.html,1149,innerHTML,html,오류 메시지,escHtml,안전-이스케이프,,
+X344,templates/leak-rules.html,1154,innerHTML,html,리터럴,-,안전-상수,,
+X345,templates/leak-rules.html,1231,innerHTML,html,POST /api/admin/leak-rules/preview: advice = LeakRuleTemplate.render(adviceTpl) — 관리자 작성 HTML(의도) + 관리자 입력 미리보기 값,advice 무이스케이프(설계상 HTML),안전-출처,,explanation/severity 는 esc. advice 는 관리자 템플릿을 HTML 로 렌더하는 설계(analyze.html:1085 th:utext 와 동일 신뢰모델). 치환값도 같은 관리자 입력
+X346,templates/leak-rules.html,1233,innerHTML,html,오류 메시지,escHtml,안전-이스케이프,,
+X347,templates/llm-settings.html,723,innerHTML,html,'',-,안전-상수,,
+X348,templates/llm-settings.html,801,innerHTML,html,리터럴,-,안전-상수,,
+X349,templates/llm-settings.html,820,innerHTML,html,"POST /api/llm/test-connection: d.model = LLM API 응답 JSON 의 model 필드(외부 LLM 엔드포인트), d.provider(f)",없음,발견,S3-007,"LlmConfigService.doTestLlmConnection L620-624: resp.get(""model"") 그대로. 엔드포인트/중간자 장악 시(sslVerify=false 포함) 관리자 브라우저 XSS(낮음) / 외부 LLM 응답 출처, ADMIN 화면"
+X350,templates/llm-settings.html,824,innerHTML,html,"POST /api/llm/test-connection: d.error = ""HTTP {code}: "" + 원격 오류 본문 전체",없음,발견,S3-007,"LlmConfigService L640-643 errBody 무가공. 401/500 응답 본문에 HTML 넣으면 실행(낮음, 엔드포인트 장악 전제) / 외부 LLM 응답 출처, ADMIN 화면(828행 함께)"
+X351,templates/llm-settings.html,828,innerHTML,html,Common.fetchJSON 오류 e.message (자기 서버 비2xx 본문/네트워크 오류),없음,안전-출처,,test-connection 은 실패도 200 으로 반환(LlmRateLimitService.toResponse) → 429/401/503 은 고정 문구; 프록시 오류 HTML 정도. escHtml 권고
+X352,templates/progress.html,930,innerHTML,html,literal,-,안전-상수,,
+X353,templates/rag-settings.html,1333,innerHTML,html,"/api/settings/rag/chroma/status (Chroma·사이드카 응답, URL·오류)","esc=Common.escHtml, _fact esc",안전-이스케이프,,"_stat 라벨 상수, warnings level 화이트리스트"
+X354,templates/rag-settings.html,1343,innerHTML,html,"/api/settings/rag/chroma/status (Chroma·사이드카 응답, URL·오류)","esc=Common.escHtml, _fact esc",안전-이스케이프,,"_stat 라벨 상수, warnings level 화이트리스트"
+X355,templates/rag-settings.html,1345,innerHTML,html,"/api/settings/rag/chroma/status (Chroma·사이드카 응답, URL·오류)","esc=Common.escHtml, _fact esc",안전-이스케이프,,"_stat 라벨 상수, warnings level 화이트리스트"
+X356,templates/rag-settings.html,1355,innerHTML,html,"/api/settings/rag/chroma/status (Chroma·사이드카 응답, URL·오류)","esc=Common.escHtml, _fact esc",안전-이스케이프,,"_stat 라벨 상수, warnings level 화이트리스트"
+X357,templates/rag-settings.html,1360,innerHTML,html,리터럴,-,안전-상수,,
+X358,templates/rag-settings.html,1362,innerHTML,html,"/api/settings/rag/chroma/status (Chroma·사이드카 응답, URL·오류)","esc=Common.escHtml, _fact esc",안전-이스케이프,,"_stat 라벨 상수, warnings level 화이트리스트"
+X359,templates/rag-settings.html,1365,innerHTML,html,리터럴,-,안전-상수,,
+X360,templates/rag-settings.html,1369,innerHTML,html,"/api/settings/rag/chroma/status (Chroma·사이드카 응답, URL·오류)","esc=Common.escHtml, _fact esc",안전-이스케이프,,"_stat 라벨 상수, warnings level 화이트리스트"
+X361,templates/rag-settings.html,1383,innerHTML,html,"/api/settings/rag/chroma/status (Chroma·사이드카 응답, URL·오류)","esc=Common.escHtml, _fact esc",안전-이스케이프,,"_stat 라벨 상수, warnings level 화이트리스트"
+X362,templates/rag-settings.html,1387,innerHTML,html,"/api/settings/rag/chroma/status (Chroma·사이드카 응답, URL·오류)","esc=Common.escHtml, _fact esc",안전-이스케이프,,"_stat 라벨 상수, warnings level 화이트리스트"
+X363,templates/rag-settings.html,1394,innerHTML,html,리터럴,-,안전-상수,,
+X364,templates/rag-settings.html,1396,innerHTML,html,"/api/settings/rag/chroma/status (Chroma·사이드카 응답, URL·오류)","esc=Common.escHtml, _fact esc",안전-이스케이프,,"_stat 라벨 상수, warnings level 화이트리스트"
+X365,templates/rag-settings.html,1471,innerHTML,html,사이드카 model,Common.escHtml,안전-이스케이프,,
+X366,templates/rag-settings.html,1474,innerHTML,html,사이드카 model,Common.escHtml,안전-이스케이프,,
+X367,templates/rag-settings.html,1964,innerHTML,html,오류 메시지,Common.escHtml,안전-이스케이프,,
+X368,templates/rag-settings.html,1970,innerHTML,html,리터럴,-,안전-상수,,
+X369,templates/rag-settings.html,1972,innerHTML,html,index-status sourceType(Chroma 메타),Common.escHtml,안전-이스케이프,,chunks/docs/dbRows/unindexed/orphans 서버 계산 정수
+X370,templates/rag-settings.html,1993,innerHTML,html,오류 메시지,Common.escHtml,안전-이스케이프,,
+X371,templates/rag-settings.html,2007,innerHTML,html,리터럴,-,안전-상수,,
+X372,templates/rag-settings.html,2010,innerHTML,html|attr,knowledge docs title/originId/category/severity/updatedAt,Common.escHtml,안전-이스케이프,,it.id·chars 숫자(onclick=openDoc(id) 숫자)
+X373,templates/rag-settings.html,2023,innerHTML,html,오류 메시지,Common.escHtml,안전-이스케이프,,
+X374,templates/rag-settings.html,2041,innerHTML,html,learning byCategory/bySeverity 키,Common.escHtml,안전-이스케이프,,값은 카운트
+X375,templates/rag-settings.html,2046,innerHTML,html,리터럴,-,안전-상수,,
+X376,templates/rag-settings.html,2049,innerHTML,html,learning docs docId/title/category/severity/docDate,Common.escHtml,안전-이스케이프,,id·chars 숫자
+X377,templates/rag-settings.html,2061,innerHTML,html,오류 메시지,Common.escHtml,안전-이스케이프,,
+X378,templates/rag-settings.html,2159,innerHTML,html,리터럴,-,안전-상수,,
+X379,templates/rag-settings.html,2199,innerHTML,html,"_expChip(고정 라벨, 숫자)",Common.escHtml,안전-이스케이프,,
+X380,templates/rag-settings.html,2372,innerHTML,html|attr,가져오기 로컬 File.name,Common.escHtml,안전-이스케이프,,onclick 인자는 인덱스 i(숫자)
+X381,templates/rag-settings.html,2377,innerHTML,html,리터럴,-,안전-상수,,
+X382,templates/rag-settings.html,2431,innerHTML,html,오류 메시지,Common.escHtml,안전-이스케이프,,
+X383,templates/rag-settings.html,2491,innerHTML,html,import 결과 filename/errors.error/records.key,Common.escHtml,안전-이스케이프,,"flags 는 DUP_ID/DUP_CONTENT/DUP_TITLE 상수, row·count 정수"
+X384,templates/server-detail.html,458,innerHTML,html,"literal """"",-,안전-상수,,경로 행은 createElement
+X385,templates/server-logs.html,471,innerHTML,html,오류 메시지,escapeHtml,안전-이스케이프,,
+X386,templates/server-logs.html,491,innerHTML,html,'',-,안전-상수,,
+X387,templates/server-logs.html,496,innerHTML,html,고정 문구,-,안전-상수,,
+X388,templates/server-logs.html,501,innerHTML,html|attr|url,"/api/servers/transfers: serverName, remotePath/filename(e 원격), errorMessage(e)",escapeHtml/escapeAttr(=escHtml),안전-이스케이프,,href=/servers/{serverId} Long; data-err 는 popover 에서 textContent
+X389,templates/server-logs.html,565,innerHTML,html,페이지 수치,-,안전-상수,,숫자
+X390,templates/server-logs.html,569,innerHTML,html,'',-,안전-상수,,
+X391,templates/servers.html,556,innerHTML,html,'',-,안전-상수,,
+X392,templates/servers.html,593,innerHTML,html,'',-,안전-상수,,
+X393,templates/servers.html,626,innerHTML,html,'',-,안전-상수,,
+X394,templates/servers.html,866,innerHTML,html,리터럴,-,안전-상수,,
+X395,templates/servers.html,869,innerHTML,attr,scan 실패 d.error (e 원격 SSH 오류),"로컬 치환(& < > "")",안전-이스케이프,,"큰따옴표 속성 + "" 이스케이프 → 안전; data-tooltip 표시는 textContent/CSS"
+X396,templates/servers.html,877,innerHTML,html,리터럴,-,안전-상수,,
+X397,templates/servers.html,889,innerHTML,html,/api/servers/local-pubkey keyFile/pubkey/message (로컬 서버),escHtml,안전-이스케이프,,
+X398,templates/servers.html,899,innerHTML,html,/api/servers/local-pubkey keyFile/pubkey/message (로컬 서버),escHtml,안전-이스케이프,,
+X399,templates/servers.html,904,innerHTML,html,리터럴,-,안전-상수,,
+X400,templates/servers.html,946,innerHTML,html,/api/servers/scan-errors 서버명·오류(e),escHtml,안전-이스케이프,,
+X401,templates/settings.html,1133,innerHTML,html,showHeapWarnModal detail: formatBytesJS(_physMem/_xmsBytes/_xmxBytes/newBytes) 숫자 + 상수,-,안전-출처,,서버 숫자·select 값 파싱 숫자

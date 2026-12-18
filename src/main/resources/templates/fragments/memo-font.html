@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<!-- 개인 메모장 글꼴 preload — /account · /account/memo 의 <head> 에서 th:replace 로 삽입 (FRONTEND.md 함정 111).
+     저장된 메모 글꼴 파일을 <head> 를 읽을 때 받기 시작한다. 본문 끝 스크립트를 기다리는 동안 첫 그림이 나가면
+     글꼴이 아직 없어 대체 글꼴로 그렸다가 바꿔 그렸다(D2Coding 은 1.5MB 라 새 창에서는 캐시에 있어도 늦다).
+     나눔고딕코딩은 조각 93개라 미리 받을 대상을 정할 수 없다 — common.css 의 font-display: block 이 맡는다.
+     crossorigin 을 빼면 글꼴 요청(CORS 모드)과 캐시 키가 달라 같은 파일을 두 번 받는다.
+     파일명은 common.css @font-face 와 같아야 한다(바꾸면 함께 — 함정 96). -->
+<th:block th:fragment="preload(font)">
+<link th:if="${font == 'd2coding'}" rel="preload" href="/fonts/D2Coding-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link th:if="${font == 'jb+nanum'}" rel="preload" href="/fonts/JetBrainsMono-Regular-latin.woff2" as="font" type="font/woff2" crossorigin>
+</th:block>
+</html>

@@ -757,7 +757,7 @@ function renderLibrary() {
                     (r.enabled ? ' checked' : '') + ' onchange="toggleLib(' + r.id + ', this.checked)"><span class="slider"></span></label></td>' +
                 '<td class="col-actions" data-label="작업">' +
                     '<button class="row-btn edit" onclick="openLibEdit(' + r.id + ')">편집</button>' +
-                    '<button class="row-btn del" onclick="openDelete(\'library\',' + r.id + ',\'' + escHtml(r.libraryName) + '\')">삭제</button>' +
+                    '<button class="row-btn del" data-name="' + escHtml(r.libraryName) + '" onclick="openDelete(\'library\',' + r.id + ',this.dataset.name)">삭제</button>' +
                 '</td>' +
             '</tr>';
         }).join('');
@@ -834,7 +834,7 @@ function renderFallback() {
                     (r.enabled ? ' checked' : '') + ' onchange="toggleFb(' + r.id + ', this.checked)"><span class="slider"></span></label></td>' +
                 '<td class="col-actions" data-label="작업">' +
                     '<button class="row-btn edit" onclick="openFbEdit(' + r.id + ')">편집</button>' +
-                    '<button class="row-btn del" onclick="openDelete(\'fallback\',' + r.id + ',\'' + escHtml(r.name) + '\')">삭제</button>' +
+                    '<button class="row-btn del" data-name="' + escHtml(r.name) + '" onclick="openDelete(\'fallback\',' + r.id + ',this.dataset.name)">삭제</button>' +
                 '</td>' +
             '</tr>';
         }).join('');

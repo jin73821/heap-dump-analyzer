@@ -7,7 +7,9 @@
     <meta name="_csrf" th:content="${_csrf.token}">
     <meta name="_csrf_header" th:content="${_csrf.headerName}">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-    <!-- common.css: @font-face(D2Coding 등) + .tog 토글 base -->
+    <!-- 저장된 메모 글꼴을 미리 받는다 (함정 111) -->
+    <th:block th:replace="~{fragments/memo-font :: preload(${memoFont})}"></th:block>
+    <!-- common.css: @font-face(D2Coding 등) + 메모 글꼴 규칙([data-memo-font]) + .tog 토글 base -->
     <link rel="stylesheet" href="/css/common.css?v=2026-09-20">
     <title>개인 메모장</title>
     <style>
@@ -97,11 +99,12 @@
     <span class="spacer"></span>
 
     <span class="flabel">폰트</span>
+    <!-- 선택값도 서버가 내려준다 — 스크립트가 나중에 바꾸면 선택 상자 폭이 바뀌어 도구줄이 옆으로 움직인다 -->
     <select id="fontSel" onchange="onFontChange(this.value)">
-        <option value="d2coding">D2Coding</option>
-        <option value="jb+nanum">JetBrains Mono + 나눔고딕코딩</option>
-        <option value="nanum">나눔고딕코딩</option>
-        <option value="system">시스템 기본</option>
+        <option value="d2coding" th:selected="${memoFont == 'd2coding'}">D2Coding</option>
+        <option value="jb+nanum" th:selected="${memoFont == 'jb+nanum'}">JetBrains Mono + 나눔고딕코딩</option>
+        <option value="nanum" th:selected="${memoFont == 'nanum'}">나눔고딕코딩</option>
+        <option value="system" th:selected="${memoFont == 'system'}">시스템 기본</option>
     </select>
 
     <span class="as-wrap">
@@ -143,7 +146,9 @@
     <button type="button" onclick="dismissUndo()">닫기</button>
 </div>
 
+<!-- data-memo-font: 저장된 글꼴을 렌더 시점에 적용 — 글꼴 목록은 common.css [data-memo-font] (함정 111) -->
 <textarea id="memoBox" spellcheck="false" placeholder="자유 메모… 본인만 볼 수 있습니다."
+          data-memo-font="d2coding" th:data-memo-font="${memoFont}"
           th:text="${user.memo}" oninput="onInput()"></textarea>
 
 <div class="savedline">
@@ -156,12 +161,12 @@
 <!-- 이 페이지는 배너가 없다(자립형 새창 — 함정 26). 세션 만료 시간과 타이머 모듈을 직접 실어야 한다. -->
 <script th:inline="javascript">window.SESSION_TIMEOUT_SECONDS = [[${sessionTimeoutSeconds}]];</script>
 <script src="/js/session-timeout.js?v=2026-09-09"></script>
-<script src="/js/memo.js?v=2026-10-19"></script>
+<script src="/js/memo.js?v=2026-12-18"></script>
 <!-- [data-tip] KRDS 앵커드 팝오버 툴팁 공통 모듈 (history·settings·account 와 공유) -->
 <script src="/js/krds-tooltip.js?v=2026-10-31"></script>
 <script th:inline="javascript">
     var MEMO_USERNAME  = /*[[${user.username}]]*/ '';
-    var MEMO_FONT_INIT = /*[[${user.memoFont}]]*/ 'd2coding';
+    var MEMO_FONT_INIT = /*[[${memoFont}]]*/ 'd2coding';
 </script>
 <script>
 /* ── /account/memo — 자립형 새창 메모장 ───────────────────────────
@@ -182,10 +187,8 @@ var dirty    = false;
 
 /* ── 초기 상태 ─────────────────────────────────────────────── */
 (function init() {
-    var f = MEMO_FONT_INIT || 'd2coding';
-    if (!Memo.FONTS[f]) f = 'd2coding';
-    fontSel.value = f;
-    box.style.fontFamily = Memo.fontFamily(f);
+    // 글꼴·선택값은 서버가 이미 렌더했다 — 여기서는 같은 값을 맞추고 나눔 조각 미리 받기만 시작한다
+    fontSel.value = Memo.applyFont(box, MEMO_FONT_INIT);
 
     // 툴팁 문구는 memo.js 가 실제 지연에서 생성 — 마크업에 초를 적으면 값 변경 시 조용히 어긋난다
     var asTip = document.getElementById('memoAutosaveTip');
@@ -396,7 +399,7 @@ function saveNow() {
 }
 
 function onFontChange(val) {
-    box.style.fontFamily = Memo.fontFamily(val);
+    Memo.applyFont(box, val);
     Memo.post('font', { font: val });
     Memo.setFont(val).catch(function (e) {
         /* 폰트 저장 실패는 편집에 영향 없음 */
@@ -460,8 +463,7 @@ Memo.onMessage(function (msg) {
         updEl.textContent = '—';
         setStatus('초기화됨');
     } else if (msg.type === 'font') {
-        fontSel.value = p.font;
-        box.style.fontFamily = Memo.fontFamily(p.font);
+        fontSel.value = Memo.applyFont(box, p.font);
     } else if (msg.type === 'autosave') {
         togEl.checked = !!p.on;
     } else if (msg.type === 'session-expired') {

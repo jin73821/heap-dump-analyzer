@@ -25,6 +25,18 @@ public final class FilenameValidator {
      */
     private static volatile boolean allowAllExtensions = false;
 
+    /** 파일명에 쓸 수 없는 제어문자 — C0·DEL({@code \p{Cntrl}})과 유니코드 줄 구분자. {@code AuthUtil.logSafe} 와 같은 집합. */
+    private static final java.util.regex.Pattern CONTROL_CHARS = java.util.regex.Pattern.compile("[\\p{Cntrl}\\u0085\\u2028\\u2029]");
+
+    /**
+     * 파일명에 줄바꿈·탭·ESC 같은 제어문자가 있는가 (보안 조사 S3-010).
+     * multipart 파일명은 따옴표 안 LF·{@code filename*=UTF-8''…%0A} 로 줄바꿈을 실을 수 있고, 그 이름이 감사 로그·DB 에
+     * 그대로 들어가 가짜 로그 줄({@code … action=delete … by=admin})을 만들었다.
+     */
+    public static boolean hasControlChars(String name) {
+        return name != null && CONTROL_CHARS.matcher(name).find();
+    }
+
     public static void setAllowAllExtensions(boolean v) { allowAllExtensions = v; }
     public static boolean isAllowAllExtensions()        { return allowAllExtensions; }
 
@@ -46,7 +58,14 @@ public final class FilenameValidator {
         if (safe.trim().isEmpty() || safe.equals(".")) {
             throw new IllegalArgumentException("Invalid filename");
         }
+        rejectControlChars(safe);
         return safe;
+    }
+
+    private static void rejectControlChars(String safe) {
+        if (hasControlChars(safe)) {
+            throw new IllegalArgumentException("Invalid filename: contains control characters");
+        }
     }
 
     /**
@@ -78,6 +97,9 @@ public final class FilenameValidator {
         if (safe.trim().isEmpty() || safe.equals(".")) {
             throw new IllegalArgumentException("Invalid filename");
         }
+
+        // 제어문자 차단 — 로그 줄 위조(S3-010)
+        rejectControlChars(safe);
 
         // 허용 확장자 확인 — 토글 ON 시 우회
         if (!allowAllExtensions && !hasAllowedExtension(safe)) {

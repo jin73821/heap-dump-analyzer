@@ -25,14 +25,14 @@ class UiRefreshWiringTest {
     }
 
     @Test
-    @DisplayName("차트 데이터 섬은 '</' 를 이스케이프해 <script> 블록을 조기 종료시키지 않는다 (함정 51)")
+    @DisplayName("차트 데이터 섬은 < > & 를 이스케이프해 <script> 블록을 조기 종료·이중 이스케이프시키지 않는다 (함정 51·S3-003)")
     void dataIslandEscapesScriptTerminator() {
         String json = HeapDumpViewController.toDataIsland(
                 java.util.List.of(java.util.Map.of("date", "2026-09-26", "note", "</script><b>x</b>")),
-                java.util.List.of());
-        assertFalse(json.contains("</"), "'</' 가 남아 있다: " + json);
-        assertTrue(json.contains("<\\/script>"), "이스케이프 형태가 다르다: " + json);
-        assertTrue(json.startsWith("{\"daily\":[") && json.contains("\"series\":[]"), json);
+                java.util.List.of(java.util.Map.of("name", "<!--<script>")));
+        assertFalse(json.contains("<") || json.contains(">"), "꺾쇠가 남아 있다: " + json);
+        assertTrue(json.contains("\\u003c/script\\u003e") && json.contains("\\u003c!--\\u003cscript\\u003e"), "이스케이프 형태가 다르다: " + json);
+        assertTrue(json.startsWith("{\"daily\":[") && json.contains("\"series\":[{"), json);
         assertEquals("{\"daily\":[],\"series\":[]}", HeapDumpViewController.toDataIsland(null, null), "null 은 빈 배열");
     }
 }
