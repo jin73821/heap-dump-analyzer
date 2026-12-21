@@ -1,6 +1,7 @@
 package com.heapdump.analyzer.controller;
 
 import com.heapdump.analyzer.config.HeapDumpConfig;
+import com.heapdump.analyzer.config.SessionTimeoutPolicy;
 import com.heapdump.analyzer.model.HeapAnalysisResult;
 import com.heapdump.analyzer.model.HeapDumpFile;
 import com.heapdump.analyzer.service.AccountLockPolicyConfigService;
@@ -36,7 +37,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.time.Duration;
 
 /**
  * 시스템/설정/DB/MAT/디스크 관련 API (Phase 4B-2).
@@ -54,7 +54,7 @@ public class HeapSystemApiController {
     private final HeapDumpConfig config;
     private final DataSourceProperties dataSourceProperties;
     private final DataSource dataSource;
-    private final org.springframework.session.jdbc.JdbcIndexedSessionRepository jdbcSessionRepo;
+    private final com.heapdump.analyzer.service.SessionTimeoutEnforcer sessionTimeoutEnforcer;
     private final TwoFactorConfigService twoFactorConfig;
     private final PasswordPolicyConfigService passwordPolicyConfig;
     private final AccountLockPolicyConfigService accountLockPolicyConfig;
@@ -72,21 +72,21 @@ public class HeapSystemApiController {
                                    HeapDumpConfig config,
                                    DataSourceProperties dataSourceProperties,
                                    DataSource dataSource,
-                                   org.springframework.session.jdbc.JdbcIndexedSessionRepository jdbcSessionRepo,
                                    TwoFactorConfigService twoFactorConfig,
                                    PasswordPolicyConfigService passwordPolicyConfig,
                                    AccountLockPolicyConfigService accountLockPolicyConfig,
                                    com.heapdump.analyzer.service.ClientIpConfigService clientIpConfig,
                                    com.heapdump.analyzer.service.ConcurrentLoginConfigService concurrentLoginConfig,
-                                   com.heapdump.analyzer.service.DbHealthService dbHealth) {
+                                   com.heapdump.analyzer.service.DbHealthService dbHealth,
+                                   com.heapdump.analyzer.service.SessionTimeoutEnforcer sessionTimeoutEnforcer) {
         this.dbHealth = dbHealth;
+        this.sessionTimeoutEnforcer = sessionTimeoutEnforcer;
         this.analyzerService = analyzerService;
         this.llmConfig = llmConfig;
         this.llmRateLimitService = llmRateLimitService;
         this.config = config;
         this.dataSourceProperties = dataSourceProperties;
         this.dataSource = dataSource;
-        this.jdbcSessionRepo = jdbcSessionRepo;
         this.twoFactorConfig = twoFactorConfig;
         this.passwordPolicyConfig = passwordPolicyConfig;
         this.accountLockPolicyConfig = accountLockPolicyConfig;
@@ -626,7 +626,7 @@ public class HeapSystemApiController {
         resp.put("success", true);
         jakarta.servlet.http.HttpSession session = request.getSession(false);
         // 클라이언트가 만료 간격을 자가 교정할 수 있도록 세션의 실제 값을 돌려준다
-        // (관리자가 타임아웃을 바꿔도 기존 세션은 옛 값을 유지 — SessionModelAdvice 주석 참조).
+        // (관리자가 타임아웃을 늘리면 열린 세션은 옛 값을 유지하고, 줄이면 열린 세션도 줄어든다 — SessionTimeoutEnforcer).
         resp.put("timeoutSeconds", session != null && session.getMaxInactiveInterval() > 0
                 ? session.getMaxInactiveInterval()
                 : SessionModelAdvice.DEFAULT_TIMEOUT_SECONDS);
@@ -763,18 +763,38 @@ public class HeapSystemApiController {
         return ResponseEntity.ok(resp);
     }
 
+    /**
+     * 세션 무동작 만료 시간 — 분 단위(보안 조치 S2-006, 2026-12-19). 허용값은 {@link SessionTimeoutPolicy#ALLOWED_MINUTES}.
+     * {@code hours} 는 바뀌기 전 화면을 열어 둔 브라우저용으로만 받는다(시간 × 60).
+     *
+     * <p>줄이면 <b>열려 있는 세션에도 바로</b> 적용한다(설정보다 긴 세션 행을 줄인다 — {@code SessionTimeoutEnforcer},
+     * AUTH_SECURITY.md 함정 122). 늘리면 새로 로그인하는 세션부터다 — 열린 세션은 짧은 쪽을 유지한다.
+     */
     @PostMapping("/api/settings/session-timeout")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> setSessionTimeout(@RequestParam int hours,
+    public ResponseEntity<Map<String, Object>> setSessionTimeout(@RequestParam(required = false) Integer minutes,
+                                                                 @RequestParam(required = false) Integer hours,
+                                                                 jakarta.servlet.http.HttpServletRequest request,
                                                                  java.security.Principal principal) {
+        final int value = minutes != null ? minutes : (hours != null ? hours * 60 : -1);
+        final int before = analyzerService.getSessionTimeoutMinutes();
+        final int[] capped = {0};
         return applyValidatedSetting(() -> {
-            analyzerService.setSessionTimeoutHours(hours);
-            // 런타임 즉시 반영: 이후 생성되는 신규 세션에 적용
-            jdbcSessionRepo.setDefaultMaxInactiveInterval(Duration.ofHours(hours));
+            analyzerService.setSessionTimeoutMinutes(value);
+            // 새 세션의 기본값 + 설정보다 긴 열린 세션(지금 이 관리자 세션 포함)을 줄인다
+            capped[0] = sessionTimeoutEnforcer.onChanged(value, request.getSession(false));
         }, resp -> {
-            resp.put("sessionTimeoutHours", hours);
-            resp.put("message", "세션 타임아웃이 " + hours + "시간으로 변경되었습니다. 기존 세션에는 다음 갱신 시 적용됩니다.");
-            logger.info("[Settings] action=session-timeout value={}h by={}", hours, AuthUtil.who(principal));
+            resp.put("sessionTimeoutMinutes", value);
+            resp.put("cappedSessions", capped[0]);
+            String head = "세션 타임아웃이 " + SessionTimeoutPolicy.label(value) + "으로 변경되었습니다. ";
+            String tail;
+            if (value > before) tail = "늘린 시간은 새로 로그인하는 세션부터 적용됩니다.";
+            else if (value == before) tail = "";
+            else if (capped[0] < 0) tail = "열려 있는 세션에는 1분 안에 적용됩니다.";
+            else tail = "열려 있는 세션에도 바로 적용했습니다(" + capped[0] + "개 단축).";
+            resp.put("message", (head + tail).trim());
+            logger.info("[Settings] action=session-timeout value={}m before={}m openSessionsCapped={} by={}",
+                    value, before, capped[0], AuthUtil.who(principal));
         });
     }
 
@@ -834,15 +854,16 @@ public class HeapSystemApiController {
         });
     }
 
+    /** USER 도 부르는 조회 API — LLM 키의 마스킹 문자열은 ADMIN 응답에만 싣는다(보안 조사 S5-006). */
     @GetMapping("/api/settings")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> getSettings() {
+    public ResponseEntity<Map<String, Object>> getSettings(org.springframework.security.core.Authentication authentication) {
         Map<String, Object> settings = new LinkedHashMap<>();
         settings.put("keepUnreachableObjects", analyzerService.isKeepUnreachableObjects());
         settings.put("heapDumpDirectory",      analyzerService.getHeapDumpDirectory());
         settings.put("cachedResults",          analyzerService.getCachedResultCount());
         settings.put("allowAllExtensions",     analyzerService.isAllowAllExtensions());
-        settings.put("sessionTimeoutHours",    analyzerService.getSessionTimeoutHours());
+        settings.put("sessionTimeoutMinutes",  analyzerService.getSessionTimeoutMinutes());
         settings.put("dashboardDetectDays",    analyzerService.getDashboardDetectDays());
         settings.put("uiRefreshIntervalSec",   analyzerService.getUiRefreshIntervalSec());
         settings.put("dashboardHistoryMaxDisplay", analyzerService.getDashboardHistoryMaxDisplay());
@@ -918,7 +939,7 @@ public class HeapSystemApiController {
         llm.put("apiUrl", llmConfig.getLlmApiUrl());
         llm.put("model", llmConfig.getLlmModel());
         llm.put("apiKeySet", llmConfig.isLlmApiKeySet());
-        llm.put("apiKeyMasked", llmConfig.getLlmApiKeyMasked());
+        if (AuthUtil.isAdmin(authentication)) llm.put("apiKeyMasked", llmConfig.getLlmApiKeyMasked());
         llm.put("apiKeyHealthy", llmConfig.isLlmApiKeyHealthy());
         llm.put("apiKeyIssue", llmConfig.getLlmApiKeyIssue());
         llm.put("maxInputTokens", llmConfig.getLlmMaxInputTokens());

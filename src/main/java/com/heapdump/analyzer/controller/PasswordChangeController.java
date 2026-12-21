@@ -96,7 +96,7 @@ public class PasswordChangeController {
         userSessions.terminateAllFor(auth.getName(), current != null ? current.getId() : null,
                 "forced-password-change", AuthUtil.who(auth));
 
-        // 변경 성공 → ROLE_PWD_EXPIRED 를 완전 인증으로 승격 (세션 회전 없음)
+        // 변경 성공 → ROLE_PWD_EXPIRED 를 완전 인증으로 승격 (승격하며 세션 ID 를 바꾼다 — 보안 조치 S2-006, 함정 120)
         if (twoFactorService.upgradeAfterPasswordChange(req, res)) {
             logger.info("[PwdPolicy] action=forced-change result=OK kind={} by={}", kind, AuthUtil.who(auth));
             return "redirect:/";

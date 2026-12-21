@@ -1,5 +1,58 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2026-12-21] 보안 조치 S5-006 · S5-007 · S5-008 — 설정 마스킹 · 대기 OTP seed 봉인 · 메모 브라우저 보관 (함정 123)
+
+**요청:** "S5-006, S5-007, S5-008를 개선 진행 하세요."
+
+**버전:** 2.7.16 그대로 · `mvn test` **1743건 통과**(새 19건, 라이브 4건 skip) · **12-21 16:54 운영 반영**(사용자 지시 "2.7.16 그대로 배포 하세요." — `restart.sh`, 기동 15.8초, ERROR 없음, WARN 8 은 기존 dominator_tree ZIP 없음. 비인증 확인: `/login` 이 `memo-local.js` 를 싣고 정리 호출 포함, `/js/memo-local.js` 200, 설정 조회 API 2종 401).
+
+### S5-006 설정 조회 API 의 시크릿 마스킹
+- 새 `util/SecretMask` — 키·토큰은 16자 미만 `****`, 이상 `****` + 뒤 4자(앞쪽 글자는 주지 않는다). 비밀번호는 항상 `****`. 손상값 `손상됨`(`SecretMask.CORRUPTED`).
+- `RagConfigService.maskKey`·`getRagPasswordMasked`, `LlmConfigService.getLlmApiKeyMasked` 가 이 규칙을 쓴다. 종전: RAG 키 앞 4 + 뒤 4(8자면 전체), LLM 키 앞 7 + 뒤 4(8~11자면 전체), RAG 비밀번호 뒤 2자.
+- `GET /api/settings`(`HeapSystemApiController.getSettings`)·`GET /api/settings/rag`(`HeapAiApiController.getRagSettings`) 는 ADMIN 이 아니면 `…Masked` 를 싣지 않는다(`…Set`·`…Healthy`·`…Issue` 는 유지). `llm-settings.html` 은 마스킹 값이 없으면 'Set' 만 보인다(RAG 화면은 원래 `****` 로 대체).
+- 테스트: `SecretMaskTest` 5 · `SettingsSecretMaskRoleTest` 4 · `LlmApiKeySecretTest` 2건 갱신.
+
+### S5-007 OTP 등록 대기 seed 봉인
+- `TwoFactorController` 가 세션 속성 `TFA_PENDING_SECRET` 에 seed 대신 `ENC(…)` 를 넣는다(`sealPending`/`unsealPending`). 등록 화면을 열 때마다 다시 봉인 — 봉인 이전 평문 seed 는 형식(`[A-Z2-7]{16,64}`)이 맞으면 받아 바꿔 넣고, 풀리지 않는 값은 지우고 새 seed 로 시작한다(WARN 로그, 값 미기록).
+- 테스트: `TwoFactorPendingSeedSealTest` 7.
+
+### S5-008 메모 본문 브라우저 보관 (FRONTEND.md 함정 123)
+- 새 `static/js/memo-local.js`(`window.MemoLocal`) — 초안·백업·되돌리기 키·형식·보관 기한의 단일 출처. 값 `{text, at, ts}`, 기한 초안 10분·백업/되돌리기 24시간. 지난 항목은 읽을 때와 로그인 화면에서 지운다.
+- `memo.js` 의 `stashDraft`·`takeDraft`·`backup`·`readBackup`·`clearBackup`·`saveUndo`·`readUndo`·`clearUndo` 가 `MemoLocal` 을 거친다(공개 함수 이름·반환 형태 그대로).
+- `login.html` 이 `memo-local.js` 를 싣고 `?logout`(직접 로그아웃)이면 모든 사용자의 메모 항목을, 그 밖이면 기한 지난 것만 지운다 — 주소의 `?logout` 을 지우는 스크립트보다 먼저. 세션 만료·강제 종료 때는 지우지 않는다(만료 훅이 복구용으로 남기는 백업).
+- `account.html`·`account-memo.html` 은 `memo-local.js` 를 `memo.js` 앞에 싣는다(`memo.js?v=2026-12-21`).
+- 테스트: `MemoLocalStorageTest` 3. 실측: node 가짜 저장소 7가지 · 헤드리스 Chrome 에서 실제 memo.js 8가지(스크래치).
+
+**문서:** `docs/security/S5_CRYPTO_SECRETS.md`(S5-006·007·008 상태 + 6절), `SECURITY_REVIEW_PLAN.md`(진행표·12-21 결정), `docs/guide/FRONTEND.md`(함정 123), `BACKEND_NOTES.md`('AES 암호화' 마스킹 규칙), `AUTH_SECURITY.md`(로그인 2차인증 — 대기 seed 봉인), `TEST_INVENTORY.md`, `CLAUDE.md`(색인 123·시크릿 규칙·건수).
+
+## [2026-12-19] 보안 조치 S3-002 · S2-006 나머지(줄인 세션 시간 즉시 적용 포함) · S3-015 수용 (함정 120·121·122)
+
+**요청:** "S3-015은 내부망에 해당하기에 건너뜁니다. S3-002, S2-006 개선 진행 하세요." → 이어서 "줄이는 즉시 모두에게 적용하는 기능을 추가하세요."
+
+**결정:** S3-015 는 **수용**(내부망). S2-006 유효 시간은 물어서 **"분 단위, 상한 6시간 유지"**(10·20·30분, 1~6시간, 기본 30분 — 운영값 3시간은 그대로 180분으로 이어지고 관리자가 낮춘다).
+
+**버전:** 2.7.16 그대로 · `mvn test` **1724건 통과**(새 33건, 라이브 4건 skip) · **12-19 20:57 운영 반영**(사용자 지시 "2.7.16 그대로 반영하세요" — `restart.sh`, 기동 16.6초, ERROR 없음, WARN 8 은 기존 dominator_tree ZIP 없음. 로그 `Restored sessionTimeoutMinutes=180`·`[Session] action=timeout-apply minutes=180` — 운영 3시간이 180분으로 이어짐. 기동 때 열린 세션 줄이기 UPDATE 가 운영 MariaDB 에서 오류 없이 실행(180분 넘는 세션 없어 0행). 비인증 확인: `/login` 200 · `/api/system/status` 401 · `/settings` → 로그인).
+
+### S3-002 개행 없는 GC 로그 gz 로 힙 고갈 (GC_LOG.md 함정 121)
+- 새 `parser/gclog/BoundedLineReader` — 줄마다 앞 `gclog.max-line-chars` 글자만 남기고 나머지는 읽으면서 버린다. 줄 끝 처리는 `BufferedReader.readLine` 과 같다(제어문자를 지우지 않음). 선택 인자 `maxTotalChars` 에 닿으면 EOF.
+- `GcLogAnalyzerService` — `sniffFormat`(업로드 판별)·`headLines`(머리 읽기)는 줄 상한 + 4M 글자(`SNIFF_MAX_CHARS`), `lastTimestampStreaming`(gz 끝 시각)은 줄 상한 + 분석 상한.
+- `GcLogEngine` — 분석 본체는 줄 상한 + 1(기존 절단·`truncatedLines` 집계 유지), 조각 형식 판별 `sniffMember` 는 줄 상한 + 4M 글자(종전엔 상한 없음).
+- `GcLogApiController.upload` — 등록까지 끝나지 않으면 `finally` 가 파일을 지운다(종전엔 OOM 등 Error 뒤 파일이 남아 같은 이름 재업로드가 409).
+- 실측: 개행 없는 6억 글자 gz(583,194바이트)를 `-Xmx64m` 로 — 수정 전 `sniffFormat` 에서 `OutOfMemoryError`, 수정 후 84ms 에 UNKNOWN(엔진 2.6초 `NOT_GC_LOG`).
+
+### S2-006 세션 유효 시간 분 단위 · 승격 시 세션 ID 회전 (AUTH_SECURITY.md 함정 120)
+- 새 `config/SessionTimeoutPolicy` — 허용값 10·20·30·60·120·180·240·300·360분, 기본 30분, settings.json `sessionTimeoutMinutes`(옛 `sessionTimeoutHours` × 60 이어받기), properties 값 `{분}m`.
+- `HeapDumpAnalyzerService` — 필드·getter/setter·복원·저장·properties 동기화를 분 단위로. `HeapSystemApiController` — `POST /api/settings/session-timeout?minutes=`(옛 화면의 `hours=` 도 × 60), 응답 `sessionTimeoutMinutes`. `settings.html` — 선택지 10분~6시간.
+- 새 `service/SessionTimeoutEnforcer`(AUTH_SECURITY.md 함정 122) — 값을 **줄이면 열린 세션에도 바로** 적용: 설정보다 긴 `SPRING_SESSION` 행의 `MAX_INACTIVE_INTERVAL`·`EXPIRY_TIME`(마지막 접근 + 새 시간)을 줄인다(늘릴 때는 그대로). 요청 끝 저장이 옛 값을 되돌리므로 바꾸는 관리자 세션의 메모리 값도 줄이고 **1분마다 다시 줄인다**. 기동 때 세션 저장소 기본값도 설정값으로 맞춘다(처음 만든 `SessionTimeoutApplier` 를 합쳤다). 응답 `cappedSessions`·문구로 줄인 수를 알린다. `HeapSystemApiController` 는 쓰지 않게 된 세션 저장소 주입을 뺐다.
+- 실측(SQL 논리, 임시 sqlite3 — 운영 DB 미접촉): 180→30분에 바뀐 행은 180분 세션 둘뿐, 40분 쉰 세션은 만료 판정, 20분 세션은 늘지 않음.
+- `TwoFactorService.rotateSessionId` — OTP 통과(`completeAuthentication`)와 강제 변경 뒤 승격(`upgradeAfterPasswordChange`)에서 `request.changeSessionId()`. OTP 통과는 새 ID 로 로그인 성공 기록, 강제 변경 승격은 `LoginHistoryRecorder.moveSessionId` → `LoginHistoryRepository.updateSessionId` 로 기록을 옮긴다. 거부 갈래에서는 바꾸지 않는다.
+
+### 테스트(새 33)
+- `BoundedLineReaderTest` 6 · `GcLogNoNewlineGuardTest` 5 · `GcLogUploadCleanupTest` 4 · `SessionTimeoutPolicyTest` 5 · `SessionIdRotationTest` 5 · `SessionTimeoutEnforcerTest` 8.
+
+### 문서
+- `docs/security/S3_INPUT_VALIDATION.md` 9절(S3-002 조치·S3-015 수용) · `S2_AUTHN_AUTHZ.md` 10절 · `SECURITY_REVIEW_PLAN.md` 진행표·10절 결정 · `docs/guide/AUTH_SECURITY.md`(무동작 만료 설명·함정 120·122) · `GC_LOG.md`(함정 121) · `TEST_INVENTORY.md` · CLAUDE.md(함정 색인·테스트 건수).
+
 ## [2026-12-18] v2.7.16 — 보안 조치 S3-007 · S3-009 · S3-013 · S4-006 (함정 117·118·119)
 
 **요청:** "S3-007, S3-009, S3-013, S4-006 개선 진행하세요"

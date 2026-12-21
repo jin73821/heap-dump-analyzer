@@ -9,6 +9,7 @@ import com.heapdump.analyzer.model.entity.GcLogResultDetailEntity;
 import com.heapdump.analyzer.model.entity.TargetServer;
 import com.heapdump.analyzer.parser.gclog.GcEvent;
 import com.heapdump.analyzer.parser.gclog.GcEventSink;
+import com.heapdump.analyzer.parser.gclog.BoundedLineReader;
 import com.heapdump.analyzer.parser.gclog.GcLogAnalyzer;
 import com.heapdump.analyzer.parser.gclog.GcLogEngine;
 import com.heapdump.analyzer.parser.gclog.GcLogFormat;
@@ -33,7 +34,6 @@ import org.springframework.stereotype.Service;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -395,7 +395,7 @@ public class GcLogAnalyzerService {
             InputStream in = isGzip(f) ? new GZIPInputStream(raw, 1 << 16) : raw;
             var decoder = StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE);
-            BufferedReader r = new BufferedReader(new InputStreamReader(in, decoder), 1 << 16);
+            BoundedLineReader r = sniffReader(in, decoder);
             String line;
             long read = 0;
             while (lines.size() < GcLogFormatDetector.SNIFF_LINES && read < 64 * 1024 && (line = r.readLine()) != null) {
@@ -574,11 +574,13 @@ public class GcLogAnalyzerService {
              InputStream in = new GZIPInputStream(raw, 1 << 16)) {
             var decoder = StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE);
-            BufferedReader r = new BufferedReader(new InputStreamReader(in, decoder), 1 << 16);
+            // 줄 길이·해제량을 읽는 도중에 묶는다(보안 조치 S3-002) — 개행 없는 gz 를 한 줄로 쌓지 않는다
+            BoundedLineReader r = new BoundedLineReader(new InputStreamReader(in, decoder),
+                    config.getGcLogMaxLineChars(), budget + 1);
             String line;
             while ((line = r.readLine()) != null) {
                 read += line.length() + 1;
-                if (read > budget) return last;
+                if (read > budget || r.limitHit()) return last;
                 Long ts = firstTimestampIn(line);
                 if (ts != null) last = ts;
             }
@@ -1350,7 +1352,7 @@ public class GcLogAnalyzerService {
             in = new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(head), raw);
             if (head.length == 2 && (head[0] & 0xff) == 0x1f && (head[1] & 0xff) == 0x8b) in = new GZIPInputStream(in);
             var dec = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE);
-            BufferedReader r = new BufferedReader(new InputStreamReader(in, dec));
+            BoundedLineReader r = sniffReader(in, dec);
             List<String> lines = new ArrayList<>();
             String line;
             long read = 0;
@@ -1360,6 +1362,16 @@ public class GcLogAnalyzerService {
             }
             return GcLogFormatDetector.sniff(lines);
         }
+    }
+
+    /**
+     * 형식 판별·머리 읽기용 줄 리더 (2026-12-19, 보안 조치 S3-002). {@code BufferedReader.readLine} 은 한 줄을 끝까지 모은
+     * <b>뒤에</b> 64KB 를 세므로, 개행 없는 gz 한 개(583KB → 해제 6억 바이트)가 문자열 하나로 쌓여 힙이 바닥났다.
+     * 줄은 {@code gclog.max-line-chars} 에서, 읽는 양은 {@link BoundedLineReader#SNIFF_MAX_CHARS} 에서 읽는 도중에 끊는다.
+     */
+    private BoundedLineReader sniffReader(InputStream in, java.nio.charset.CharsetDecoder decoder) {
+        return new BoundedLineReader(new InputStreamReader(in, decoder),
+                config.getGcLogMaxLineChars(), BoundedLineReader.SNIFF_MAX_CHARS);
     }
 
     // ── 분석 실행 ────────────────────────────────────────────────

@@ -21,6 +21,7 @@ import jakarta.servlet.http.HttpSession;
  * 1시간일 때 로그인한 사용자는 관리자가 6시간으로 바꿔도 여전히 1시간에 만료된다.
  * 설정값을 내려보내면 클라이언트가 6시간으로 계산해 경고도 못 띄운 채 401 을 맞는다.
  * 세션에서 직접 읽으면 이 불일치가 구조적으로 사라진다 — 각 사용자는 항상 자기 세션의 진짜 값을 받는다.
+ * (2026-12-19 부터 관리자가 시간을 <b>줄이면</b> 열린 세션 행도 줄인다 — {@code SessionTimeoutEnforcer}. 늘릴 때는 위 설명 그대로다.)
  *
  * <p><b>redirect 안전성.</b> {@code @ControllerAdvice} 의 {@code @ModelAttribute} 는 기본 모델에
  * 들어가므로 {@code return "redirect:..."} 에서 쿼리스트링으로 샐 여지가 이론상 있으나,

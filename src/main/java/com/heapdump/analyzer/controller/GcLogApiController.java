@@ -100,16 +100,19 @@ public class GcLogApiController {
             logger.warn("[GcLog] action=upload-rejected file={} reason=DUPLICATE_NAME by={}", safe, who(principal));
             return ResponseEntity.status(409).body(err("DUPLICATE_NAME", "같은 이름의 GC 로그가 이미 있습니다: " + safe));
         }
+        // 등록까지 끝나지 않으면 finally 가 파일을 지운다(보안 조치 S3-002) — 종전엔 catch (IOException) 만 있어
+        // OutOfMemoryError 같은 Error·런타임 예외 뒤에 파일이 DB 등록 없이 남고, 같은 이름 재업로드가 409 로 막혔다.
+        boolean registered = false;
         try {
             file.transferTo(dest);
             GcLogFormat fmt = service.sniffFormat(dest);
             if (fmt == GcLogFormat.UNKNOWN) {
-                if (!dest.delete()) logger.warn("[GcLog] 거부 파일 삭제 실패: {}", dest);
                 logger.info("[GcLog] action=upload-rejected file={} reason=NOT_GC_LOG by={}", safe, who(principal));
                 return ResponseEntity.badRequest().body(err("NOT_GC_LOG",
                         "GC 로그 형식을 인식하지 못했습니다. JDK 9+ 통합 로깅(-Xlog:gc*) 또는 JDK 8 이하 -XX:+PrintGCDetails 출력만 지원합니다."));
             }
             GcLogAnalysisEntity e = service.registerUploaded(safe, dest.length(), who(principal), serverName, instanceName);
+            registered = true;
             logger.info("[GcLog] action=upload file={} size={} format={} by={}", safe, dest.length(), fmt, who(principal));
             Map<String, Object> ok = new LinkedHashMap<>();
             ok.put("success", true);
@@ -123,6 +126,10 @@ public class GcLogApiController {
         } catch (IOException e) {
             logger.error("[GcLog] 업로드 I/O 실패 file={} by={} — {}", safe, who(principal), e.getMessage());
             return ResponseEntity.internalServerError().body(err("IO_ERROR", "파일 저장 중 오류: " + e.getMessage()));
+        } finally {
+            if (!registered && dest.exists() && !dest.delete()) {
+                logger.warn("[GcLog] 등록되지 않은 업로드 파일 삭제 실패: {}", dest);
+            }
         }
     }
 

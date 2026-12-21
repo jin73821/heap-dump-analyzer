@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -207,7 +208,9 @@ public class TwoFactorService {
                     ud.isEnabled(), ud.isAccountNonLocked(), username);
             return LoginCompletion.FAILED;
         }
-        // 세션 회전 없음 → login_history sessionId ↔ 활성 세션 매칭 유지
+        // 부분 인증 → (완전 인증 또는 강제 변경 대기) 로 올라가는 자리 — 세션 ID 를 바꾼 뒤 새 ID 로 성공을 기록한다
+        // (보안 조치 S2-006, AUTH_SECURITY.md 함정 120). 1차(비밀번호) 단계의 ID 를 알아낸 사람이 OTP 통과 뒤 세션을 쓰지 못하게.
+        rotateSessionId(req);
         historyRecorder.recordSuccess(username, req);
 
         User user = userRepository.findByUsername(username).orElse(null);
@@ -282,6 +285,10 @@ public class TwoFactorService {
         if (!ud.isEnabled() || !ud.isAccountNonLocked()) {
             return false;
         }
+        // 강제 변경 대기(ROLE_PWD_EXPIRED) → 완전 인증 — 세션 ID 를 바꾸고 로그인 기록도 새 ID 로 옮긴다(S2-006, 함정 120)
+        String oldId = rotateSessionId(req);
+        HttpSession rotated = req.getSession(false);
+        if (oldId != null && rotated != null) historyRecorder.moveSessionId(oldId, rotated.getId());
         UsernamePasswordAuthenticationToken full =
                 UsernamePasswordAuthenticationToken.authenticated(ud, null, ud.getAuthorities());
         SecurityContext ctx = SecurityContextHolder.createEmptyContext();
@@ -291,5 +298,28 @@ public class TwoFactorService {
         logger.info("[PwdPolicy] action=change-success user={} — 완전 인증 승격", username);
         concurrentLogin.onLoginCompleted(username, req);
         return true;
+    }
+
+    /**
+     * 권한이 올라가는 자리에서 세션 ID 를 바꾼다 (2026-12-19, 보안 조치 S2-006 — AUTH_SECURITY.md 함정 120).
+     *
+     * <p>1차(비밀번호) 로그인 때는 Spring Security 가 바꾸지만, OTP 통과·강제 변경 뒤 승격은 이 서비스가 SecurityContext 를
+     * 직접 바꾸므로 따로 바꿔야 한다. 속성(SecurityContext·CSRF 토큰)은 그대로 옮겨진다. Spring Session JDBC 는 새 ID 를
+     * 요청이 끝날 때 DB 에 반영하고 쿠키도 그때 다시 쓴다 — 그래서 이 요청 안의 DB 에는 아직 옛 ID(= 쿠키 값)로 남아 있다
+     * (동시 로그인 제한이 두 ID 를 모두 남기는 이유, 함정 108).
+     *
+     * @return 바꾸기 전 ID. 세션이 없거나 바꾸지 못하면 {@code null}(로그인은 계속한다)
+     */
+    private String rotateSessionId(HttpServletRequest req) {
+        HttpSession session = req.getSession(false);
+        if (session == null) return null;
+        String oldId = session.getId();
+        try {
+            req.changeSessionId();
+            return oldId;
+        } catch (IllegalStateException e) {
+            logger.warn("[TwoFactor] action=session-rotate FAILED — 로그인은 계속 진행: {}", e.toString());
+            return null;
+        }
     }
 }

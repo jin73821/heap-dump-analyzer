@@ -1,7 +1,7 @@
 # S2. 인증·인가·세션·계정 — 조사 결과
 
 > 기간: 2026-12-13 · 대상 커밋: `7d1e45f` (v2.7.13, 운영 18080 배포본과 같음) · 기준: 행안부 1-11 · 2-1 · 2-2 · 2-9 · 2-16, KISA 웹 항목(인증·세션·권한)
-> 상태: **완료** · 조치(2026-12-13, 18:20 운영 반영): S2-001 · S2-002 · S2-004 · S2-011 — 7절 · 2차 조치(2026-12-13, 12-14 00:12 운영 반영 v2.7.14): S2-005 · S2-006(Secure, properties 전용) · S2-007 · S2-008 · S2-009 — 8절
+> 상태: **완료** · 조치(2026-12-13, 18:20 운영 반영): S2-001 · S2-002 · S2-004 · S2-011 — 7절 · 2차 조치(2026-12-13, 12-14 00:12 운영 반영 v2.7.14): S2-005 · S2-006(Secure, properties 전용) · S2-007 · S2-008 · S2-009 — 8절 · 3차(12-14): S2-006 동시 로그인 토글 — 9절 · 4차(12-19): **S2-006 나머지(유효 시간 분 단위·승격 시 세션 ID 회전) — 10절**
 
 ## 1. 수행한 범위와 방법
 
@@ -130,7 +130,7 @@
 - 조치 방향(안): 비밀번호가 맞았을 때만 잠김·비활성 문구를 보인다. 틀렸으면 같은 `error=true` 로 보낸다(실패 처리기에서 `BadCredentials` 와 같은 응답으로 합치고, 잠김·비활성 안내는 비밀번호 검증 뒤로 옮긴다).
 - 상태: **조치됨(2026-12-13, 사용자 결정 — 비밀번호가 맞을 때만 잠김·비활성 표시)** — 8절
 
-### S2-006 [하·**일부 조치** 2026-12-13·12-14 · 확인(설정·코드·실측)] 세션 설정 — 유효 3시간, 동시 세션 무제한, 2차 인증 승격 때 세션 ID 유지
+### S2-006 [하·**조치됨** 2026-12-13·12-14·12-19 · 확인(설정·코드·실측)] 세션 설정 — 유효 3시간, 동시 세션 무제한, 2차 인증 승격 때 세션 ID 유지
 - 기준: KISA 웹 '불충분한 세션 관리' · OWASP A07
 - 내용:
   - **유효 시간 3시간** — `application.properties:11` `server.servlet.session.timeout=3h`, 운영 `settings.json` `sessionTimeoutHours=3`. `AUTH_SECURITY.md:17` 은 "무동작 만료 60분" 이라고 적고 있어 문서와 다르다. 클라이언트 쪽 유휴 판정(`session-timeout.js`)도 같은 값을 따른다.
@@ -140,6 +140,7 @@
 - 점검 도구 지적 가능성: 높음(유효 시간·`Secure`), 중간(동시 세션)
 - 조치 방향(안): 유효 시간을 사내 기준에 맞춰 줄이고 문서를 고친다. 동시 세션은 정책을 정한 뒤 `maximumSessions` 로 묶는다. 승격 시 회전은 `login_history` 의 세션 ID 를 함께 갱신하면 가능하다.
 - 상태: **일부 조치(2026-12-13)** — 사용자 지시로 **Secure 속성만** 넣었다. `application.properties` `security.session.secure-cookie` 로만 정하고 기본은 false(http 로 접속하는 이 서버·사내망에서 항상 붙이면 로그인이 막힌다). 화면 스위치는 위험 부담이 커서 두지 않는다(사용자 결정). **2026-12-14 동시 세션** — 사용자 지시로 계정 관리 → 설정에 '동시 로그인 제한' 토글을 넣었다(기본 꺼짐, 켜면 새 로그인이 옛 세션을 끊음). 9절. 유효 시간·승격 시 ID 회전은 그대로다. 8절
+  **2026-12-19 나머지 조치** — 유효 시간을 **분 단위(10·20·30분, 1~6시간)**로 고르게 하고 기본값을 30분으로 했다(상한 6시간 유지 — 사용자 결정, 운영값 3시간은 그대로이며 관리자가 낮춘다 — 줄이면 열린 세션에도 바로 적용된다). OTP 통과와 강제 비밀번호 변경 뒤 승격 때 **세션 ID 를 바꾸고** 로그인 기록을 새 ID 로 옮긴다. 10절
 
 ### S2-007 [하·**조치됨** 2026-12-13 · 확인(코드)] 기본 관리자 계정의 초기 비밀번호를 로그에 평문으로 남기고, 첫 로그인 때 변경을 강제하지 않는다
 - 기준: 행안부 2-5 암호화되지 않은 중요정보(로그 평문) · KISA '초기 비밀번호 변경 강제'
@@ -338,3 +339,25 @@ S0 결정 7 에 따라 코드와 문서로 판단하고, 애매한 것만 묻는
 **12-14 두 브라우저 실측(사용자):** 1번 브라우저(admin 접속) → 2번에서 admin 로그인 → 1번은 그대로 있다가 다른 화면으로 이동할 때 로그인 화면에 문구가 나왔다. 끊긴 쪽은 다음 요청에서야 알 수 있다(배너 폴링은 보이는 탭·최근 2분 활동일 때만, 함정 38). 사용자 지시 "안내 문구를 모달 형태로 표시하도록 하세요" → `/login?ended=concurrent` 에서 카드 문구 대신 **모달**(제목 '접속 종료', 확인·Esc 로 닫고 입력란으로 포커스). 다른 이유 코드 5종은 카드 문구 그대로. `AuthController`·`login.html`, 테스트 `LoginEndedModalSmokeTest` 3건. 12-14 17:52 운영 반영(2.7.15 유지).
 
 남은 것: S2-006 의 유효 시간 3시간·승격 시 세션 ID 회전, S2-010, S1-006(답 대기).
+
+## 10. 4차 조치 (2026-12-19, 사용자 지시 "S3-002, S2-006 개선 진행 하세요.")
+
+유효 시간은 물어서 정했다 — 보기 셋(분 단위·최대 1시간 / **분 단위·상한 6시간 유지** / 30분 고정) 중 사용자가 **"분 단위, 상한 6시간 유지"** 를 골랐다. 운영값 3시간은 그대로 180분으로 이어지고, 낮추는 것은 관리자가 Settings 화면에서 한다. S3-002 는 `S3_INPUT_VALIDATION.md` 9절.
+
+| 항목 | 바꾼 것 | 파일 | 검증 |
+|---|---|---|---|
+| 유효 시간 단위 | Settings → Session timeout 선택지를 **10·20·30분, 1·2·3·4·5·6시간**으로 바꿨다. 서버도 이 값만 받는다(`SessionTimeoutPolicy.ALLOWED_MINUTES`, 그 밖은 400). API 는 `POST /api/settings/session-timeout?minutes=`(바뀌기 전 화면을 열어 둔 브라우저의 `hours=` 도 × 60 으로 받는다). 기본값 30분 | `config/SessionTimeoutPolicy`(신규) · `HeapSystemApiController` · `HeapDumpAnalyzerService` · `settings.html` | `SessionTimeoutPolicyTest` 5(허용값·기본값, 복원, Duration 표기, 화면 선택지 = 서버 허용값, API 400·저장소 반영·hours 환산) |
+| 저장·이어받기 | settings.json 키를 `sessionTimeoutMinutes` 로 바꿨다. 옛 `sessionTimeoutHours`(1~6)만 있으면 × 60 으로 이어받는다 — **운영의 3시간은 180분**. `application.properties` 동기화 값은 `180m` 처럼 분 표기 | `HeapDumpAnalyzerService`(복원·저장·properties 동기화) | 같은 테스트(`restore`·`formats`) |
+| 열린 세션에 바로 적용 (같은 날 추가 — 사용자 지시 "줄이는 즉시 모두에게 적용하는 기능을 추가하세요.") | 새 `SessionTimeoutEnforcer` — 값을 **줄이면** 설정보다 긴 `SPRING_SESSION` 행의 `MAX_INACTIVE_INTERVAL`·`EXPIRY_TIME`(마지막 접근 + 새 시간)을 줄인다. 줄인 시간보다 오래 쉬고 있던 세션은 다음 요청에서 만료된다(Spring Session 은 읽을 때 마지막 접근 + 간격으로 판정). 늘릴 때는 열린 세션을 건드리지 않는다(짧은 쪽 유지). 요청이 끝날 때 Spring Session 이 시작 때 읽은 옛 간격을 다시 쓰므로 ① 바꾸는 관리자 세션의 메모리 값도 줄이고 ② **1분마다 다시 줄인다**(진행 중이던 다른 요청이 되돌린 행). 기동 때 세션 저장소 기본값도 설정값으로 맞춘다(먼저 만든 `SessionTimeoutApplier` 를 이 클래스로 합쳤다). 응답 `cappedSessions` 와 문구로 몇 개를 줄였는지 알린다(DB 실패면 "1분 안에 적용"). 감사 로그 `[Settings] action=session-timeout value= before= openSessionsCapped= by=` · `[Session] action=timeout-cap minutes= sessions= trigger=change|periodic|startup`. AUTH_SECURITY.md 함정 122 | `service/SessionTimeoutEnforcer`(신규) · `HeapSystemApiController`(쓰지 않게 된 세션 저장소 주입 제거) · `settings.html`(설명) | `SessionTimeoutEnforcerTest` 8(SQL·인자, 관리자 세션 메모리 값, 늘릴 때 안 늘림, 1분 주기, 기동, DB 실패, 저장소 없음, Spring Session 만료 판정 근거) · `SessionTimeoutPolicyTest.endpoint`(줄임·늘림·DB 실패 문구) · **SQL 논리 실측**(아래) |
+| 승격 시 세션 ID 회전 | OTP 통과(`completeAuthentication` — 완전 인증·강제 변경 대기 두 갈래 모두)와 강제 변경 뒤 승격(`upgradeAfterPasswordChange`)에서 `request.changeSessionId()` 로 ID 를 바꾼다. 세션 속성(SecurityContext·CSRF 토큰)은 그대로 옮겨진다. OTP 통과는 새 ID 로 로그인 성공을 기록하고, 강제 변경 승격은 기존 기록을 옛 ID → 새 ID 로 옮긴다(`LoginHistoryRepository.updateSessionId`) — 활성 세션 화면이 세션 ID 로 IP·브라우저를 찾기 때문. 승격을 거부하면(비활성·잠김) 바꾸지 않는다. Spring Session JDBC 는 새 ID 를 요청 끝에 DB 에 반영하므로 동시 로그인 제한은 지금처럼 두 ID 를 모두 남긴다(함정 108). AUTH_SECURITY.md 함정 120 | `TwoFactorService.rotateSessionId` · `LoginHistoryRecorder.moveSessionId` · `LoginHistoryRepository` · `PasswordChangeController`(주석) | `SessionIdRotationTest` 5(두 승격의 ID 변경·기록 ID·속성 유지, 거부 시 그대로, 세션 없음) + 기존 `ConcurrentLoginWiringTest`·`PasswordResetRequiredTest` 통과 |
+
+**운영 반영:** **12-19 20:57 운영 반영**(사용자 지시 "2.7.16 그대로 반영하세요" — `restart.sh`, 기동 16.6초, ERROR 없음, WARN 8 은 기존 dominator_tree ZIP 없음. 로그 `Restored sessionTimeoutMinutes=180`·`[Session] action=timeout-apply minutes=180` — 운영 3시간이 180분으로 이어짐. 기동 때 열린 세션 줄이기 UPDATE 가 운영 MariaDB 에서 오류 없이 실행(180분 넘는 세션 없어 0행). 비인증 확인: `/login` 200 · `/api/system/status` 401 · `/settings` → 로그인).
+
+**운영 반영 시 바뀌는 것(안내 필요):**
+- Settings 화면의 Session timeout 이 분 단위로 보인다. 운영값은 **3시간(180분) 그대로**다 — 점검 기준(보통 30분 이하)에 맞추려면 관리자가 30분 이하로 고른다. **줄이면 열려 있는 세션에도 바로 적용된다** — 그 시간보다 오래 쉬고 있던 사용자는 다음 클릭에서 로그인 화면으로 간다. 늘리면 새로 로그인하는 세션부터다.
+- OTP 를 통과하거나 강제 비밀번호 변경을 마치면 세션 쿠키 값이 한 번 더 바뀐다. 사용자 화면에서 달라지는 것은 없다.
+
+**SQL 논리 실측(열린 세션 줄이기):** 운영 DB 에는 쓰지 않았다. 같은 열을 가진 임시 sqlite3 표에 180분 세션 둘(40분 쉼·1분 전 사용)·20분 세션·30분 세션을 넣고 같은 UPDATE 를 30분으로 실행 — 바뀐 행 2(180분 둘만), 40분 쉰 세션은 Spring 판정식(마지막 접근 + 간격 < 지금)으로 **만료**, 1분 전 세션은 29분 남음, 20분 세션은 늘어나지 않음. MariaDB 에서 같은 문장이 도는 것은 운영 반영 뒤 `[Session] action=timeout-cap` 로그로 확인한다.
+
+**남은 것:** 로그인 상태에서 OTP 통과 뒤 쿠키가 바뀌는 것은 운영 브라우저로 확인하지 않았다(실제 Spring Session 필터의 쿠키 재기록은 1차 로그인 때와 같은 경로). S2-010 · S1-006(답 대기).
+

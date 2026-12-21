@@ -5,7 +5,10 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -32,4 +35,13 @@ public interface LoginHistoryRepository
      * 최신 1건은 대개 지금 이 접속이라, 기억에 없는 접속을 알아채는 데 쓰이는 건 둘째 건이다.
      */
     List<LoginHistory> findTop2ByUsernameAndStatusOrderByLoginAtDesc(String username, LoginHistory.Status status);
+
+    /**
+     * 로그인 성공 행의 세션 ID 를 새 ID 로 옮긴다 — 강제 비밀번호 변경 뒤 완전 인증으로 올라가며 세션 ID 를 바꿀 때
+     * (보안 조치 S2-006, AUTH_SECURITY.md 함정 120). 활성 세션 화면이 세션 ID 로 IP·브라우저를 찾는다.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE LoginHistory h SET h.sessionId = :newId WHERE h.sessionId = :oldId")
+    int updateSessionId(@Param("oldId") String oldId, @Param("newId") String newId);
 }

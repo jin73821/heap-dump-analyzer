@@ -834,20 +834,25 @@ public class HeapAiApiController {
 
     // ── RAG (Elasticsearch) ───────────────────────────────────────
 
+    /**
+     * USER 도 부르는 조회 API(화면 읽기 전용) — 시크릿은 설정 여부·정상 여부만 주고,
+     * 마스킹 문자열(꼬리 몇 자)은 ADMIN 응답에만 싣는다(보안 조사 S5-006).
+     */
     @GetMapping("/api/settings/rag")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> getRagSettings() {
+    public ResponseEntity<Map<String, Object>> getRagSettings(Authentication authentication) {
+        final boolean admin = AuthUtil.isAdmin(authentication);
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("enabled", ragConfig.isRagEnabled());
         res.put("url", ragConfig.getRagElasticsearchUrl());
         res.put("authType", ragConfig.getRagAuthType());
         res.put("username", ragConfig.getRagUsername());
         res.put("passwordSet", ragConfig.isRagPasswordSet());
-        res.put("passwordMasked", ragConfig.getRagPasswordMasked());
+        if (admin) res.put("passwordMasked", ragConfig.getRagPasswordMasked());
         res.put("passwordHealthy", ragConfig.isRagPasswordHealthy());
         res.put("passwordIssue", ragConfig.getRagPasswordIssue());
         res.put("apiKeySet", ragConfig.isRagApiKeySet());
-        res.put("apiKeyMasked", ragConfig.getRagApiKeyMasked());
+        if (admin) res.put("apiKeyMasked", ragConfig.getRagApiKeyMasked());
         res.put("apiKeyHealthy", ragConfig.isRagApiKeyHealthy());
         res.put("apiKeyIssue", ragConfig.getRagApiKeyIssue());
         res.put("index", ragConfig.getRagIndex());
@@ -877,7 +882,7 @@ public class HeapAiApiController {
         embedding.put("provider", ragConfig.getRagEmbeddingProvider());
         embedding.put("apiUrl", ragConfig.getRagEmbeddingApiUrl());
         embedding.put("apiKeySet", ragConfig.isRagEmbeddingApiKeySet());
-        embedding.put("apiKeyMasked", ragConfig.getRagEmbeddingApiKeyMasked());
+        if (admin) embedding.put("apiKeyMasked", ragConfig.getRagEmbeddingApiKeyMasked());
         embedding.put("apiKeyHealthy", ragConfig.isRagEmbeddingApiKeyHealthy());
         embedding.put("apiKeyIssue", ragConfig.getRagEmbeddingApiKeyIssue());
         embedding.put("model", ragConfig.getRagEmbeddingModel());
@@ -899,7 +904,7 @@ public class HeapAiApiController {
         chroma.put("collection", ragConfig.getRagChromaCollection());
         chroma.put("authType", ragConfig.getRagChromaAuthType());
         chroma.put("tokenSet", ragConfig.isRagChromaTokenSet());
-        chroma.put("tokenMasked", ragConfig.getRagChromaTokenMasked());
+        if (admin) chroma.put("tokenMasked", ragConfig.getRagChromaTokenMasked());
         chroma.put("tokenHealthy", ragConfig.isRagChromaTokenHealthy());
         chroma.put("tokenIssue", ragConfig.getRagChromaTokenIssue());
         chroma.put("space", ragConfig.getRagChromaSpace());

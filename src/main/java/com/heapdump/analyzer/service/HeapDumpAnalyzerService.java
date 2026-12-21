@@ -175,8 +175,9 @@ public class HeapDumpAnalyzerService {
     // 확장자 화이트리스트(.hprof/.bin/.dump + .gz) 우회 — 기본 false (검증 유지)
     private volatile boolean allowAllExtensions = false;
 
-    // 세션 타임아웃 (시간 단위, 1~6h). 기본 1h (60m → application.properties 초기값)
-    private volatile int sessionTimeoutHours = 1;
+    // 세션 무동작 만료 (분 단위 — 10·20·30·60~360분, 기본 30분). 보안 조치 S2-006(2026-12-19)으로 시간 단위에서 바꿨다.
+    // 허용값·옛 settings.json(sessionTimeoutHours) 이어받기는 SessionTimeoutPolicy.
+    private volatile int sessionTimeoutMinutes = com.heapdump.analyzer.config.SessionTimeoutPolicy.DEFAULT_MINUTES;
 
     // 대시보드 Detections 표시 기간 (일 단위). 기본 14일
     private volatile int dashboardDetectDays = 14;
@@ -1739,11 +1740,10 @@ public class HeapDumpAnalyzerService {
         persistSettings();
     }
 
-    public int  getSessionTimeoutHours()          { return sessionTimeoutHours; }
-    public void setSessionTimeoutHours(int hours) {
-        if (hours < 1 || hours > 6) throw new IllegalArgumentException("세션 타임아웃은 1~6시간 사이여야 합니다.");
-        this.sessionTimeoutHours = hours;
-        logger.info("session_timeout_hours set to {}", hours);
+    public int  getSessionTimeoutMinutes()        { return sessionTimeoutMinutes; }
+    public void setSessionTimeoutMinutes(int minutes) {
+        this.sessionTimeoutMinutes = com.heapdump.analyzer.config.SessionTimeoutPolicy.validate(minutes);
+        logger.info("session_timeout_minutes set to {}", minutes);
         persistSettings();
     }
 
@@ -2034,13 +2034,14 @@ public class HeapDumpAnalyzerService {
             }
         }
 
-        if (saved.containsKey("sessionTimeoutHours")) {
-            Object val = saved.get("sessionTimeoutHours");
-            int h = (val instanceof Number) ? ((Number) val).intValue() : 1;
-            if (h >= 1 && h <= 6) {
-                this.sessionTimeoutHours = h;
-                logger.info("[Settings] Restored sessionTimeoutHours={}", h);
-            }
+        // 새 키(분)가 없으면 옛 키 sessionTimeoutHours(1~6) × 60 — 운영의 3시간 설정이 180분으로 이어진다
+        Integer restoredTimeout = com.heapdump.analyzer.config.SessionTimeoutPolicy.restoreMinutes(saved);
+        if (restoredTimeout != null) {
+            this.sessionTimeoutMinutes = restoredTimeout;
+            logger.info("[Settings] Restored sessionTimeoutMinutes={}", restoredTimeout);
+        } else if (saved.containsKey(com.heapdump.analyzer.config.SessionTimeoutPolicy.SETTINGS_KEY)
+                || saved.containsKey(com.heapdump.analyzer.config.SessionTimeoutPolicy.LEGACY_HOURS_KEY)) {
+            logger.warn("[Settings] Invalid session timeout in settings.json, keeping {}m", sessionTimeoutMinutes);
         }
 
         if (saved.containsKey("dashboardDetectDays")) {
@@ -2137,7 +2138,7 @@ public class HeapDumpAnalyzerService {
             settings.put("dominatorRefsPrecomputeBudgetSeconds", config.getDominatorRefsPrecomputeBudgetSeconds());
             settings.put("maxUploadSizeBytes", maxUploadSizeBytes);
             settings.put("allowAllExtensions", allowAllExtensions);
-            settings.put("sessionTimeoutHours", sessionTimeoutHours);
+            settings.put(com.heapdump.analyzer.config.SessionTimeoutPolicy.SETTINGS_KEY, sessionTimeoutMinutes);
             settings.put("dashboardDetectDays", dashboardDetectDays);
             settings.put("uiRefreshIntervalSec", config.getUiRefreshIntervalSec());
             settings.put("dashboardHistoryMaxDisplay", config.getDashboardHistoryMaxDisplay());
@@ -2190,7 +2191,8 @@ public class HeapDumpAnalyzerService {
             String multipartSize = formatBytesAsSpringSize(maxUploadSizeBytes);
             updates.put("spring.servlet.multipart.max-file-size", multipartSize);
             updates.put("spring.servlet.multipart.max-request-size", multipartSize);
-            updates.put("server.servlet.session.timeout", sessionTimeoutHours + "h");
+            updates.put("server.servlet.session.timeout",
+                    com.heapdump.analyzer.config.SessionTimeoutPolicy.toPropertyValue(sessionTimeoutMinutes));
             // LLM/RAG/2FA/원격 설정 — 각 서비스에 위임
             llmConfig.collectApplicationProperties(updates);
             llmRateLimitService.collectApplicationProperties(updates);

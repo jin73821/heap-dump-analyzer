@@ -6,6 +6,7 @@ import com.heapdump.analyzer.service.llmguard.LlmGuardService;
 import com.heapdump.analyzer.service.llmguard.MaskResult;
 import com.heapdump.analyzer.service.llmguard.StreamingMasker;
 import com.heapdump.analyzer.util.LlmGuardContext;
+import com.heapdump.analyzer.util.SecretMask;
 import com.heapdump.analyzer.util.SecretValue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -84,7 +85,7 @@ public class LlmConfigService {
     );
 
     /** 손상된 시크릿의 마스킹 표기 — 정상처럼 보이면 사용자가 문제를 인지할 수 없다. */
-    private static final String CORRUPTED_MASK = "손상됨";
+    private static final String CORRUPTED_MASK = SecretMask.CORRUPTED;
 
     private final HeapDumpConfig config;
     private final LlmRateLimitService rateLimit;
@@ -201,12 +202,13 @@ public class LlmConfigService {
         logger.info("[LLM] API key updated (length={})", apiKey != null ? apiKey.length() : 0);
     }
 
-    /** 손상값은 마스킹 대신 손상 표기 — 정상처럼 보이면 사용자가 문제를 인지할 수 없다. */
+    /**
+     * 손상값은 마스킹 대신 손상 표기 — 정상처럼 보이면 사용자가 문제를 인지할 수 없다.
+     * 정상값은 {@link SecretMask#key} — 앞 7 + 뒤 4 규칙은 8~11자 키를 통째로 드러냈다(S5-006).
+     */
     public String getLlmApiKeyMasked() {
         if (!llmApiKey.isHealthy()) return CORRUPTED_MASK;
-        String v = llmApiKey.raw();
-        if (v.length() < 8) return "****";
-        return v.substring(0, 7) + "..." + v.substring(v.length() - 4);
+        return SecretMask.key(llmApiKey.raw());
     }
 
     public boolean isLlmApiKeySet() {

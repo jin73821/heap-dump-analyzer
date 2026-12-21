@@ -45,6 +45,19 @@ public class LoginHistoryRecorder {
         }
     }
 
+    /**
+     * 세션 ID 가 바뀐 뒤 로그인 성공 기록을 새 ID 로 옮긴다(보안 조치 S2-006). 실패해도 로그인은 계속한다 —
+     * 활성 세션 화면에서 그 세션의 IP·브라우저가 비어 보일 뿐이다.
+     */
+    public void moveSessionId(String oldId, String newId) {
+        if (oldId == null || newId == null || oldId.equals(newId)) return;
+        try {
+            repository.updateSessionId(truncate(oldId, 64), truncate(newId, 64));
+        } catch (Exception e) {
+            logger.warn("[LoginHistory] 세션 ID 이동 실패: {}", e.toString());
+        }
+    }
+
     /** 인증 실패 기록 (사유 포함) */
     public void recordFailure(String username, String reason, HttpServletRequest req) {
         try {

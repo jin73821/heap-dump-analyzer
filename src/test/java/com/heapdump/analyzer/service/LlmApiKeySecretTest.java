@@ -172,21 +172,22 @@ class LlmApiKeySecretTest {
     // ── 마스킹 ───────────────────────────────────────────
 
     @Test
-    @DisplayName("정상 키 마스킹은 앞 7자 + 뒤 4자만 노출한다")
-    void maskingShowsOnlyEdges() {
+    @DisplayName("정상 키 마스킹은 뒤 4자만 노출한다 — 앞쪽은 한 글자도 주지 않는다 (S5-006)")
+    void maskingShowsOnlyTail() {
         llm.setLlmApiKey("sk-ant-api03-abcdefghijklmnop-WXYZ");
-        String masked = llm.getLlmApiKeyMasked();
-
-        assertTrue(masked.startsWith("sk-ant-"));
-        assertTrue(masked.endsWith("WXYZ"));
-        assertTrue(masked.contains("..."));
-        assertFalse(masked.contains("abcdefghijklmnop"), "본문이 노출되면 안 된다");
+        assertEquals("****WXYZ", llm.getLlmApiKeyMasked());
     }
 
     @Test
-    @DisplayName("짧은 키는 전량 마스킹된다")
+    @DisplayName("짧은 키는 전량 마스킹된다 — 8~15자도 (S5-006: 예전 규칙은 8~11자 키를 통째로 돌려줬다)")
     void shortKeyFullyMasked() {
         llm.setLlmApiKey("abc");
+        assertEquals("****", llm.getLlmApiKeyMasked());
+        llm.setLlmApiKey("ABCDEFGH");
+        assertEquals("****", llm.getLlmApiKeyMasked());
+        llm.setLlmApiKey("ABCDEFGHIJK");
+        assertEquals("****", llm.getLlmApiKeyMasked());
+        llm.setLlmApiKey("ABCDEFGHIJKLMNO");
         assertEquals("****", llm.getLlmApiKeyMasked());
     }
 }

@@ -356,17 +356,20 @@
                 <div class="setting-row">
                     <div>
                         <div class="setting-label">Session timeout</div>
-                        <div class="setting-desc">로그인 세션 만료 시간. 변경 즉시 신규 세션에 적용됩니다. (1 ~ 6시간)</div>
+                        <div class="setting-desc">아무 동작이 없을 때 로그인이 끊기는 시간. 줄이면 열려 있는 세션에도 바로 적용되고, 늘리면 새로 로그인하는 세션부터 적용됩니다. (10분 ~ 6시간, 보안 점검 기준은 보통 30분 이하)</div>
                     </div>
                     <div style="display:flex;align-items:center;gap:6px">
                         <select id="sessionTimeoutSelect" style="padding:5px 8px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;min-width:100px"
                                 onchange="saveSessionTimeout(this.value)">
-                            <option value="1">1시간</option>
-                            <option value="2">2시간</option>
-                            <option value="3">3시간</option>
-                            <option value="4">4시간</option>
-                            <option value="5">5시간</option>
-                            <option value="6">6시간</option>
+                            <option value="10">10분</option>
+                            <option value="20">20분</option>
+                            <option value="30">30분</option>
+                            <option value="60">1시간</option>
+                            <option value="120">2시간</option>
+                            <option value="180">3시간</option>
+                            <option value="240">4시간</option>
+                            <option value="300">5시간</option>
+                            <option value="360">6시간</option>
                         </select>
                     </div>
                 </div>
@@ -935,8 +938,8 @@ function loadAllData(showToast) {
 
         // Session timeout
         var stSel = document.getElementById('sessionTimeoutSelect');
-        if (stSel && d.sessionTimeoutHours != null) {
-            selectOption('sessionTimeoutSelect', String(d.sessionTimeoutHours));
+        if (stSel && d.sessionTimeoutMinutes != null) {
+            selectOption('sessionTimeoutSelect', String(d.sessionTimeoutMinutes));
         }
 
         // Dashboard detect days
@@ -1374,8 +1377,8 @@ function saveScanInterval(val) {
     }).catch(function(e){ toast('요청 실패: ' + e.message, 'error'); });
 }
 
-function saveSessionTimeout(hours) {
-    Common.fetchJSON('/api/settings/session-timeout?hours=' + hours, {method: 'POST'})
+function saveSessionTimeout(minutes) {
+    Common.fetchJSON('/api/settings/session-timeout?minutes=' + encodeURIComponent(minutes), {method: 'POST'})
         .then(function(d) { toast(d.message || '세션 타임아웃 변경 완료', 'success'); })
         .catch(function(e) { toast('변경 실패: ' + e.message, 'error'); });
 }

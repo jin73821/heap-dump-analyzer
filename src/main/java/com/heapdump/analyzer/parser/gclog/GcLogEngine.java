@@ -3,7 +3,6 @@ package com.heapdump.analyzer.parser.gclog;
 import com.heapdump.analyzer.model.GcLogResult;
 
 import java.io.BufferedInputStream;
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -126,7 +125,9 @@ public final class GcLogEngine {
 
                 var decoder = StandardCharsets.UTF_8.newDecoder()
                         .onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE);
-                BufferedReader reader = new BufferedReader(new InputStreamReader(counted, decoder), 1 << 16);
+                // 줄을 읽는 도중에 자른다(보안 조치 S3-002) — BufferedReader.readLine 은 개행 없는 내용을 바이트 상한까지 한 줄로 쌓는다.
+                // +1: 상한보다 긴 줄을 한 글자 더 남겨 아래 기존 절단·truncatedLines 집계가 그대로 동작하게 한다.
+                BoundedLineReader reader = new BoundedLineReader(new InputStreamReader(counted, decoder), limits.maxLineChars() + 1);
 
                 // 1) 형식 판별 — 단일 입력만 여기서 한다(첫 200줄을 모아 sniff 한 뒤 같은 줄을 파서에 다시 먹인다)
                 List<String> sniff = null;
@@ -227,7 +228,9 @@ public final class GcLogEngine {
             InputStream body = (b1 == 0x1f && b2 == 0x8b) ? new GZIPInputStream(pb, 1 << 16) : pb;
             var decoder = StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE);
-            BufferedReader reader = new BufferedReader(new InputStreamReader(body, decoder), 1 << 16);
+            // 줄 길이·읽는 양 모두 묶는다(보안 조치 S3-002) — 개행 없는 조각을 끝까지 풀지 않는다
+            BoundedLineReader reader = new BoundedLineReader(new InputStreamReader(body, decoder),
+                    limits.maxLineChars(), BoundedLineReader.SNIFF_MAX_CHARS);
             List<String> sniff = new ArrayList<>(GcLogFormatDetector.SNIFF_LINES);
             String l;
             while (sniff.size() < GcLogFormatDetector.SNIFF_LINES && (l = reader.readLine()) != null) {

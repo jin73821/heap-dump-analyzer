@@ -1,6 +1,7 @@
 package com.heapdump.analyzer.service;
 
 import com.heapdump.analyzer.config.HeapDumpConfig;
+import com.heapdump.analyzer.util.SecretMask;
 import com.heapdump.analyzer.util.SecretValue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,7 +27,7 @@ public class RagConfigService {
     private static final Logger logger = LoggerFactory.getLogger(RagConfigService.class);
 
     /** 손상된 시크릿의 마스킹 표기 — 정상처럼 보이면 사용자가 문제를 인지할 수 없다. */
-    private static final String CORRUPTED_MASK = "손상됨";
+    private static final String CORRUPTED_MASK = SecretMask.CORRUPTED;
 
     private final HeapDumpConfig config;
 
@@ -198,25 +199,23 @@ public class RagConfigService {
         return maskKey(ragEmbeddingApiKey);
     }
 
+    /** 비밀번호는 꼬리도 보여 주지 않는다(S5-006 — 예전엔 뒤 2자). */
     public String getRagPasswordMasked() {
         if (!ragPassword.isHealthy()) return CORRUPTED_MASK;
-        String v = ragPassword.raw();
-        if (v.isEmpty()) return "";
-        if (v.length() < 4) return "****";
-        return "****" + v.substring(v.length() - 2);
+        return SecretMask.password(ragPassword.raw());
     }
 
     public String getRagApiKeyMasked() {
         return maskKey(ragApiKey);
     }
 
-    /** 손상값은 마스킹 대신 손상 표기 — 정상처럼 보이면 사용자가 문제를 인지할 수 없다. */
+    /**
+     * 손상값은 마스킹 대신 손상 표기 — 정상처럼 보이면 사용자가 문제를 인지할 수 없다.
+     * 정상값은 {@link SecretMask#key} — 앞 4 + 뒤 4 규칙은 8자 값을 통째로 드러냈다(S5-006).
+     */
     private static String maskKey(SecretValue secret) {
         if (!secret.isHealthy()) return CORRUPTED_MASK;
-        String v = secret.raw();
-        if (v.isEmpty()) return "";
-        if (v.length() < 8) return "****";
-        return v.substring(0, 4) + "..." + v.substring(v.length() - 4);
+        return SecretMask.key(secret.raw());
     }
 
     private static String nullToEmpty(String s) { return s != null ? s : ""; }

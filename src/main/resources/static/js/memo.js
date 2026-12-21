@@ -378,78 +378,62 @@
     // 새창은 서버 저장본을 렌더한다. 본문에 미저장 입력이 남아 있으면 그 값이 최신이므로
     // localStorage 로 넘겨 새창이 이어받는다. 계정 전환 대비로 key 에 username 을 포함.
 
-    function draftKey(username) { return 'memoDraft:' + (username || '_'); }
+    // 저장소 키·보관 기한·형식은 memo-local.js(window.MemoLocal)가 단일 출처다 — 로그인 화면이
+    // 로그아웃 때 같은 항목을 지워야 해서 나눴다(보안 조사 S5-008). 이 파일보다 먼저 실어야 한다.
 
     Memo.stashDraft = function (username, text) {
-        try { localStorage.setItem(draftKey(username), text == null ? '' : text); }
+        try { window.MemoLocal.write('draft', username, text); }
         catch (e) { ignored('초안 인계 저장 실패 — 새 창은 서버 저장본으로 시작한다', e); }
     };
 
-    /** 초안을 읽고 즉시 제거 (1회성 인계). 없으면 null. */
+    /** 초안을 읽고 즉시 제거 (1회성 인계). 없거나 보관 기한(10분)이 지났으면 null. */
     Memo.takeDraft = function (username) {
-        try {
-            var k = draftKey(username);
-            var v = localStorage.getItem(k);
-            localStorage.removeItem(k);
-            return v;
-        } catch (e) { return null; }
+        var d = window.MemoLocal.take('draft', username);
+        return d ? d.text : null;
     };
 
     // ── 저장 실패 백업 (세션 만료 등) ───────────────────────────
     // 초안(draft)은 창 사이 인계용 1회성, 백업(backup)은 "서버에 못 넣은 내용"의 안전망이다.
     // 창을 그대로 닫아버려도 다음 방문에서 복구할 수 있게 별도 키로 보관한다.
-
-    function backupKey(username) { return 'memoBackup:' + (username || '_'); }
+    // 보관 기한은 24시간 — 지나면 읽을 때·로그인 화면에서 지워지고, 직접 로그아웃하면 바로 지워진다(S5-008).
 
     Memo.backup = function (username, text) {
         try {
-            localStorage.setItem(backupKey(username),
-                JSON.stringify({ text: text == null ? '' : text, at: Memo.localTs() }));
+            window.MemoLocal.write('backup', username, text, Memo.localTs());
         } catch (e) {
             /* 용량 초과 등 — 창에는 내용이 남아 있어 치명적이지는 않다 */
             if (window.Common) window.Common.logError(TAG + ' 미저장 메모 백업 실패 — 창을 닫으면 내용이 사라진다', e);
         }
     };
 
-    /** 백업을 읽되 제거하지는 않는다 (복구 여부는 사용자가 선택). {text, at} 또는 null */
+    /** 백업을 읽되 제거하지는 않는다 (복구 여부는 사용자가 선택). {text, at} 또는 null(없음·기한 지남) */
     Memo.readBackup = function (username) {
-        try {
-            var v = localStorage.getItem(backupKey(username));
-            return v ? JSON.parse(v) : null;
-        } catch (e) { return null; }
+        return window.MemoLocal.read('backup', username);
     };
 
     Memo.clearBackup = function (username) {
-        try { localStorage.removeItem(backupKey(username)); }
-        catch (e) { ignored('백업 삭제 실패(localStorage 차단)', e); }
+        window.MemoLocal.remove('backup', username);
     };
 
     // ── 복구 되돌리기 (undo) ────────────────────────────────────
     // 백업 복구는 편집 중인 내용을 통째로 덮어쓴다. 서버에는 메모 이력 테이블이 없어
     // (users.memo 단일 컬럼) 한 번 덮이면 되돌릴 방법이 없으므로, 덮기 직전 스냅샷을
-    // 브라우저에 남겨 "복구 이전으로" 되돌릴 수 있게 한다.
-
-    function undoKey(username) { return 'memoUndo:' + (username || '_'); }
+    // 브라우저에 남겨 "복구 이전으로" 되돌릴 수 있게 한다. 보관 기한은 백업과 같은 24시간.
 
     Memo.saveUndo = function (username, text) {
         try {
-            localStorage.setItem(undoKey(username),
-                JSON.stringify({ text: text == null ? '' : text, at: Memo.localTs() }));
+            window.MemoLocal.write('undo', username, text, Memo.localTs());
             return true;
         } catch (e) { return false; }   // 용량 초과 등 — 복구 자체는 진행하되 되돌리기만 불가
     };
 
-    /** {text, at} 또는 null. 제거하지 않는다(사용자가 되돌리기를 누를 때까지 유지). */
+    /** {text, at} 또는 null(없음·기한 지남). 제거하지 않는다(사용자가 되돌리기를 누를 때까지 유지). */
     Memo.readUndo = function (username) {
-        try {
-            var v = localStorage.getItem(undoKey(username));
-            return v ? JSON.parse(v) : null;
-        } catch (e) { return null; }
+        return window.MemoLocal.read('undo', username);
     };
 
     Memo.clearUndo = function (username) {
-        try { localStorage.removeItem(undoKey(username)); }
-        catch (e) { ignored('되돌리기 데이터 삭제 실패(localStorage 차단)', e); }
+        window.MemoLocal.remove('undo', username);
     };
 
     // ── 백업 내용 뷰어 (모달) ───────────────────────────────────

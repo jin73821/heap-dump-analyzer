@@ -3,6 +3,7 @@ package com.heapdump.analyzer.controller;
 import com.heapdump.analyzer.config.TwoFactorAuthenticationSuccessHandler;
 import com.heapdump.analyzer.service.TwoFactorConfigService;
 import com.heapdump.analyzer.service.TwoFactorService;
+import com.heapdump.analyzer.util.AesEncryptor;
 import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.QrCodeUtil;
 import com.heapdump.analyzer.util.TotpUtil;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import java.util.regex.Pattern;
 
 /**
  * OTP 2차인증 페이지 (검증 + Seed 등록).
@@ -29,8 +31,15 @@ public class TwoFactorController {
 
     private static final Logger logger = LoggerFactory.getLogger(TwoFactorController.class);
 
-    /** Seed 등록 확정 전 임시 seed 세션 키 (검증 성공 전 DB 미저장) */
-    private static final String PENDING_SECRET_ATTR = "TFA_PENDING_SECRET";
+    /**
+     * Seed 등록 확정 전 임시 seed 세션 키 (검증 성공 전 DB 미저장).
+     * 값은 {@code ENC(…)} 로 봉인해 넣는다 — 세션은 Spring Session JDBC 라 {@code SPRING_SESSION_ATTRIBUTES} 에
+     * 직렬화돼 저장되고, 등록을 중간에 그만두면 세션이 끝날 때까지 남는다. 확정된 seed({@code users.otp_secret})와
+     * 같은 키로 봉인해 DB 를 읽은 사람이 대기 seed 만 평문으로 가져가지 못하게 한다(보안 조사 S5-007).
+     */
+    static final String PENDING_SECRET_ATTR = "TFA_PENDING_SECRET";
+    /** 봉인 이전(평문) 대기 seed — 배포 직전에 등록 화면을 연 세션만 해당. 형식이 맞으면 받아 다시 봉인한다. */
+    private static final Pattern LEGACY_PLAIN_SEED = Pattern.compile("[A-Z2-7]{16,64}");
     private static final String OTP_ISSUER = "Heap Dump Analyzer";
     private static final int QR_SIZE_PX = 220;
 
@@ -111,11 +120,12 @@ public class TwoFactorController {
         if (session == null) {
             return "redirect:/login";
         }
-        String pending = (String) session.getAttribute(PENDING_SECRET_ATTR);
+        String pending = readPending(session);
         if (pending == null || "1".equals(renew)) {
             pending = TotpUtil.generateSecretBase32();
-            session.setAttribute(PENDING_SECRET_ATTR, pending);
         }
+        // 매번 다시 넣는다 — 새 seed 이거나, 평문(봉인 이전 세션)·옛 키로 봉인된 값을 현재 키로 바꿔 둔다
+        session.setAttribute(PENDING_SECRET_ATTR, sealPending(pending));
         String otpAuthUri = TotpUtil.buildOtpAuthUri(OTP_ISSUER, auth.getName(), pending);
         model.addAttribute("qrDataUri", QrCodeUtil.toPngDataUri(otpAuthUri, QR_SIZE_PX));
         model.addAttribute("manualCode", TotpUtil.groupForDisplay(pending));
@@ -138,7 +148,7 @@ public class TwoFactorController {
             return "redirect:/login/otp";
         }
         HttpSession session = req.getSession(false);
-        String pending = session != null ? (String) session.getAttribute(PENDING_SECRET_ATTR) : null;
+        String pending = session != null ? readPending(session) : null;
         if (pending == null) {
             return "redirect:/login/otp/setup";
         }
@@ -157,6 +167,38 @@ public class TwoFactorController {
                 invalidateSession(req);
                 return "redirect:/login?error=true";
         }
+    }
+
+    // ── 대기 seed 봉인 (S5-007) ───────────────────────────────────
+
+    /** 세션에 넣을 형태 — {@code ENC(v2…)}. */
+    static String sealPending(String seedBase32) {
+        return "ENC(" + AesEncryptor.encrypt(seedBase32) + ")";
+    }
+
+    /**
+     * 세션 값 → seed. 풀리지 않거나 형식이 다르면 null(호출 측이 새 seed 로 등록을 다시 시작한다).
+     * 봉인 이전에 넣은 평문 seed 는 형식이 맞을 때만 받는다 — 배포 순간 등록 중이던 사용자가 QR 을 다시 찍지 않게.
+     */
+    static String unsealPending(Object stored) {
+        if (!(stored instanceof String raw) || raw.isEmpty()) return null;
+        if (raw.startsWith("ENC(") && raw.endsWith(")")) {
+            AesEncryptor.Decrypted d = AesEncryptor.decryptIfEncryptedChecked(raw);
+            if (d.isFailed() || !d.healthy() || d.value() == null) return null;
+            return LEGACY_PLAIN_SEED.matcher(d.value()).matches() ? d.value() : null;
+        }
+        return LEGACY_PLAIN_SEED.matcher(raw).matches() ? raw : null;
+    }
+
+    /** 세션의 대기 seed. 쓸 수 없는 값이면 지우고 null — 깨진 값이 세션에 남아 있지 않게. */
+    private String readPending(HttpSession session) {
+        Object stored = session.getAttribute(PENDING_SECRET_ATTR);
+        String seed = unsealPending(stored);
+        if (seed == null && stored != null) {
+            logger.warn("[TwoFactor] 대기 OTP seed 를 풀 수 없어 버리고 새로 만든다 (키 변경·손상)");
+            session.removeAttribute(PENDING_SECRET_ATTR);
+        }
+        return seed;
     }
 
     // ── 공통 가드/헬퍼 ────────────────────────────────────────────

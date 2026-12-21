@@ -664,7 +664,8 @@ function loadLlmSettings() {
 
         var keyStatus = document.getElementById('llmKeyStatus');
         if (keyStatus) {
-            keyStatus.textContent = llm.apiKeySet ? ('Set: ' + llm.apiKeyMasked) : 'Not set';
+            // 마스킹 문자열은 ADMIN 응답에만 온다(S5-006) — USER 화면은 'Set' 만
+            keyStatus.textContent = llm.apiKeySet ? ('Set' + (llm.apiKeyMasked ? ': ' + llm.apiKeyMasked : '')) : 'Not set';
             keyStatus.style.color = llm.apiKeySet ? '#065F46' : '#DC2626';
         }
 
@@ -788,7 +789,7 @@ function saveLlmApiKey() {
     .then(function(d){
         document.getElementById('llmApiKeyInput').value = '';
         var ks = document.getElementById('llmKeyStatus');
-        ks.textContent = d.apiKeySet ? ('Set: ' + d.apiKeyMasked) : 'Not set';
+        ks.textContent = d.apiKeySet ? ('Set' + (d.apiKeyMasked ? ': ' + d.apiKeyMasked : '')) : 'Not set';
         ks.style.color = d.apiKeySet ? '#065F46' : '#DC2626';
         toast('API Key saved', 'success');
     })

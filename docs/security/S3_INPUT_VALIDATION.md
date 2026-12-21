@@ -1,7 +1,7 @@
 # S3. 입력 검증·웹 인젝션·파일 처리 — 조사 결과
 
 > 기간: 2026-12-15 · 대상 커밋: `7364c8d` (v2.7.15, 운영 18080 배포본과 같다) · 기준: 행안부 1-1 · 1-2 · 1-3 · 1-4 · 1-6 · 1-7 · 1-8 · 1-9 · 1-10 · 1-12 · 1-13 · 1-14 · 1-15 · 1-17 · 7-1, KISA 웹 'XSS·파일 업로드·경로 추적'
-> 상태: **완료** — 조사 단계라 코드는 고치지 않았다. 조치는 사용자 결정을 받아 별도로 한다. **12-15 S3-001 조치됨**(3절 S3-001 상태, S3-005 일부). **12-18 S3-003·004·005·006·008·010·014 조치**(7절, 14:38 운영 반영 — 2.7.15 유지).
+> 상태: **완료** — 조사 단계라 코드는 고치지 않았다. 조치는 사용자 결정을 받아 별도로 한다. **12-15 S3-001 조치됨**(3절 S3-001 상태, S3-005 일부). **12-18 S3-003·004·005·006·008·010·014 조치**(7절, 14:38 운영 반영 — 2.7.15 유지). **12-18 3차 S3-007·009·013 조치**(8절, v2.7.16). **12-19 S3-002 조치 · S3-015 수용**(9절).
 
 ## 1. 수행한 범위와 방법
 
@@ -87,7 +87,7 @@
   - 검증: `AiInsightKeyGuardTest` 11건, 전체 1629건 통과. 조사 때 쓴 헤드리스 Chrome 재현(실제 스크립트 블록 + 응답 스텁)을 수정본으로 다시 돌려 `latencyMs`·`severity` 페이로드 모두 실행되지 않음(라벨은 글자 그대로, latency 줄은 생략)을, 수정 전 블록은 그대로 실행됨(대조군)을 확인했다.
   - 남은 것: 이미 저장된 비교 인사이트에 공격 값이 있어도 화면은 이제 이스케이프한다. 운영 DB 의 기존 `__compare__:` 행은 조회하지 않았다(읽기 전용 확인은 운영 반영 때 선택).
 
-### S3-002 [중] 개행 없는 GC 로그 `.gz` 한 개로 앱 힙이 고갈된다
+### S3-002 [중·**조치됨** 2026-12-19] 개행 없는 GC 로그 `.gz` 한 개로 앱 힙이 고갈된다
 - 기준: 행안부 1-6(업로드 검증) · CWE-400 · KISA 웹 '파일 업로드'
 - 위치
   - 업로드 즉시: `service/GcLogAnalyzerService.java:1346~1360` `sniffFormat`.
@@ -109,7 +109,7 @@
   - `OutOfMemoryError` 는 `catch (IOException)`(`GcLogApiController:123`)에 걸리지 않는다. 그래서 파일이 DB 등록 없이 남고, 같은 이름으로 다시 올리면 409 로 막힌다.
 - 점검 도구 지적 가능성: 낮음(정적 도구는 `readLine` 길이를 잘 보지 않는다)
 - 조치 방향(안): 스레드 덤프의 `LineReader` 처럼 줄을 읽는 도중에 자르는 리더로 다섯 곳을 바꾼다. 업로드 실패 정리는 `finally` 로 옮긴다. S7(자원 고갈)과 함께 회귀 테스트를 둔다.
-- 상태: 미조치 → S7 과 함께
+- 상태: **조치됨(2026-12-19, 사용자 지시)** — 줄을 읽는 도중에 자르는 `BoundedLineReader` 로 여섯 곳을 바꾸고 업로드 정리를 `finally` 로 옮겼다. 9절
 
 ### S3-003 [하·**조치됨** 2026-12-18] 결과 JSON 데이터 섬이 `<` 를 이스케이프하지 않아 `<!--<script>` 한 줄로 화면이 멈춘다
 - 기준: 행안부 1-4 · HTML 표준 'script data double escaped state'
@@ -294,14 +294,14 @@
 - 조치 방향(안): `CsvCodec.cell` 에 `safeCell` 규칙을 옮겨 한 곳에서 중화한다(내보내기 전용 함수로 분리 — RAG 가져오기 파싱과 왕복이 깨지지 않게).
 - 상태: **조치됨(2026-12-18)** — `CsvCodec.spreadsheetCell`/`neutralizeFormula` 한 곳으로 모아 전송 이력·LLM Guard 내보내기가 함께 쓴다. RAG 학습 CSV 는 기계용이라 중화하지 않는다. 7절
 
-### S3-015 [하] USER 가 등록한 host:port 로 SSH 연결 시험을 해 내부 포트 상태를 알아낸다
+### S3-015 [하·**수용** 2026-12-19] USER 가 등록한 host:port 로 SSH 연결 시험을 해 내부 포트 상태를 알아낸다
 - 기준: 행안부 1-12(SSRF) · CWE-918
 - 위치: `POST /api/servers`·`PUT /api/servers/{id}`(USER) → `POST /api/servers/{id}/test`(`ServerController.java:239`) → `service/RemoteDumpService.java:244` `testConnection`. host·port 는 형식만 검사한다(`validateSshTarget`). 실패하면 ssh stderr 를 정리한 문구를 응답 `message` 로 돌려준다(`sshFailureReason` `:1676`).
 - 내용: 앱 서버를 거쳐 내부망 아무 주소·포트로 ssh 접속을 시도하고, `Connection refused`·`timed out`·SSH 가 아닌 응답(`kex_exchange_identification`) 같은 차이로 포트 상태를 알아낸다. HTTP 본문을 읽지는 못한다. 접속에는 앱의 SSH 키가 쓰이지만 공개키 인증은 개인키를 보내지 않는다.
 - 근거: 코드 추적(정적). 실제 내부 주소로 접속 시험은 하지 않았다(S0 결정 6). S4 교차 검토가 처음 짚었고 S4 는 S1-006 결정 자료로만 남겼다. 행안부 1-12 판정을 위해 여기서 번호를 붙인다.
 - 전제 조건·영향: USER 면 된다. 앱 서버의 망 위치에서 하는 포트 탐지다. USER 가 원격 서버를 등록·수정할 수 있는 것은 S1-006(공유 자원 정책, 사용자 답 대기)에 달렸다.
 - 조치 방향(안): S1-006 답에 따라 서버 등록·수정을 ADMIN 으로 옮기거나, 연결 시험 응답을 '성공/실패' 고정 문구로 줄이고 상세는 로그에만 남긴다.
-- 상태: 미조치 → S1-006 답과 함께
+- 상태: **수용(2026-12-19, 사용자 결정)** — "S3-015은 내부망에 해당하기에 건너뜁니다." 앱 서버가 닿는 곳이 내부망뿐이라 조치하지 않는다. **다음 단계에서 다시 발견으로 올리지 말 것.** 서버 등록·수정 권한은 S1-006 답과 별개로 남는다
 
 ### S3-016 [정보] 누수 규칙 권장 조치는 HTML 로 렌더되고 템플릿 치환값을 이스케이프하지 않는다
 - 위치
@@ -493,3 +493,21 @@ S4-006 은 `S4_PROCESS_REMOTE.md` 8절.
 - 전체 `mvn test` **1691건 통과**(라이브 4건 skip, 새 26건 — S4-006 7건 포함). **v2.7.16 으로 12-18 18:01 운영 반영.**
 - 남은 S3 미조치: S3-002(중) · S3-011 · S3-012 · S3-015, 정보 S3-016~019.
 - 남은 확인: `'unsafe-hashes'` 를 모르는 오래된 브라우저(Firefox 105 미만·Safari 15.4 미만)에서는 MAT 원문 탭의 펼치기·트리 그리기만 멈춘다(내용은 보인다). 이 서버 코어 결과 중 같은 내용의 실행 파일을 공유하는 코어가 있으면, 한쪽 코어를 지울 때 실행 파일이 함께 지워지는 기존 동작(`deleteDump`)은 그대로다(S1-006 과 함께 볼 것).
+
+## 9. 4차 조치 (2026-12-19, 사용자 지시 "S3-015은 내부망에 해당하기에 건너뜁니다. S3-002, S2-006 개선 진행 하세요.")
+
+S2-006 은 `S2_AUTHN_AUTHZ.md` 10절. S3-015 는 **수용**(3절 상태).
+
+| ID | 바꾼 것 | 파일 | 검증 |
+|---|---|---|---|
+| S3-002 ① 줄 리더 | 새 `parser/gclog/BoundedLineReader` — 줄마다 앞 `gclog.max-line-chars`(4096) 글자만 남기고 나머지는 줄 끝까지 **읽으면서 버린다**. 줄 끝(`\n`·`\r`·`\r\n`)·마지막 줄 처리는 `BufferedReader.readLine` 과 같게 맞췄다(스레드 덤프 `LineReader` 와 달리 제어문자를 지우지 않는다 — GC 파싱 결과가 바뀌지 않게). 선택 인자 `maxTotalChars` 에 닿으면 EOF 로 끝내고 `limitHit()` 로 알린다 | `BoundedLineReader`(신규) | `BoundedLineReaderTest` 6(BufferedReader 와 17가지 입력 대조, 32KB 버퍼 경계의 CRLF, 개행 없는 5천만 글자, 끝없는 입력) |
+| S3-002 ② 여섯 곳 | 업로드 판별 `sniffFormat` · 머리 읽기 `headLines`(Peek·묶기 후보) · gz 끝 시각 `lastTimestampStreaming` 은 줄 상한 + 읽는 양 상한(판별·머리 4M 글자 `SNIFF_MAX_CHARS`, 끝 시각은 분석 상한). 분석 본체 `GcLogEngine.analyze` 는 줄 상한 + 1(긴 줄을 한 글자 더 남겨 기존 절단·`truncatedLines` 집계가 그대로 돈다, 바이트 상한은 종전대로 `CountingInputStream`). 조각 형식 판별 `sniffMember`(이어 붙이기)는 줄 상한 + 읽는 양 상한 — 종전엔 상한이 아예 없었다 | `GcLogAnalyzerService` · `GcLogEngine` | `GcLogNoNewlineGuardTest` 5(개행 없는 gz 의 판별·머리·끝 시각, 정상 gz 회귀, GC 코드에 `new BufferedReader`·`readAllLines`·`readAllBytes`·`.lines()` 가 다시 들어오면 실패) · `BoundedLineReaderTest` 엔진 2 |
+| S3-002 ③ 업로드 정리 | 등록까지 끝나지 않으면 `finally` 가 파일을 지운다. 종전엔 `catch (IOException)` 만 있어 OOM 같은 `Error`·런타임 예외 뒤에 파일이 DB 등록 없이 남았고 같은 이름 재업로드가 409 로 막혔다 | `GcLogApiController.upload` | `GcLogUploadCleanupTest` 4(판별 중 Error·등록 중 예외·형식 아님 → 파일 없음, 정상 → 남김) |
+
+- **실측(같은 공격 입력, 같은 하네스)** — 개행 없는 6억 글자를 gzip 한 **583,194바이트** 파일을 `-Xmx64m` JVM 에서 실제 클래스로 돌렸다(스크래치, 운영 미접촉).
+  - 수정 전(HEAD `952f996` 을 임시 worktree 에서 컴파일): `sniffFormat` 에서 **`OutOfMemoryError: Java heap space`**(`GcLogAnalyzerService.java:1357`).
+  - 수정 후: `sniffFormat` = UNKNOWN **84ms**, `peek` = UNKNOWN 33ms, `GcLogEngine.analyze` = `NOT_GC_LOG` 2.6초(바이트 상한 2GB 안에서 6억 글자를 끝까지 풀어 보고 형식 아님으로 끝남). 세 경로 모두 OOM 없음.
+- 그 밖에 남은 읽기: LLM·RAG 응답, gdb·MAT 출력의 `readLine` 은 업로드 내용이 아니라 S7(자원 고갈)에서 본다. 힙 덤프 gz 해제 상한(S3-011)도 S7.
+- 전체 `mvn test` 1724건 통과(S2-006 포함, 라이브 4건 skip). **12-19 20:57 운영 반영**(2.7.16 유지, 기동 16.6초, ERROR 없음 — `S2_AUTHN_AUTHZ.md` 10절).
+- 남은 S3 미조치: S3-011 · S3-012, 정보 S3-016~019. 수용: S3-015.
+
