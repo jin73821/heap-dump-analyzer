@@ -55,7 +55,8 @@ class RagEnabledEndpointTest {
                 Mockito.mock(EmbeddingService.class),
                 Mockito.mock(ChromaSearchService.class),
                 Mockito.mock(RagKnowledgeExportService.class),
-                Mockito.mock(com.heapdump.analyzer.service.llmguard.LlmGuardService.class));
+                Mockito.mock(com.heapdump.analyzer.service.llmguard.LlmGuardService.class),
+                new com.heapdump.analyzer.service.promptsecurity.PromptSecurityService(new com.heapdump.analyzer.config.HeapDumpConfig(), null));
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 

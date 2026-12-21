@@ -144,6 +144,11 @@ public class LlmGuardLogService {
         events.put(LlmGuardLog.ACT_CONFIRMED, 0L);
         events.put(LlmGuardLog.ACT_BLOCKED, 0L);
         events.put(LlmGuardLog.ACT_MASKED, 0L);
+        // 사내 Prompt Security(2026-12-21) — 같은 표에 기록된다
+        events.put(LlmGuardLog.ACT_PS_BLOCKED, 0L);
+        events.put(LlmGuardLog.ACT_PS_MODIFIED, 0L);
+        events.put(LlmGuardLog.ACT_PS_DETECTED, 0L);
+        events.put(LlmGuardLog.ACT_PS_ERROR, 0L);
         for (Object[] row : repository.countEventsByActionSince(from)) {
             events.put(String.valueOf(row[0]), ((Number) row[1]).longValue());
         }

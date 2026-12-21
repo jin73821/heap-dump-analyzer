@@ -83,6 +83,8 @@ public class LlmGuardAdminController {
         m.put("outputMaskEnabled", guard.isOutputMaskEnabled());
         m.put("outputInstructionEnabled", guard.isOutputInstructionEnabled());
         m.put("retentionDays", logService.effectiveRetentionDays());
+        // 사내 Prompt Security 가 입력 점검·출력 가림을 대신하는 중인가(화면 안내용, 2026-12-21)
+        m.put("replacedByPromptSecurity", guard.isReplacedByPromptSecurity());
         return m;
     }
 

@@ -1,5 +1,43 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2026-12-21] v2.7.17 — 사내 Prompt Security 연동 (LLM_RAG.md 함정 124~128)
+
+**요청:** "/imsi/PromptSecurity_Guide_v1.7.docx 파일을 참고하여 사내망 Prompt Security와 연동을 위한 로직을 구현하세요." — 결정: 검사 범위 **모든 LLM 호출** / **관리자가 Protect·Detect 전환** / PS 장애 시 **허용 + 경고 기록**(기본, 차단으로 바꿀 수 있음) / **PS 를 켜면 자체 입력 점검·출력 가림을 대신**.
+
+**버전:** 2.7.16 → **2.7.17** · `mvn test` **1796건 통과**(새 53건, skip 5 = 라이브 4 + 가이드 원본 샘플 1) · **12-21 20:31 운영 반영**(최종 빌드로 `restart.sh`, 기동 15.6초, ERROR 없음, WARN 8 은 기존 dominator_tree ZIP 없음 — 사용자 지시 "배포 하세요." 에 따라 20:41 실행 중 JAR 가 작업 트리와 같음을 확인). **PS 는 꺼진 상태 그대로**(`action=state enabled=false active=false`) — 사내망에서 관리자가 APP-ID 를 넣고 켠다.
+
+### 새 패키지 `service/promptsecurity/`
+- `PromptSecurityService` — 설정 14키(사용·모드 PROTECT/DETECT·검사 URL·파일 URL·APP-ID·검사 대상 3·장애 시 허용·연결/응답 시간 초과·파일 최대 대기(상한 180초)·파일 정책 이름·SSL 검증), 판정 적용(`PsVerdict.outcome`), Detect 비동기 실행기(스레드 2·대기열 200), 첨부 업로드→jobId→2초 폴링, 통과 첨부 sha256 10분 기억, `llm_guard_log` 기록, 연결 시험, 기동 완료 상태 로그 `action=state`.
+- `PromptSecurityClient`(HttpURLConnection, `APP-ID` 헤더, 리다이렉트 안 따름, 응답 상한 1MB/16MB, 파일명 ASCII 안전 문자) · `PsResponseParser`(status 비필수·섹션→result.action·modify 인데 modified_text 없음=오류·오류 본문 reason) · `PsVerdict` · `PsMode`.
+- APP-ID 는 `SecretValue` + `putSecret`(`ENC(...)`), 화면은 `SecretMask`(ADMIN 응답에만). 실제 값은 저장소·문서에 없다.
+
+### 게이트·채팅 경로
+- `LlmConfigService` — `acquireGate` 뒤 PS 프롬프트 검사 → 업스트림 → PS 응답 검사. 분석(`callLlmAnalysis`)은 자른 프롬프트를 검사(`truncateAnalysisPrompt` 공유)하고 `data` 를 JSON 으로 검사·재파싱. 채팅·스트림·Vision 은 마지막 user 메시지. 스트림은 `guardedStream` → `psGuardedStream`(Protect 는 모았다가 검사 후 한 번에, Detect 는 그대로 + 비동기 기록). 첨부 오버로드는 접기 전에 검사하고 위임 분기에 `screened` 를 넘긴다. 결과·`done` 에 `promptSecurity` 신호.
+- `AiChatController.streamChat`·`saveMessage`, `HeapAiApiController.aiChat`·`aiChatStream`·`/api/llm/insight/save` — `checkInput` 바로 뒤(저장·RAG·게이트 앞)에서 `screenChatInput`/`screenPrompt`/`screenResponse`/`screenResponseJson`. 가렸으면 가린 문구를 저장. 거부는 SSE error / JSON 200 `{success:false, errorCode: PROMPT_SECURITY_BLOCKED|PROMPT_SECURITY_ERROR}` / 저장 API 400.
+- `util/LlmGuardContext` — "이미 검사함" 표지(요청 속성 `ATTR_PS_SCREENED` + 스냅샷 4번째 필드), 직전 PS 신호. `util/SseJson.done(…, promptSecurity)`·`mergeSignals`.
+- `LlmGuardService` — `isInputCheckActive()`/`isOutputMaskActive()`(토글 ON && PS 미동작). 4-인자 생성자(PS 주입), `lastUserIndex` public.
+
+### 관리자 화면 (`/settings/llm`, 전부 `th:if="${isAdmin}"`)
+- 새 `Prompt Security` 탭(민감정보 탐지와 탐지 이력 사이) — 연동 설정 + 연결 시험(저장 전 폼 값, 기록 안 함, Protect 인데 monitor_only 면 경고). 새 `static/js/prompt-security-admin.js`, 스타일은 `llm-guard-admin.css` 에 `ps-*` 추가.
+- 새 `PromptSecurityAdminController` `/api/admin/prompt-security/{settings,test}`(클래스 `@PreAuthorize`, `/api/admin/**`·CSRF 그대로). 감사 `[PromptSecurity] action=settings-update enabled= mode= fields=[…] persisted= by=` / `action=test … by=`.
+- 민감정보 탐지 탭 상단 대체 안내(`replacedByPromptSecurity`), 탐지 이력 탭 PS 통계 카드·조치 필터 4종(`PS_BLOCKED`·`PS_MODIFIED`·`PS_DETECTED`·`PS_ERROR`), `LlmGuardLogService.stats` 초기 키.
+
+### 사용자 화면
+- `ai-chat.html`·`analyze.js` — `done.promptSecurity.promptModified` 면 지역 이력의 마지막 user 문구·말풍선을 가린 문구로(`LlmGuard.applyPsPrompt`), 말풍선 아래 배지(`LlmGuard.attachPsBadge`). `Common.noteOutputGuard`·`LlmGuard.noteOutput` 이 PS 안내도 띄운다. 캐시 키 `?v=2026-12-21`(common.js·llm-guard.js·analyze.js·llm-guard-admin.css/js).
+
+### 설정 영속화 (함정 40·107)
+- `HeapDumpConfig` `@Value` 14 · `PromptSecurityService.init()` · `applyFromSettings`/`collectSettings`/`collectApplicationProperties`(`applyStep "promptSecurity"`) · facade `HeapDumpAnalyzerService.setPromptSecuritySettings()` · 기동 재봉인 조건에 `isAppIdUnsealed`. `application.properties` 기본값 줄 — 앱 + `/opt/genspark/heapApp_k8s/config/application.properties`(`app-id=` 빈 값).
+
+### 테스트 (새 53)
+- `PsResponseParserTest` 11 · `PromptSecurityServiceTest` 14 · `LlmConfigServicePromptSecurityTest` 12 · `LlmGuardReplacementTest` 3 · `AiChatPromptSecurityFlowTest` 7 · `PromptSecurityAdminControllerTest` 6. 도우미 `FakePromptSecurity`. `LlmSettingsTemplateSmokeTest` 단언 추가. 생성자가 늘어난 기존 테스트 4종(`AiChatGuardFlowTest`·`AiInsightKeyGuardTest`·`RagEnabledEndpointTest`·`SettingsSecretMaskRoleTest`)은 비활성 PS 를 넘긴다.
+- 가이드 원본 샘플 9종(사내 문서라 저장소 밖)은 `-Dps.guide.samples=<디렉터리>` 로 통과 확인.
+- 실측(스크래치): 실제 템플릿 + 실제 관리 컨트롤러·서비스 + 가짜 PS 를 헤드리스 Chrome 으로 — 연결 시험 log·modify·block·401(`Token Verification Error`)·시간 초과·monitor_only 경고, Protect 저장 후 상태 안내까지 화면 확인.
+- 고친 것: `setFixedLengthStreamingMode` 가 401 본문을 버려 reason 을 못 읽었다(함정 128). multipart 파트 머리는 `filePartHeader` 로 만든다(`DownloadFrontContractTest` 의 Content-Disposition 직접 조립 검사).
+
+**문서:** `docs/guide/LLM_RAG.md`('사내 Prompt Security 연동' 절 + 함정 124~128), `ARCHITECTURE.md`(패키지·컨트롤러), `TEST_INVENTORY.md`, `CLAUDE.md`(개요·함정 색인·규칙 줄·실행 JAR·테스트 건수).
+
+**사내망 반영 시 확인:** ① `apnortheast.prompt.security` 이름 해석(내부 DNS 또는 `/etc/hosts`) ② 개발 APP-ID 로 연결 시험 ③ 가이드 예시 문구(여권번호·전화번호·카드번호)로 Protect 모드 modify/block 화면 ④ 운영은 Detect 로 시작.
+
 ## [2026-12-21] 보안 조치 S5-006 · S5-007 · S5-008 — 설정 마스킹 · 대기 OTP seed 봉인 · 메모 브라우저 보관 (함정 123)
 
 **요청:** "S5-006, S5-007, S5-008를 개선 진행 하세요."

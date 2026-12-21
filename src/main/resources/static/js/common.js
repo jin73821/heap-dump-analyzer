@@ -222,8 +222,14 @@
     Common.noteOutputGuard = function (d) {
         try {
             var og = d && typeof d === 'object' ? d.outputGuard : null;
-            if (!og || !og.count) return false;
+            var ps = d && typeof d === 'object' ? d.promptSecurity : null;   // 사내 Prompt Security 가림(2026-12-21)
+            var psModified = !!(ps && (ps.promptModified || ps.responseModified));
+            if ((!og || !og.count) && !psModified) return false;
             if (window.LlmGuard && typeof window.LlmGuard.noteOutput === 'function') return window.LlmGuard.noteOutput(d);
+            if (!og || !og.count) {
+                Common.toast('보안 정책(Prompt Security)에 따라 AI 요청·응답의 일부를 가렸습니다.', 'success');
+                return true;
+            }
             Common.toast((og.message || ('개인정보로 보이는 ' + og.count + '건을 가렸습니다'))
                 + ' — AI 응답에서 개인정보로 보이는 값을 서버가 가렸습니다.', 'success');
             return true;

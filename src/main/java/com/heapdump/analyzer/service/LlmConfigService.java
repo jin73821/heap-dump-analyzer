@@ -3,6 +3,7 @@ package com.heapdump.analyzer.service;
 import tools.jackson.databind.ObjectMapper;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.service.llmguard.LlmGuardService;
+import com.heapdump.analyzer.service.promptsecurity.PromptSecurityService;
 import com.heapdump.analyzer.service.llmguard.MaskResult;
 import com.heapdump.analyzer.service.llmguard.StreamingMasker;
 import com.heapdump.analyzer.util.LlmGuardContext;
@@ -45,6 +46,11 @@ import java.util.Map;
  * analyze·chat 은 결과 문자열을 재귀로 가리고 {@code result.outputGuard} 를 넣는다. 스트림은 <b>게이트가 있는 두 곳
  * (base · Vision)에서만</b> {@link StreamingMasker} 로 감싼다. 첨부 오버로드의 위임 분기를 또 감싸면 마스커가 겹쳐
  * 홀드백이 256자가 되고 가짜 건수가 생기며 지시문이 두 번 붙는다.
+ *
+ * <p><b>사내 Prompt Security(PS, 2026-12-21)도 같은 지점</b>이다 — 게이트 → PS 프롬프트 검사 → 업스트림 → PS 응답 검사 →
+ * 자체 가림(PS 활성이면 no-op). 채팅 컨트롤러는 저장 전에 먼저 검사하고 {@link LlmGuardContext#markPromptScreened} 표지를
+ * 남기므로 게이트는 같은 문구를 다시 보내지 않는다. 스트림은 {@link #guardedStream} 이 PROTECT 면 응답을 모았다가 검사 뒤
+ * 한 번에 내보내고(원문이 화면에 새지 않게), DETECT 면 그대로 흘리고 끝난 뒤 비동기로 기록만 한다.
  *
  * <p>⚠ 게이트는 {@link SecurityContextHolder} 로 호출자를 식별한다. SSE 처럼 별도 스레드에서
  * 호출하는 경로는 스레드 spawn 시 {@code DelegatingSecurityContextRunnable} 로 감싸야 사용자별
@@ -91,6 +97,8 @@ public class LlmConfigService {
     private final LlmRateLimitService rateLimit;
     /** 출력 가림·지시문(보안 통제 — required=false 로 두지 않는다). */
     private final LlmGuardService guard;
+    /** 사내 Prompt Security — 비활성이면 모든 검사가 통과(null = 테스트용 3-인자 생성자). */
+    private final PromptSecurityService promptSecurity;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     // ── 런타임 설정 (12 개 필드) ─────────────────────────────────
@@ -115,9 +123,16 @@ public class LlmConfigService {
     public static final List<String> VISION_SUPPORTED_PROVIDERS = Arrays.asList("claude", "gpt");
 
     public LlmConfigService(HeapDumpConfig config, LlmRateLimitService rateLimit, LlmGuardService guard) {
+        this(config, rateLimit, guard, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public LlmConfigService(HeapDumpConfig config, LlmRateLimitService rateLimit, LlmGuardService guard,
+                            PromptSecurityService promptSecurity) {
         this.config = config;
         this.rateLimit = rateLimit;
         this.guard = guard;
+        this.promptSecurity = promptSecurity;
     }
 
     @PostConstruct
@@ -491,6 +506,18 @@ public class LlmConfigService {
                                java.util.function.Consumer<String> onChunk,
                                java.util.function.BiConsumer<String, Long> onDone,
                                java.util.function.BiConsumer<String, String> onError) {
+        guardedStream(call, systemPrompt, null, onChunk, onDone, onError);
+    }
+
+    /** @param psSignal 게이트에서 프롬프트를 가렸을 때의 PS 신호(없으면 null) — done 시점에 응답 신호와 합쳐 둔다. */
+    private void guardedStream(StreamCall call, String systemPrompt, Map<String, Object> psSignal,
+                               java.util.function.Consumer<String> onChunk,
+                               java.util.function.BiConsumer<String, Long> onDone,
+                               java.util.function.BiConsumer<String, String> onError) {
+        if (psActive()) {
+            psGuardedStream(call, systemPrompt, psSignal, onChunk, onDone, onError);
+            return;
+        }
         final String user = currentUser();
         final StreamingMasker masker = guard.newStreamMasker();
         java.util.function.Consumer<String> wChunk = chunk -> {
@@ -510,6 +537,136 @@ public class LlmConfigService {
             guard.recordOutput(user, masker.result());
         };
         call.run(guard.decorateSystemPrompt(systemPrompt), wChunk, wDone, wError);
+    }
+
+    // ── Prompt Security(사내 PS) ─────────────────────────────────
+
+    private boolean psActive() {
+        return promptSecurity != null && promptSecurity.isActive();
+    }
+
+    /**
+     * PS 활성 스트림. <b>PROTECT·응답 검사 ON</b> 이면 onChunk 를 모으기만 하고 내보내지 않다가, 업스트림 onDone 에서
+     * PS 응답 검사를 한 뒤 ① 통과·가림이면 결과 전문을 onChunk 로 한 번 내보내고 그 전문으로 onDone ② 차단이면
+     * onError(모은 원문은 버린다). 컨트롤러는 onChunk 조각을 이어 저장하므로(함정 82) 저장본도 검사 결과와 같다.
+     * <b>그 밖</b>(DETECT·응답 검사 OFF)은 그대로 흘리고 끝난 뒤 비동기 검사·기록만 한다.
+     * 버퍼 여부는 시작 시점 모드로 정한다 — 도중에 모드가 바뀌어도 이미 흘려보낸 응답을 사후에 바꾸지 않는다.
+     */
+    private void psGuardedStream(StreamCall call, String systemPrompt, Map<String, Object> psSignal,
+                                 java.util.function.Consumer<String> onChunk,
+                                 java.util.function.BiConsumer<String, Long> onDone,
+                                 java.util.function.BiConsumer<String, String> onError) {
+        final String user = currentUser();
+        final boolean buffer = promptSecurity.isProtect() && promptSecurity.isCheckResponse();
+        final boolean detect = !buffer && promptSecurity.isCheckResponse();
+        final StringBuilder buf = new StringBuilder();
+        java.util.function.Consumer<String> wChunk = chunk -> {
+            if (chunk == null || chunk.isEmpty()) return;
+            if (buffer) buf.append(chunk);
+            else onChunk.accept(chunk);
+        };
+        java.util.function.BiConsumer<String, Long> wDone = (rawFullText, latencyMs) -> {
+            Map<String, Object> signal = psSignal != null ? new LinkedHashMap<>(psSignal) : null;
+            String out;
+            if (buffer) {
+                String full = buf.toString();
+                PromptSecurityService.Decision d = promptSecurity.screenResponse(user, full);
+                if (d.denied()) {
+                    onError.accept(d.code, d.message);
+                    return;
+                }
+                out = d.modified() ? d.text : full;
+                if (d.modified()) {
+                    if (signal == null) signal = new LinkedHashMap<>();
+                    signal.put("responseModified", true);
+                }
+                if (!out.isEmpty()) onChunk.accept(out);
+            } else {
+                out = rawFullText != null ? rawFullText : "";
+                if (detect) promptSecurity.detectResponse(user, out);
+            }
+            LlmGuardContext.setLastOutputGuard(null);
+            LlmGuardContext.setLastPromptSecurity(signal);
+            onDone.accept(out, latencyMs);
+        };
+        call.run(guard.decorateSystemPrompt(systemPrompt), wChunk, wDone, onError);
+    }
+
+    /** 게이트의 메시지 목록 프롬프트 검사 결과. */
+    private static final class PsGate {
+        final List<Map<String, String>> messages;
+        final PromptSecurityService.Decision deny;
+        final Map<String, Object> signal;
+        PsGate(List<Map<String, String>> messages, PromptSecurityService.Decision deny, Map<String, Object> signal) {
+            this.messages = messages;
+            this.deny = deny;
+            this.signal = signal;
+        }
+    }
+
+    /**
+     * 채팅 메시지의 마지막 user 문구를 PS 로 검사(이미 검사한 문구면 건너뜀). 가렸으면 사본에 반영한다.
+     * @param screened 호출자가 이미 확인한 "검사함" 여부(첨부를 본문에 접기 전 원문 기준)
+     */
+    private PsGate psGateMessages(List<Map<String, String>> messages, boolean screened) {
+        if (!psActive()) return new PsGate(messages, null, null);
+        int idx = LlmGuardService.lastUserIndex(messages);
+        if (idx < 0 || messages.get(idx) == null) return new PsGate(messages, null, null);
+        String content = messages.get(idx).get("content");
+        boolean already = screened || LlmGuardContext.isPromptScreened(content);
+        PromptSecurityService.Decision d = promptSecurity.gatePrompt(currentUser(), content, already);
+        if (d.denied()) return new PsGate(null, d, null);
+        if (!d.modified()) return new PsGate(messages, null, null);
+        List<Map<String, String>> copy = new ArrayList<>(messages);
+        Map<String, String> m = new LinkedHashMap<>(messages.get(idx));
+        m.put("content", d.text);
+        copy.set(idx, m);
+        Map<String, Object> signal = new LinkedHashMap<>();
+        signal.put("promptModified", true);
+        signal.put("prompt", d.text);
+        return new PsGate(copy, null, signal);
+    }
+
+    private static Map<String, Object> psDenyResult(PromptSecurityService.Decision d) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", false);
+        result.put("errorCode", d.code);
+        result.put("error", d.message);
+        return result;
+    }
+
+    /**
+     * 원샷 결과의 {@code key}(analyze=data 맵, chat=text 문자열)를 PS 응답 검사에 건다. 차단이면 결과를 실패로 바꾸고,
+     * 가렸으면 가린 값으로 바꾼 뒤 {@code promptSecurity.responseModified} 를 넣는다. 자체 가림({@link #guardOutput})보다 앞.
+     */
+    private void psScreenResult(Map<String, Object> result, String key, Map<String, Object> promptSignal) {
+        if (result == null) return;
+        if (!Boolean.TRUE.equals(result.get("success"))) return;
+        Map<String, Object> signal = promptSignal != null ? new LinkedHashMap<>(promptSignal) : null;
+        if (psActive()) {
+            Object v = result.get(key);
+            PromptSecurityService.Decision d = v instanceof String
+                    ? promptSecurity.screenResponse(currentUser(), (String) v)
+                    : promptSecurity.screenResponseJson(currentUser(), v);
+            if (d.denied()) {
+                result.clear();
+                result.putAll(psDenyResult(d));
+                return;
+            }
+            if (d.modified()) {
+                result.put(key, v instanceof String ? d.text : d.parsed);
+                if (signal == null) signal = new LinkedHashMap<>();
+                signal.put("responseModified", true);
+            }
+        }
+        if (signal != null) result.put("promptSecurity", signal);
+    }
+
+    /** 분석 프롬프트를 업스트림이 실제로 받는 길이로 자른다(PS 도 같은 문구를 본다). */
+    private String truncateAnalysisPrompt(String prompt) {
+        int maxChars = llmMaxInputTokens * 4;
+        if (prompt == null || maxChars <= 0 || prompt.length() <= maxChars) return prompt;
+        return prompt.substring(0, maxChars) + "\n...(truncated)";
     }
 
     /**
@@ -706,7 +863,20 @@ public class LlmConfigService {
         try {
             String systemPrompt = guard.decorateSystemPrompt(
                     systemPromptOverride != null ? systemPromptOverride : DEFAULT_ANALYSIS_SYSTEM_PROMPT);
+            Map<String, Object> promptSignal = null;
+            if (psActive() && prompt != null) {
+                // 업스트림이 받는 길이로 잘라서 본다 — PS 가 보지 않은 꼬리가 LLM 으로 가지 않게
+                String effective = truncateAnalysisPrompt(prompt);
+                PromptSecurityService.Decision d = promptSecurity.screenPrompt(currentUser(), effective);
+                if (d.denied()) return psDenyResult(d);
+                if (d.modified()) {
+                    prompt = d.text;
+                    promptSignal = new LinkedHashMap<>();
+                    promptSignal.put("promptModified", true);
+                }
+            }
             Map<String, Object> result = doCallLlmAnalysis(prompt, systemPrompt);
+            psScreenResult(result, "data", promptSignal);
             guardOutput(result, "data");
             return result;
         } finally {
@@ -752,7 +922,7 @@ public class LlmConfigService {
             int maxChars = llmMaxInputTokens * 4;
             boolean truncated = prompt.length() > maxChars;
             if (truncated) {
-                prompt = prompt.substring(0, maxChars) + "\n...(truncated)";
+                prompt = truncateAnalysisPrompt(prompt);
                 logger.warn("[AI-Insight][STEP 2/4] 프롬프트가 maxInputTokens({}) 초과 — 잘림 처리", llmMaxInputTokens);
             }
             boolean isReasoningModel = llmModel != null && (
@@ -909,7 +1079,10 @@ public class LlmConfigService {
         LlmRateLimitService.Lease lease = acquireGate("chat");
         if (!lease.allowed()) return rateLimitResult(lease);
         try {
-            Map<String, Object> result = doCallLlmChat(messages, guard.decorateSystemPrompt(systemPrompt));
+            PsGate g = psGateMessages(messages, false);
+            if (g.deny != null) return psDenyResult(g.deny);
+            Map<String, Object> result = doCallLlmChat(g.messages, guard.decorateSystemPrompt(systemPrompt));
+            psScreenResult(result, "text", g.signal);
             guardOutput(result, "text");
             return result;
         } finally {
@@ -1101,11 +1274,26 @@ public class LlmConfigService {
                                    java.util.function.Consumer<String> onChunk,
                                    java.util.function.BiConsumer<String, Long> onDone,
                                    java.util.function.BiConsumer<String, String> onError) {
+        chatStreamGated(messages, systemPrompt, false, null, onChunk, onDone, onError);
+    }
+
+    /**
+     * 스트림 게이트 본체. @param screened 첨부 오버로드가 접기 전 원문으로 이미 PS 검사를 마쳤는가
+     * (접은 본문은 해시가 달라 표지로 알아볼 수 없다 — 이중 검사 방지).
+     */
+    private void chatStreamGated(List<Map<String, String>> messages, String systemPrompt,
+                                 boolean screened, Map<String, Object> psSignal,
+                                 java.util.function.Consumer<String> onChunk,
+                                 java.util.function.BiConsumer<String, Long> onDone,
+                                 java.util.function.BiConsumer<String, String> onError) {
         LlmRateLimitService.Lease lease = acquireGate("chat-stream");
         if (!lease.allowed()) { onError.accept(lease.code(), lease.message()); return; }
         try {
-            guardedStream((sp, c, d, e) -> doCallLlmChatStream(messages, sp, c, d, e),
-                    systemPrompt, onChunk, onDone, onError);
+            PsGate g = psGateMessages(messages, screened);
+            if (g.deny != null) { onError.accept(g.deny.code, g.deny.message); return; }
+            final List<Map<String, String>> msgs = g.messages;
+            guardedStream((sp, c, d, e) -> doCallLlmChatStream(msgs, sp, c, d, e),
+                    systemPrompt, g.signal != null ? g.signal : psSignal, onChunk, onDone, onError);
         } finally {
             lease.close();
         }
@@ -1298,6 +1486,22 @@ public class LlmConfigService {
             return;
         }
 
+        // Prompt Security — 첨부를 본문에 접기 "전" 원문으로 판단한다. 컨트롤러가 이미 검사했으면(표지) 건너뛰고,
+        // 아니면 여기서 첨부 파일 + 마지막 user 문구를 검사한다. 아래 위임 분기에는 screened 를 넘겨 다시 보지 않게 한다.
+        boolean psScreened = false;
+        Map<String, Object> psSignal = null;
+        if (psActive()) {
+            int li = LlmGuardService.lastUserIndex(messages);
+            String last = li >= 0 && messages.get(li) != null ? messages.get(li).get("content") : null;
+            if (!LlmGuardContext.isPromptScreened(last)) {
+                PromptSecurityService.ChatScreen cs = promptSecurity.screenChatInput(currentUser(), messages, attachments);
+                if (!cs.allowed) { onError.accept(cs.code, cs.message); return; }
+                messages = cs.messages;
+                psSignal = cs.signal();
+            }
+            psScreened = true;
+        }
+
         // 텍스트/로그 첨부는 Vision API 로 보낼 수 없으므로 디코드해 마지막 user 메시지 본문에 접어 넣고,
         // 이미지 첨부만 provider 별 Vision 경로로 전송한다. (텍스트 전용이면 Vision 불필요 → 모든 provider 지원)
         List<Map<String, Object>> imageAtts = new ArrayList<>();
@@ -1322,7 +1526,7 @@ public class LlmConfigService {
             // 텍스트/로그 전용 — 본문 주입 후 일반 스트리밍 경로 위임 (Vision 미지원 provider 도 동작)
             logger.info("[AI-Chat-Stream] 텍스트 첨부 {}개 본문 주입 — provider={}, 이미지 없음",
                 attachments.size(), llmProvider);
-            callLlmChatStream(messages, systemPrompt, onChunk, onDone, onError);
+            chatStreamGated(messages, systemPrompt, psScreened, psSignal, onChunk, onDone, onError);
             return;
         }
         // 이미지 Vision 경로 — 여기서부터 실제 업스트림 호출이므로 게이트를 건다.
@@ -1332,7 +1536,7 @@ public class LlmConfigService {
         try {
             final List<Map<String, String>> visionMessages = messages;
             guardedStream((sp, c, d, e) -> doVisionChatStream(visionMessages, sp, imageAtts, c, d, e),
-                    systemPrompt, onChunk, onDone, onError);
+                    systemPrompt, psSignal, onChunk, onDone, onError);
         } finally {
             lease.close();
         }

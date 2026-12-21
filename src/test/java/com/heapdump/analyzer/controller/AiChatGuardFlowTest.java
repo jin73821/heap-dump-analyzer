@@ -87,7 +87,7 @@ class AiChatGuardFlowTest {
 
         AiChatController controller = new AiChatController(sessionRepo, messageRepo,
                 Mockito.mock(AnalysisHistoryRepository.class), Mockito.mock(HeapDumpAnalyzerService.class),
-                llmConfig, config, ragService, guard);
+                llmConfig, config, ragService, guard, new com.heapdump.analyzer.service.promptsecurity.PromptSecurityService(new com.heapdump.analyzer.config.HeapDumpConfig(), null));
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 

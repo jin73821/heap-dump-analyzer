@@ -72,7 +72,8 @@ class SettingsSecretMaskRoleTest {
                 Mockito.mock(AiInsightManager.class), Mockito.mock(HeapDumpConfig.class),
                 Mockito.mock(RagService.class), Mockito.mock(EmbeddingService.class),
                 Mockito.mock(ChromaSearchService.class), Mockito.mock(RagKnowledgeExportService.class),
-                Mockito.mock(com.heapdump.analyzer.service.llmguard.LlmGuardService.class));
+                Mockito.mock(com.heapdump.analyzer.service.llmguard.LlmGuardService.class),
+                new com.heapdump.analyzer.service.promptsecurity.PromptSecurityService(new com.heapdump.analyzer.config.HeapDumpConfig(), null));
 
         systemController = new HeapSystemApiController(
                 analyzer, llmConfig, Mockito.mock(LlmRateLimitService.class), Mockito.mock(HeapDumpConfig.class),

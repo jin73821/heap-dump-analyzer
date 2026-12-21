@@ -30,6 +30,18 @@ public class LlmGuardLog {
     public static final String ACT_BLOCKED = "BLOCKED";
     public static final String ACT_MASKED = "MASKED";
 
+    // ── Prompt Security(사내 PS 연동, 2026-12-21) — 원문 없이 정책 이름·추적 ID 만 남긴다 ──
+    /** PROTECT 모드에서 PS 가 block — 전달하지 않았다. */
+    public static final String ACT_PS_BLOCKED = "PS_BLOCKED";
+    /** PROTECT 모드에서 PS 가 modify — 가린 텍스트로 바꿔 전달했다. */
+    public static final String ACT_PS_MODIFIED = "PS_MODIFIED";
+    /** DETECT 모드(또는 log + 위반 정책 있음) — 탐지만 하고 원문을 전달했다. */
+    public static final String ACT_PS_DETECTED = "PS_DETECTED";
+    /** PS 호출·응답 해석 실패 — 장애 정책(허용/차단)에 따랐다. */
+    public static final String ACT_PS_ERROR = "PS_ERROR";
+    /** PS 기록의 category 값. */
+    public static final String CATEGORY_PS = "PS";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

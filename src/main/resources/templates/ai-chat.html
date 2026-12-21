@@ -329,7 +329,7 @@
 </div>
 
 <!-- 민감정보 확인 창·출력 가림 배지 (window.LlmGuard) -->
-<script src="/js/llm-guard.js?v=2026-12-08"></script>
+<script src="/js/llm-guard.js?v=2026-12-21"></script>
 <script>
 var _sessions = [];
 /* 첫 목록 응답을 받았는가 — 받기 전엔 renderSessionList 가 자리표시 스피너를 덮지 않는다
@@ -953,6 +953,7 @@ function _send(text, currentAttachments, ack) {
     var userWrapper = appendMsg('user', text, now, currentAttachments);
     var pendingGuard = null;   // 입력 점검 거부(SENSITIVE_INPUT_*) — finish() 뒤에 확인 창
     var outputGuard = null;    // done 의 출력 가림 결과 — 말풍선 아래 배지
+    var psSignal = null;       // done 의 사내 Prompt Security 신호 — 가린 질문으로 이력 교체 + 배지
 
     _sending = true;
     document.getElementById('chatSendBtn').disabled = true;
@@ -1022,6 +1023,14 @@ function _send(text, currentAttachments, ack) {
                                 }
                             } else if (currentEvent === 'done') {
                                 if (d.outputGuard) outputGuard = d.outputGuard;
+                                if (d.promptSecurity) {
+                                    psSignal = d.promptSecurity;
+                                    // 서버가 가린 질문으로 지역 이력·말풍선을 바꾼다 — 다음 턴에 원문이 다시 가지 않게(DB 에도 가린 문구가 저장됐다)
+                                    if (window.LlmGuard && LlmGuard.applyPsPrompt(_messages, psSignal)) {
+                                        var ub = userWrapper.querySelector('.chat-msg-user');
+                                        if (ub && ub.firstChild && ub.firstChild.nodeType === 3) ub.firstChild.nodeValue = psSignal.prompt;
+                                    }
+                                }
                             } else if (currentEvent === 'error' && window.LlmGuard && LlmGuard.isGuardCode(d.errorCode)) {
                                 // 민감정보 입력 점검 거부 — 아래 일반 오류 분기보다 앞에서 처리한다.
                                 // user 턴 pop 은 여기서 한 번만(finish 는 pop 하지 않는다), 오류 말풍선은 그리지 않는다.
@@ -1068,6 +1077,7 @@ function _send(text, currentAttachments, ack) {
                 timeDiv.textContent = extractTime(new Date().toISOString());
                 bubbleWrapper.appendChild(timeDiv);
                 if (outputGuard && window.LlmGuard) LlmGuard.attachBadge(bubbleWrapper, outputGuard);
+                if (psSignal && window.LlmGuard) LlmGuard.attachPsBadge(bubbleWrapper, psSignal);
             } else if (bubbleWrapper.parentNode) {
                 bubbleWrapper.parentNode.removeChild(bubbleWrapper);
             }

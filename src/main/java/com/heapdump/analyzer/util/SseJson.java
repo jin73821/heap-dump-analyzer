@@ -55,11 +55,31 @@ public final class SseJson {
      * saved·outputGuard 는 null 이면 뺀다(갱신하지 않은 클라이언트는 latencyMs 만 본다).
      */
     public static String done(long latencyMs, Boolean saved, Map<String, Object> outputGuard) {
+        return done(latencyMs, saved, outputGuard, null);
+    }
+
+    /**
+     * Prompt Security 신호를 함께 싣는 {@code done} (2026-12-21) —
+     * {@code promptSecurity:{promptModified, prompt, responseModified}}. 화면은 promptModified 면 지역 이력의 마지막
+     * user 문구를 가린 문구로 바꿔 다음 턴에 원문이 다시 가지 않게 한다. null 이면 뺀다.
+     */
+    public static String done(long latencyMs, Boolean saved, Map<String, Object> outputGuard,
+                              Map<String, Object> promptSecurity) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("latencyMs", latencyMs);
         if (saved != null) m.put("saved", saved);
         if (outputGuard != null) m.put("outputGuard", outputGuard);
+        if (promptSecurity != null && !promptSecurity.isEmpty()) m.put("promptSecurity", promptSecurity);
         return MAPPER.writeValueAsString(m);
+    }
+
+    /** 화면 신호 두 개(컨트롤러 입력 검사 · 스트림 응답 검사)를 합친다. 둘 다 없으면 null. */
+    public static Map<String, Object> mergeSignals(Map<String, Object> a, Map<String, Object> b) {
+        if (a == null || a.isEmpty()) return b == null || b.isEmpty() ? null : b;
+        if (b == null || b.isEmpty()) return a;
+        Map<String, Object> m = new LinkedHashMap<>(a);
+        m.putAll(b);
+        return m;
     }
 
     /** 입력 점검 거부 페이로드 — {@code {"errorCode","error","guard":{…}}}. */

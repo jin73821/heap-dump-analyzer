@@ -16,6 +16,7 @@ import com.heapdump.analyzer.service.llmguard.MaskResult;
 import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.FilenameValidator;
 import com.heapdump.analyzer.util.LlmGuardContext;
+import com.heapdump.analyzer.service.promptsecurity.PromptSecurityService;
 import com.heapdump.analyzer.util.SseJson;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,6 +74,8 @@ public class HeapAiApiController {
     private final RagKnowledgeExportService knowledgeExport;
     /** 입력 점검·우회 저장 경로 재가림 (LLM Guard). */
     private final LlmGuardService guard;
+    /** 사내 Prompt Security — 저장 전 입력 검사·우회 저장 경로 검사. 비활성이면 모두 통과. */
+    private final PromptSecurityService promptSecurity;
 
     public HeapAiApiController(HeapDumpAnalyzerService analyzerService,
                                LlmConfigService llmConfig,
@@ -84,7 +87,8 @@ public class HeapAiApiController {
                                EmbeddingService embeddingService,
                                ChromaSearchService chromaSearchService,
                                RagKnowledgeExportService knowledgeExport,
-                               LlmGuardService guard) {
+                               LlmGuardService guard,
+                               PromptSecurityService promptSecurity) {
         this.analyzerService = analyzerService;
         this.llmConfig = llmConfig;
         this.rateLimitService = rateLimitService;
@@ -96,6 +100,7 @@ public class HeapAiApiController {
         this.chromaSearchService = chromaSearchService;
         this.knowledgeExport = knowledgeExport;
         this.guard = guard;
+        this.promptSecurity = promptSecurity;
     }
 
     /** 힙 AI 프롬프트용 스레드 요약 — 실패해도 빈 문자열(힙 AI 분석을 막지 않는다). */
@@ -341,6 +346,21 @@ public class HeapAiApiController {
             insightData.remove("latencyMs");
         }
         // ⚠ 우회 저장 경로 — retryPayload 는 클라이언트가 돌려보내는 값이라 다시 가린다(이미 가린 값은 건수 0).
+        //   사내 Prompt Security(활성 시)도 같은 자리에서 응답으로 다시 본다(함정 89).
+        PromptSecurityService.Decision ps = promptSecurity.screenResponseJson(AuthUtil.who(authentication), insightData);
+        if (ps.denied()) {
+            logger.warn("[AI-Insight][SAVE-RETRY] Prompt Security 거부 — file='{}', code={}, by={}",
+                    AuthUtil.logSafe(filename), ps.code, who(authentication));
+            resp.put("success", false);
+            resp.put("errorCode", ps.code);
+            resp.put("error", ps.message);
+            return ResponseEntity.badRequest().body(resp);
+        }
+        if (ps.modified() && ps.parsed instanceof Map) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> cleaned = (Map<String, Object>) ps.parsed;
+            insightData = new LinkedHashMap<>(cleaned);
+        }
         MaskResult remasked = guard.maskInPlace(insightData);
         if (!remasked.isEmpty()) guard.recordOutput(AuthUtil.who(authentication), remasked);
 
@@ -620,6 +640,18 @@ public class HeapAiApiController {
         InputVerdict verdict = guard.checkInput(AuthUtil.who(authentication), messages, null, sensitiveAck);
         if (!verdict.passes()) return ResponseEntity.ok(verdict.toJsonError());
 
+        // 사내 Prompt Security — RAG·게이트보다 앞. 거부도 비-레이트리밋 코드라 200.
+        PromptSecurityService.ChatScreen psScreen =
+                promptSecurity.screenChatInput(AuthUtil.who(authentication), messages, null);
+        if (!psScreen.allowed) {
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("success", false);
+            err.put("errorCode", psScreen.code);
+            err.put("error", psScreen.message);
+            return ResponseEntity.ok(err);
+        }
+        messages = psScreen.messages;
+
         logger.info("[AI-Chat][REQ] 채팅 요청 — file='{}', messageCount={}, contextLen={}, by={}",
             AuthUtil.logSafe(filename), messages.size(), context.length(), who(authentication));
 
@@ -640,6 +672,10 @@ public class HeapAiApiController {
         }
 
         Map<String, Object> result = llmConfig.callLlmChat(messages, systemPrompt);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> psSignal = SseJson.mergeSignals(psScreen.signal(),
+                result.get("promptSecurity") instanceof Map ? (Map<String, Object>) result.get("promptSecurity") : null);
+        if (psSignal != null && Boolean.TRUE.equals(result.get("success"))) result.put("promptSecurity", psSignal);
 
         if (Boolean.TRUE.equals(result.get("success"))) {
             logger.info("[AI-Chat][RESULT] 응답 완료 — model={}, latency={}ms",
@@ -675,6 +711,16 @@ public class HeapAiApiController {
             return emitter;
         }
 
+        // 사내 Prompt Security — RAG·게이트보다 앞. 통과하면 같은 요청의 게이트가 다시 보지 않도록 표지가 남는다.
+        PromptSecurityService.ChatScreen psScreen =
+                promptSecurity.screenChatInput(AuthUtil.who(authentication), messages, null);
+        if (!psScreen.allowed) {
+            SseJson.sendError(emitter, psScreen.code, psScreen.message);
+            return emitter;
+        }
+        messages = psScreen.messages;
+        final Map<String, Object> psInputSignal = psScreen.signal();
+
         logger.info("[AI-Chat-Stream][REQ] 스트리밍 채팅 요청 — file='{}', messageCount={}, by={}",
             AuthUtil.logSafe(filename), messages.size(), who(authentication));
 
@@ -697,6 +743,7 @@ public class HeapAiApiController {
         final String finalSystemPrompt = systemPrompt;
         final String model = llmConfig.getLlmModel();
         final LlmGuardContext.Snapshot guardCtx = LlmGuardContext.capture();
+        final List<Map<String, String>> llmMessages = messages;
 
         // ⚠ DelegatingSecurityContextRunnable 필수 — 호출량 게이트가 SecurityContextHolder 로
         //   사용자를 식별하는데, 맨 Runnable 로 스레드를 띄우면 컨텍스트가 전파되지 않아
@@ -707,7 +754,7 @@ public class HeapAiApiController {
                 emitter.send(SseEmitter.event().name("start")
                     .data("{\"model\":\"" + (model != null ? model : "") + "\"}"));
 
-                llmConfig.callLlmChatStream(messages, finalSystemPrompt,
+                llmConfig.callLlmChatStream(llmMessages, finalSystemPrompt,
                     chunk -> {
                         try {
                             emitter.send(SseEmitter.event().name("chunk").data(SseJson.chunk(chunk)));
@@ -718,7 +765,8 @@ public class HeapAiApiController {
                     (fullText, latencyMs) -> {
                         try {
                             emitter.send(SseEmitter.event().name("done")
-                                .data(SseJson.done(latencyMs, null, LlmGuardContext.takeLastOutputGuard())));
+                                .data(SseJson.done(latencyMs, null, LlmGuardContext.takeLastOutputGuard(),
+                                        SseJson.mergeSignals(psInputSignal, LlmGuardContext.takeLastPromptSecurity()))));
                             emitter.complete();
                         } catch (Exception e) {
                             logger.debug("[AI-Chat SSE] done 전송 실패(클라이언트 disconnect 추정): {}", e.toString());

@@ -74,7 +74,7 @@ class AiInsightKeyGuardTest {
                 Mockito.mock(EmbeddingService.class),
                 Mockito.mock(ChromaSearchService.class),
                 Mockito.mock(RagKnowledgeExportService.class),
-                guard);
+                guard, new com.heapdump.analyzer.service.promptsecurity.PromptSecurityService(new com.heapdump.analyzer.config.HeapDumpConfig(), null));
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

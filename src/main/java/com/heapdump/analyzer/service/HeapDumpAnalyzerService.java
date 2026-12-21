@@ -87,6 +87,8 @@ public class HeapDumpAnalyzerService {
     private final ConcurrentLoginConfigService concurrentLoginConfig;
     /** AI 입·출력 민감정보 탐지 토글 3종 — 영속화만 여기서 트리거(함정 40). */
     private final com.heapdump.analyzer.service.llmguard.LlmGuardService llmGuard;
+    /** 사내 Prompt Security 연동 설정(2026-12-21) — 함정 40 의 3-hook 대상. */
+    private final com.heapdump.analyzer.service.promptsecurity.PromptSecurityService promptSecurity;
     private final RemoteDumpService remoteDumpService;
     private final AiInsightManager aiInsight;
 
@@ -206,6 +208,7 @@ public class HeapDumpAnalyzerService {
                                    ClientIpConfigService clientIpConfig,
                                    ConcurrentLoginConfigService concurrentLoginConfig,
                                    com.heapdump.analyzer.service.llmguard.LlmGuardService llmGuard,
+                                   com.heapdump.analyzer.service.promptsecurity.PromptSecurityService promptSecurity,
                                    RemoteDumpService remoteDumpService,
                                    AiInsightManager aiInsight,
                                    MultipartProperties multipartProperties) {
@@ -230,6 +233,7 @@ public class HeapDumpAnalyzerService {
         this.clientIpConfig = clientIpConfig;
         this.concurrentLoginConfig = concurrentLoginConfig;
         this.llmGuard = llmGuard;
+        this.promptSecurity = promptSecurity;
         this.remoteDumpService = remoteDumpService;
         this.aiInsight = aiInsight;
         this.keepUnreachableObjects = config.isKeepUnreachableObjects();
@@ -1938,6 +1942,7 @@ public class HeapDumpAnalyzerService {
         applyStep(failed, "clientIp",       () -> clientIpConfig.applyFromSettings(saved));
         applyStep(failed, "concurrentLogin",() -> concurrentLoginConfig.applyFromSettings(saved));
         applyStep(failed, "llmGuard",       () -> llmGuard.applyFromSettings(saved));
+        applyStep(failed, "promptSecurity", () -> promptSecurity.applyFromSettings(saved));
         applyStep(failed, "remote",         () -> remoteDumpService.applyFromSettings(saved));
 
         if (ragConfig.isRagEnabled()) {
@@ -1958,8 +1963,8 @@ public class HeapDumpAnalyzerService {
         if (failed.isEmpty()) {
             // 레거시 평문 LLM API 키는 여기서 1회 ENC(...) 로 봉인한다.
             // persistSettings() 가 syncApplicationProperties() 까지 수행하므로 중복 호출하지 않는다.
-            if (llmConfig.isLlmApiKeyUnsealed()) {
-                logger.warn("[Settings] 평문 LLM API 키 감지 — settings.json/application.properties 재봉인 수행");
+            if (llmConfig.isLlmApiKeyUnsealed() || promptSecurity.isAppIdUnsealed()) {
+                logger.warn("[Settings] 평문 시크릿(LLM API 키 / Prompt Security APP-ID) 감지 — settings.json/application.properties 재봉인 수행");
                 persistSettings();
             } else if (com.heapdump.analyzer.util.AesEncryptor.previousKeyDecryptCount() > 0) {
                 // 이전 키(내장 기본 키 등)로 풀린 시크릿이 있다 — SecretValue.forStorage 가 현재 키로 다시 봉인한다(보안 조치 H6)
@@ -2152,6 +2157,7 @@ public class HeapDumpAnalyzerService {
             clientIpConfig.collectSettings(settings);
             concurrentLoginConfig.collectSettings(settings);
             llmGuard.collectSettings(settings);
+            promptSecurity.collectSettings(settings);
             remoteDumpService.collectSettings(settings);
             objectMapper.writerWithDefaultPrettyPrinter().writeValue(file, settings);
             persisted = true;
@@ -2203,6 +2209,7 @@ public class HeapDumpAnalyzerService {
             clientIpConfig.collectApplicationProperties(updates);
             concurrentLoginConfig.collectApplicationProperties(updates);
             llmGuard.collectApplicationProperties(updates);
+            promptSecurity.collectApplicationProperties(updates);
             remoteDumpService.collectApplicationProperties(updates);
             // 값은 properties 형식으로 이스케이프한다 — 줄바꿈이 든 관리자 설정값이 새 속성 줄을 만들지 못하게(보안 조치 S1-009)
             List<String> newLines = com.heapdump.analyzer.util.PropertiesLines.replaceValues(lines, updates);
@@ -2313,6 +2320,17 @@ public class HeapDumpAnalyzerService {
      */
     public boolean setLlmGuardSettings(boolean inputCheck, boolean outputMask, boolean outputInstruction) {
         llmGuard.setSettings(inputCheck, outputMask, outputInstruction);
+        return persistSettings();
+    }
+
+    /**
+     * 사내 Prompt Security 연동 설정 — 검증·적용은 PromptSecurityService, 영속화는 여기(함정 40).
+     * @return settings.json 기록 성공 여부
+     * @throws IllegalArgumentException 검증 실패(적용하지 않는다)
+     */
+    public boolean setPromptSecuritySettings(
+            com.heapdump.analyzer.service.promptsecurity.PromptSecurityService.Settings s) {
+        promptSecurity.apply(s);
         return persistSettings();
     }
 

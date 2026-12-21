@@ -4746,6 +4746,7 @@ function doStreamRequest(typing, attachments, ackToken, turn) {
     var fullText = '';
     var pendingGuard = null;    // 입력 점검 거부(SENSITIVE_INPUT_*) — finishStream 뒤에 확인 창을 띄운다
     var outputGuard = null;     // done 의 출력 가림 결과 — 말풍선 아래 배지
+    var psSignal = null;        // done 의 사내 Prompt Security 신호 — 가린 질문으로 이력 교체 + 배지
     var streamUrl = _aiChatSessionId
         ? '/api/ai-chat/sessions/' + _aiChatSessionId + '/stream'
         : '/api/llm/chat/stream';
@@ -4823,6 +4824,14 @@ function doStreamRequest(typing, attachments, ackToken, turn) {
                 } else if (event === 'done') {
                     // 완료 처리는 finishStream에서
                     if (parsed.outputGuard) outputGuard = parsed.outputGuard;
+                    if (parsed.promptSecurity) {
+                        psSignal = parsed.promptSecurity;
+                        // 서버가 가린 질문으로 지역 이력·말풍선을 바꾼다 — 다음 턴에 원문이 다시 가지 않게
+                        if (window.LlmGuard && LlmGuard.applyPsPrompt(_aiChatMessages, psSignal) && turn && turn.wrapper) {
+                            var ub = turn.wrapper.querySelector('.ai-chat-msg-user');
+                            if (ub && ub.firstChild && ub.firstChild.nodeType === 3) ub.firstChild.nodeValue = psSignal.prompt;
+                        }
+                    }
                 } else if (event === 'error') {
                     // 민감정보 입력 점검 거부 — 맨 앞에서 기록만 하고 빠진다. 아래의 pop·오류 출력은 하지 않는다:
                     // 말풍선 제거와 user 턴 pop 은 finishStream 이 한 번만 한다(두 번 pop 하면 직전 assistant 턴이 지워진다).
@@ -4857,6 +4866,7 @@ function doStreamRequest(typing, attachments, ackToken, turn) {
                 // 최종 마크다운 렌더링 (커서 제거)
                 streamBubble.innerHTML = renderChatMarkdown(fullText);
                 if (outputGuard && window.LlmGuard) LlmGuard.attachBadge(streamBubble.parentNode, outputGuard);
+                if (psSignal && window.LlmGuard) LlmGuard.attachPsBadge(streamBubble.parentNode, psSignal);
                 var fc = getChatContainer();
                 if (fc) fc.scrollTop = fc.scrollHeight;
                 _aiChatMessages.push({ role: 'assistant', content: fullText });

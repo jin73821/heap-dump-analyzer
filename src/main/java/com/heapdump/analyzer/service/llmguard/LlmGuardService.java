@@ -4,10 +4,12 @@ import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.entity.LlmGuardLog;
 import com.heapdump.analyzer.model.entity.LlmGuardRule;
 import com.heapdump.analyzer.repository.LlmGuardRuleRepository;
+import com.heapdump.analyzer.service.promptsecurity.PromptSecurityService;
 import com.heapdump.analyzer.util.LlmGuardContext;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -31,6 +33,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p><b>출력</b>: {@code LlmConfigService} 의 게이트 지점이 {@link #maskText}/{@link #maskInPlace}/{@link #newStreamMasker}
  * 로 가리고 {@link #recordOutput} 으로 기록한다. 컨트롤러는 출력 가림을 직접 하지 않는다(이중 마스킹 방지).
  *
+ * <p><b>Prompt Security 대체</b>(2026-12-21, 사용자 결정) — 사내 PS 연동이 활성({@link PromptSecurityService#isActive()})이면
+ * 입력 점검·출력 가림(읽기 시점 가림 포함)을 건너뛴다. 토글 값은 그대로 두므로 PS 를 끄면 즉시 되돌아온다.
+ * 출력 금지 지시문({@link #decorateSystemPrompt})과 관리자 규칙 시험({@link #preview})은 대체 대상이 아니다.
+ *
  * <p>⚠ 원문은 어디에도 저장하지 않는다 — 기록에는 가린 발췌만 들어간다.
  * <p>⚠ 보안 통제라 의존성을 {@code required=false} 로 두지 않는다. 규칙을 DB 에서 못 읽으면 내장 기본 규칙으로 동작한다.
  */
@@ -53,6 +59,8 @@ public class LlmGuardService {
     private final HeapDumpConfig config;
     private final LlmGuardRuleRepository ruleRepo;
     private final LlmGuardLogService logService;
+    /** 활성이면 자체 입력 점검·출력 가림을 건너뛴다(null = 대체 없음 — 단위 테스트). */
+    private final PromptSecurityService promptSecurity;
 
     // ── 런타임 설정 (함정 40 — 5곳 동기화: HeapDumpConfig @Value · init · 3-hook) ──
     private volatile boolean inputCheckEnabled = true;
@@ -64,9 +72,16 @@ public class LlmGuardService {
     private final AckToken ack = new AckToken();
 
     public LlmGuardService(HeapDumpConfig config, LlmGuardRuleRepository ruleRepo, LlmGuardLogService logService) {
+        this(config, ruleRepo, logService, null);
+    }
+
+    @Autowired
+    public LlmGuardService(HeapDumpConfig config, LlmGuardRuleRepository ruleRepo, LlmGuardLogService logService,
+                           PromptSecurityService promptSecurity) {
         this.config = config;
         this.ruleRepo = ruleRepo;
         this.logService = logService;
+        this.promptSecurity = promptSecurity;
     }
 
     @PostConstruct
@@ -116,6 +131,17 @@ public class LlmGuardService {
     public boolean isOutputMaskEnabled()        { return outputMaskEnabled; }
     public boolean isOutputInstructionEnabled() { return outputInstructionEnabled; }
 
+    /** Prompt Security 가 입력 점검·출력 가림을 대신하고 있는가. */
+    public boolean isReplacedByPromptSecurity() {
+        return promptSecurity != null && promptSecurity.isActive();
+    }
+
+    /** 실제로 입력 점검을 하는가 — 토글 ON 이고 PS 가 대신하지 않을 때. */
+    public boolean isInputCheckActive()  { return inputCheckEnabled && !isReplacedByPromptSecurity(); }
+
+    /** 실제로 출력을 가리는가 — 토글 ON 이고 PS 가 대신하지 않을 때. */
+    public boolean isOutputMaskActive()  { return outputMaskEnabled && !isReplacedByPromptSecurity(); }
+
     public void setSettings(boolean inputCheck, boolean outputMask, boolean outputInstruction) {
         this.inputCheckEnabled = inputCheck;
         this.outputMaskEnabled = outputMask;
@@ -155,7 +181,7 @@ public class LlmGuardService {
      */
     public InputVerdict checkInput(String user, List<Map<String, String>> messages,
                                    List<Map<String, Object>> attachments, String ackToken) {
-        if (!inputCheckEnabled) return InputVerdict.allow();
+        if (!isInputCheckActive()) return InputVerdict.allow();
         List<String> segments = new ArrayList<>();
         int target = lastUserIndex(messages);
         if (target >= 0) {
@@ -184,14 +210,14 @@ public class LlmGuardService {
 
     /** 단일 텍스트 점검 — 메시지 저장 우회 경로({@code role=user}) 등. */
     public InputVerdict checkText(String user, String text, String ackToken) {
-        if (!inputCheckEnabled) return InputVerdict.allow();
+        if (!isInputCheckActive()) return InputVerdict.allow();
         List<String> segments = new ArrayList<>();
         if (text != null && !text.isEmpty()) segments.add(text);
         return evaluate(user, segments, false, ackToken);
     }
 
-    /** LLM 쪽과 같은 규칙 — 마지막 user, 없으면 마지막 메시지. */
-    static int lastUserIndex(List<Map<String, String>> messages) {
+    /** LLM 쪽과 같은 규칙 — 마지막 user, 없으면 마지막 메시지. Prompt Security 도 같은 메시지를 본다. */
+    public static int lastUserIndex(List<Map<String, String>> messages) {
         if (messages == null || messages.isEmpty()) return -1;
         int target = -1;
         for (int i = 0; i < messages.size(); i++) {
@@ -308,7 +334,7 @@ public class LlmGuardService {
     /** 문자열 1개를 가린다(기록 없음). 출력 가림이 꺼져 있으면 원문 그대로·건수 0. */
     public MaskResult maskText(String s) {
         MaskResult r = new MaskResult();
-        if (s == null || s.isEmpty() || !outputMaskEnabled) {
+        if (s == null || s.isEmpty() || !isOutputMaskActive()) {
             r.setText(s);
             return r;
         }
@@ -340,7 +366,7 @@ public class LlmGuardService {
     @SuppressWarnings("unchecked")
     public MaskResult maskInPlace(Object root) {
         MaskResult acc = new MaskResult();
-        if (!outputMaskEnabled || root == null) return acc;
+        if (!isOutputMaskActive() || root == null) return acc;
         if (root instanceof Map) {
             for (Map.Entry<String, Object> e : ((Map<String, Object>) root).entrySet()) {
                 if (NON_TEXT_KEYS.contains(e.getKey())) continue;
@@ -380,7 +406,7 @@ public class LlmGuardService {
 
     /** 스트림 하나 전용 마스커. 출력 가림이 꺼져 있으면 그대로 통과시킨다. */
     public StreamingMasker newStreamMasker() {
-        return new StreamingMasker(rules.get(), outputMaskEnabled);
+        return new StreamingMasker(rules.get(), isOutputMaskActive());
     }
 
     /** 출력 가림 기록(건수 0 이면 아무것도 안 한다). 실패해도 던지지 않는다. */

@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="stylesheet" href="/css/common.css?v=2026-09-20">
     <!-- 민감정보 탐지 관리 탭 전용 — 관리자에게만 내려간다(일반 사용자 HTML 에는 마크업·스크립트·스타일 모두 없다) -->
-    <link th:if="${isAdmin}" rel="stylesheet" href="/css/llm-guard-admin.css?v=2026-11-27">
+    <link th:if="${isAdmin}" rel="stylesheet" href="/css/llm-guard-admin.css?v=2026-12-21">
     <title>AI / LLM Settings — Heap Dump Analyzer</title>
     <style>
         body { overflow-x: hidden; }  /* LLM Settings 페이지 전용 */
@@ -155,6 +155,8 @@
                 aria-controls="panel-config" aria-selected="true">LLM 설정</button>
         <button type="button" class="tab" role="tab" id="tab-guard" data-tab="guard"
                 aria-controls="panel-guard" aria-selected="false" tabindex="-1">민감정보 탐지</button>
+        <button type="button" class="tab" role="tab" id="tab-ps" data-tab="ps"
+                aria-controls="panel-ps" aria-selected="false" tabindex="-1">Prompt Security</button>
         <button type="button" class="tab" role="tab" id="tab-guard-log" data-tab="guard-log"
                 aria-controls="panel-guard-log" aria-selected="false" tabindex="-1">탐지 이력</button>
     </div>
@@ -422,6 +424,7 @@
     <th:block th:if="${isAdmin}">
     <!-- ── 민감정보 탐지 탭 ─────────────────────────────── -->
     <div id="panel-guard" class="tab-panel" role="tabpanel" aria-labelledby="tab-guard">
+        <div class="lg-info" id="lgReplacedNote" hidden>사내 Prompt Security 를 사용하고 있어 아래 <b>입력 점검</b>과 <b>출력 가림</b>은 동작하지 않고 Prompt Security 가 대신합니다(Detect 모드에서는 차단·가림이 일어나지 않습니다). 출력 금지 지시는 그대로 적용됩니다. 설정과 규칙은 보관되므로 Prompt Security 를 끄면 바로 되돌아옵니다.</div>
         <div class="card">
             <div class="lg-card-hd">
                 <h3 class="lg-h3">탐지 설정</h3>
@@ -484,6 +487,97 @@
         </div>
     </div>
 
+
+    <!-- ── Prompt Security 탭 (사내 PS 연동, 2026-12-21) ─────────── -->
+    <div id="panel-ps" class="tab-panel" role="tabpanel" aria-labelledby="tab-ps">
+        <div class="lg-info" id="psStateNote">불러오는 중…</div>
+        <div class="card">
+            <div class="lg-card-hd">
+                <h3 class="lg-h3">연동 설정</h3>
+                <span class="lg-muted">정보보호본부 Prompt Security 로 AI 에 보내는 프롬프트, AI 응답, 채팅 첨부 파일을 검사합니다.</span>
+            </div>
+            <div class="setting-row">
+                <div>
+                    <div class="setting-label">사용</div>
+                    <div class="setting-desc">켜면 모든 AI 호출(채팅·힙/비교/GC/스레드/코어 AI 분석)을 검사합니다. 사용 중에는 '민감정보 탐지'의 입력 점검·출력 가림을 Prompt Security 가 대신합니다.</div>
+                </div>
+                <label class="lg-switch"><input type="checkbox" class="tog" id="psEnabled"><span class="tog-track"></span></label>
+            </div>
+            <div class="setting-row ps-block">
+                <div>
+                    <div class="setting-label">동작 모드</div>
+                    <div class="setting-desc">운영 초기에는 Detect 로 검사 결과만 쌓고, 정책을 확인한 뒤 Protect 로 바꿉니다.</div>
+                </div>
+                <div class="lg-radios ps-radios">
+                    <label><input type="radio" name="psMode" value="PROTECT"> <span><b>Protect</b> — 차단·가림을 적용합니다. 채팅 응답은 끝까지 모아 검사한 뒤 한 번에 보여 줍니다.</span></label>
+                    <label><input type="radio" name="psMode" value="DETECT"> <span><b>Detect</b> — 검사하고 기록만 합니다. 응답 지연이 없습니다.</span></label>
+                </div>
+            </div>
+            <div class="ps-form">
+                <div class="lg-form-row">
+                    <label for="psProtectUrl">검사 API URL</label>
+                    <input type="text" id="psProtectUrl" maxlength="500" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="lg-form-row">
+                    <label for="psFileUrl">파일 검사 API URL</label>
+                    <input type="text" id="psFileUrl" maxlength="500" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="lg-form-row">
+                    <label for="psAppId">APP-ID</label>
+                    <input type="password" id="psAppId" maxlength="256" autocomplete="new-password" spellcheck="false">
+                    <div class="lg-hint"><span id="psAppIdState"></span>
+                        <label class="ps-inline"><input type="checkbox" id="psClearAppId"> 저장된 APP-ID 지우기</label></div>
+                </div>
+                <div class="lg-form-row">
+                    <span class="lg-label">검사 대상</span>
+                    <div class="lg-checks">
+                        <label><input type="checkbox" id="psCheckPrompt"> 프롬프트(보내기 전)</label>
+                        <label><input type="checkbox" id="psCheckResponse"> 응답(돌려주기 전)</label>
+                        <label><input type="checkbox" id="psCheckFile"> 채팅 첨부 파일</label>
+                    </div>
+                </div>
+                <div class="lg-form-row">
+                    <span class="lg-label">Prompt Security 장애 시</span>
+                    <div class="lg-checks">
+                        <label><input type="radio" name="psFailOpen" value="true"> 허용하고 경고 기록</label>
+                        <label><input type="radio" name="psFailOpen" value="false"> 차단</label>
+                    </div>
+                    <div class="lg-hint">연결 실패·시간 초과·오류 응답일 때의 처리입니다. 차단은 Protect 모드에서만 적용됩니다.</div>
+                </div>
+                <div class="lg-form-row ps-nums">
+                    <div><label for="psConnectTimeout">연결 시간 초과(초)</label><input type="number" id="psConnectTimeout" min="1" max="30" step="1"></div>
+                    <div><label for="psReadTimeout">응답 시간 초과(초)</label><input type="number" id="psReadTimeout" min="1" max="120" step="1"></div>
+                    <div><label for="psFileMaxWait">파일 검사 최대 대기(초)</label><input type="number" id="psFileMaxWait" min="10" max="180" step="1"></div>
+                </div>
+                <div class="lg-form-row">
+                    <label for="psFilePolicy">파일 정책 이름 <span class="lg-muted">(선택 — 비우면 APP-ID 기본 정책)</span></label>
+                    <input type="text" id="psFilePolicy" maxlength="100" autocomplete="off">
+                </div>
+                <div class="setting-row" style="border-bottom:none;padding-left:0;padding-right:0">
+                    <div>
+                        <div class="setting-label">SSL 인증서 검증</div>
+                        <div class="setting-desc">https 주소일 때만 의미가 있습니다. 사내 인증서는 truststore 에 등록하고 켜 두는 것을 권장합니다.</div>
+                    </div>
+                    <label class="lg-switch"><input type="checkbox" class="tog" id="psSslVerify"><span class="tog-track"></span></label>
+                </div>
+            </div>
+            <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <button type="button" class="btn-primary btn-act" id="psSave">설정 저장</button>
+                <span class="lg-muted" id="psSaveState"></span>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="lg-card-hd">
+                <h3 class="lg-h3">연결 시험</h3>
+                <span class="lg-muted">위 입력값(저장 전 값 포함)으로 검사 API 를 한 번 부릅니다. APP-ID 칸이 비어 있으면 저장된 값을 씁니다. 탐지 이력에 남기지 않습니다.</span>
+            </div>
+            <textarea id="psTestText" class="lg-textarea" rows="3" maxlength="20000" placeholder="Prompt Security connection test"></textarea>
+            <div style="margin-top:8px"><button type="button" class="btn-secondary" id="psRunTest">연결 시험</button></div>
+            <div id="psTestResult" class="lg-test-result" hidden></div>
+        </div>
+    </div>
+
     <!-- ── 탐지 이력 탭 ─────────────────────────────────── -->
     <div id="panel-guard-log" class="tab-panel" role="tabpanel" aria-labelledby="tab-guard-log">
         <div class="lg-info">1년 보관 후 자동 삭제됩니다 · 원문은 저장하지 않고 가린 발췌만 남깁니다 · 이력은 지울 수 없습니다</div>
@@ -492,6 +586,7 @@
             <div class="lg-stat"><div class="lg-stat-k">확인 후 전송</div><div class="lg-stat-v" id="lgStatConfirmed">–</div></div>
             <div class="lg-stat"><div class="lg-stat-k">차단</div><div class="lg-stat-v" id="lgStatBlocked">–</div></div>
             <div class="lg-stat"><div class="lg-stat-k">출력 가림</div><div class="lg-stat-v" id="lgStatMasked">–</div></div>
+            <div class="lg-stat"><div class="lg-stat-k">Prompt Security</div><div class="lg-stat-v" id="lgStatPs">–</div><div class="lg-stat-sub" id="lgStatPsSub"></div></div>
         </div>
         <div class="lg-muted" style="margin:-8px 0 14px">최근 30일, 탐지 건(묶음) 기준</div>
 
@@ -502,7 +597,9 @@
                 <label>구분 <select id="lgDir"><option value="">전체</option><option value="INPUT">입력</option><option value="OUTPUT">출력</option></select></label>
                 <label>조치 <select id="lgAction"><option value="">전체</option>
                     <option value="CONFIRM_REQUESTED">확인 요청</option><option value="CONFIRMED">확인 후 전송</option>
-                    <option value="BLOCKED">차단</option><option value="MASKED">출력 가림</option></select></label>
+                    <option value="BLOCKED">차단</option><option value="MASKED">출력 가림</option>
+                    <option value="PS_BLOCKED">PS 차단</option><option value="PS_MODIFIED">PS 가림</option>
+                    <option value="PS_DETECTED">PS 탐지(미적용)</option><option value="PS_ERROR">PS 검사 오류</option></select></label>
                 <label>규칙 <select id="lgRule"><option value="">전체</option></select></label>
                 <span class="lg-filter-btns">
                     <button type="submit" class="btn-primary">조회</button>
@@ -958,7 +1055,8 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 </script>
 <!-- 탭 전환·민감정보 탐지 관리 — 관리자 전용(일반 사용자 HTML 에는 이 스크립트가 없다) -->
-<script th:if="${isAdmin}" src="/js/llm-guard-admin.js?v=2026-11-27"></script>
+<script th:if="${isAdmin}" src="/js/llm-guard-admin.js?v=2026-12-21"></script>
+<script th:if="${isAdmin}" src="/js/prompt-security-admin.js?v=2026-12-21"></script>
 
 </body>
 </html>

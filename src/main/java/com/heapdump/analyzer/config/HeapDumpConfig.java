@@ -211,6 +211,37 @@ public class HeapDumpConfig {
     @Value("${llm.guard.output-instruction.enabled:true}")
     private boolean llmGuardOutputInstructionEnabled;
 
+    // ── Prompt Security (사내 PS 연동, 2026-12-21) — 함정 40: 5곳 동기화 ──
+    @Value("${prompt-security.enabled:false}")
+    private boolean promptSecurityEnabled;
+    @Value("${prompt-security.mode:DETECT}")
+    private String promptSecurityMode;
+    @Value("${prompt-security.protect-url:http://apnortheast.prompt.security:8000/api/protect}")
+    private String promptSecurityProtectUrl;
+    @Value("${prompt-security.file-url:http://apnortheast.prompt.security:8000/api/sanitizeFile}")
+    private String promptSecurityFileUrl;
+    /** ENC(...) 그대로 받는다 — 복호화는 PromptSecurityService(SecretValue)가 한다. */
+    @Value("${prompt-security.app-id:}")
+    private String promptSecurityAppId;
+    @Value("${prompt-security.check.prompt:true}")
+    private boolean promptSecurityCheckPrompt;
+    @Value("${prompt-security.check.response:true}")
+    private boolean promptSecurityCheckResponse;
+    @Value("${prompt-security.check.file:true}")
+    private boolean promptSecurityCheckFile;
+    @Value("${prompt-security.fail-open:true}")
+    private boolean promptSecurityFailOpen;
+    @Value("${prompt-security.timeout.connect-seconds:3}")
+    private int promptSecurityConnectTimeoutSeconds;
+    @Value("${prompt-security.timeout.read-seconds:10}")
+    private int promptSecurityReadTimeoutSeconds;
+    @Value("${prompt-security.file.max-wait-seconds:180}")
+    private int promptSecurityFileMaxWaitSeconds;
+    @Value("${prompt-security.file.policy-name:}")
+    private String promptSecurityFilePolicyName;
+    @Value("${prompt-security.ssl.verify:true}")
+    private boolean promptSecuritySslVerify;
+
     // ── RAG (Elasticsearch) 설정 ─────────────────────────────
     @Value("${rag.enabled:false}")
     private boolean ragEnabled;
@@ -810,6 +841,20 @@ public class HeapDumpConfig {
     public boolean isLlmGuardInputCheckEnabled()        { return llmGuardInputCheckEnabled; }
     public boolean isLlmGuardOutputMaskEnabled()        { return llmGuardOutputMaskEnabled; }
     public boolean isLlmGuardOutputInstructionEnabled() { return llmGuardOutputInstructionEnabled; }
+    public boolean isPromptSecurityEnabled()            { return promptSecurityEnabled; }
+    public String  getPromptSecurityMode()              { return promptSecurityMode; }
+    public String  getPromptSecurityProtectUrl()        { return promptSecurityProtectUrl; }
+    public String  getPromptSecurityFileUrl()           { return promptSecurityFileUrl; }
+    public String  getPromptSecurityAppId()             { return promptSecurityAppId; }
+    public boolean isPromptSecurityCheckPrompt()        { return promptSecurityCheckPrompt; }
+    public boolean isPromptSecurityCheckResponse()      { return promptSecurityCheckResponse; }
+    public boolean isPromptSecurityCheckFile()          { return promptSecurityCheckFile; }
+    public boolean isPromptSecurityFailOpen()           { return promptSecurityFailOpen; }
+    public int     getPromptSecurityConnectTimeoutSeconds() { return promptSecurityConnectTimeoutSeconds; }
+    public int     getPromptSecurityReadTimeoutSeconds()    { return promptSecurityReadTimeoutSeconds; }
+    public int     getPromptSecurityFileMaxWaitSeconds()    { return promptSecurityFileMaxWaitSeconds; }
+    public String  getPromptSecurityFilePolicyName()    { return promptSecurityFilePolicyName; }
+    public boolean isPromptSecuritySslVerify()          { return promptSecuritySslVerify; }
 
     // ── RAG getters ────────────────────────────────────────────
     public boolean isRagEnabled()           { return ragEnabled; }

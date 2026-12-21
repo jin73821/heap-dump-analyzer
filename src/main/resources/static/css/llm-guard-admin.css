@@ -142,3 +142,32 @@
 @media (prefers-reduced-motion: reduce) {
     .lg-modal { animation: none; }
 }
+
+/* ── Prompt Security 탭 (2026-12-21) ─────────────────────────── */
+.lg-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.lg-stat-sub { margin-top: 2px; font-size: 11px; color: #6B7280; }
+.ps-block { align-items: flex-start; gap: 24px; }
+.ps-radios { flex: 0 1 520px; }
+.ps-radios label { align-items: flex-start; line-height: 1.5; }
+.ps-radios input { margin-top: 3px; }
+.ps-form { margin-top: 14px; max-width: 760px; }
+.ps-form .lg-form-row input[type=password],
+.ps-form .lg-form-row input[type=number] { width: 100%; box-sizing: border-box; padding: 7px 10px;
+        border: 1px solid #D1D5DB; border-radius: 6px; font-family: inherit; font-size: 13px; background: #fff; }
+.ps-form input:focus { outline: none; border-color: #2563EB; }
+.ps-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ps-nums > div > label { display: block; font-size: 12px; font-weight: 600; color: #374151; margin-bottom: 4px; }
+.ps-inline { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; cursor: pointer; }
+.ps-inline[hidden] { display: none; }
+.ps-warn { margin-top: 6px; color: #92400E; }
+.ps-kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; }
+.ps-kv dt { color: #6B7280; }
+.ps-kv dd { margin: 0; word-break: break-all; }
+@media (max-width: 1100px) {
+    .lg-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+    .lg-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ps-block { flex-direction: column; gap: 8px; }
+    .ps-nums { grid-template-columns: 1fr; }
+}

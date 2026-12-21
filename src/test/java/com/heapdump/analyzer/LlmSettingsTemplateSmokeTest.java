@@ -122,7 +122,7 @@ class LlmSettingsTemplateSmokeTest {
     }
 
     @Test
-    @DisplayName("관리자 화면 — 탭 3개·민감정보 탐지/탐지 이력 패널·규칙 모달·관리 스크립트가 렌더된다")
+    @DisplayName("관리자 화면 — 탭 4개·민감정보 탐지/Prompt Security/탐지 이력 패널·규칙 모달·관리 스크립트가 렌더된다")
     void adminHasGuardTabs() {
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("_csrf", new CsrfStub());
@@ -130,7 +130,16 @@ class LlmSettingsTemplateSmokeTest {
         String html = render("llm-settings", model);
 
         assertTrue(html.contains("id=\"tab-config\"") && html.contains("id=\"tab-guard\"")
-                && html.contains("id=\"tab-guard-log\""), "탭 3개가 없다");
+                && html.contains("id=\"tab-ps\"") && html.contains("id=\"tab-guard-log\""), "탭 4개가 없다");
+        // 사내 Prompt Security 탭(2026-12-21) — 패널·스크립트·대체 안내·PS 통계 카드
+        assertTrue(html.contains("id=\"panel-ps\""), "Prompt Security 패널이 없다");
+        assertTrue(html.contains("/js/prompt-security-admin.js"), "Prompt Security 관리 스크립트가 없다");
+        assertTrue(html.indexOf("/js/llm-guard-admin.js") < html.indexOf("/js/prompt-security-admin.js"),
+                "탭 전환 스크립트(llm-guard-admin.js)가 먼저 로드돼야 한다");
+        assertTrue(html.contains("id=\"lgReplacedNote\"") && html.contains("id=\"lgStatPs\""), "대체 안내·PS 통계 카드가 없다");
+        assertTrue(html.contains("value=\"PS_BLOCKED\""), "이력 조치 필터에 PS 항목이 없다");
+        assertTrue(html.contains("id=\"psAppId\"") && html.contains("type=\"password\" id=\"psAppId\""),
+                "APP-ID 칸은 password 형식이어야 한다");
         assertTrue(html.contains("id=\"panel-guard\""), "민감정보 탐지 패널이 없다");
         assertTrue(html.contains("id=\"panel-guard-log\""), "탐지 이력 패널이 없다");
         assertTrue(html.contains("id=\"lgRuleModal\""), "규칙 모달이 없다");
@@ -157,6 +166,9 @@ class LlmSettingsTemplateSmokeTest {
         assertFalse(html.contains("/api/admin/llm-guard"), "관리 API 경로가 일반 사용자 HTML 에 있다");
         assertFalse(html.contains("panel-guard"), "탐지 패널 마크업이 일반 사용자 HTML 에 있다");
         assertFalse(html.contains("lgRuleModal"), "규칙 모달이 일반 사용자 HTML 에 있다");
+        assertFalse(html.contains("prompt-security-admin"), "Prompt Security 관리 스크립트가 일반 사용자에게 내려간다");
+        assertFalse(html.contains("/api/admin/prompt-security"), "Prompt Security 관리 API 경로가 일반 사용자 HTML 에 있다");
+        assertFalse(html.contains("panel-ps") || html.contains("psAppId"), "Prompt Security 패널이 일반 사용자 HTML 에 있다");
         assertFalse(html.contains("role=\"tablist\""), "탭 바가 일반 사용자 HTML 에 있다");
         assertTrue(html.matches("(?s).*<div id=\"panel-config\" class=\"tab-panel active\".*"),
                 "일반 사용자 설정 패널이 active 가 아니다 — JS 없이 빈 화면이 된다");

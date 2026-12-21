@@ -12,6 +12,7 @@ import com.heapdump.analyzer.service.RagService;
 import com.heapdump.analyzer.service.llmguard.InputVerdict;
 import com.heapdump.analyzer.service.llmguard.LlmGuardService;
 import com.heapdump.analyzer.service.llmguard.MaskResult;
+import com.heapdump.analyzer.service.promptsecurity.PromptSecurityService;
 import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.LlmGuardContext;
 import com.heapdump.analyzer.util.SseJson;
@@ -42,6 +43,8 @@ public class AiChatController {
     private final RagService ragService;
     /** 입력 점검·우회 저장 경로 재가림·읽기 시점 가림 (LLM Guard). */
     private final LlmGuardService guard;
+    /** 사내 Prompt Security — 저장 전 입력 검사·우회 저장 경로 검사. 비활성이면 모두 통과. */
+    private final PromptSecurityService promptSecurity;
 
     public AiChatController(AiChatSessionRepository sessionRepo,
                             AiChatMessageRepository messageRepo,
@@ -50,7 +53,8 @@ public class AiChatController {
                             LlmConfigService llmConfig,
                             com.heapdump.analyzer.config.HeapDumpConfig config,
                             RagService ragService,
-                            LlmGuardService guard) {
+                            LlmGuardService guard,
+                            PromptSecurityService promptSecurity) {
         this.sessionRepo = sessionRepo;
         this.messageRepo = messageRepo;
         this.historyRepo = historyRepo;
@@ -59,6 +63,7 @@ public class AiChatController {
         this.config = config;
         this.ragService = ragService;
         this.guard = guard;
+        this.promptSecurity = promptSecurity;
     }
 
     // ── 페이지 라우팅 ────────────────────────────────────────────
@@ -291,6 +296,18 @@ public class AiChatController {
         }
         // ⚠ 우회 저장 경로 — 화면은 이 API 를 부르지 않지만, ai-chat.html 이 저장된 이력을 다음 턴에 다시 보내므로
         //   여기 저장된 user 메시지는 점검 없이 LLM 으로 간다(이력은 다시 점검하지 않는다). 그래서 같은 판정을 건다.
+        // 사내 Prompt Security(활성 시) — user 는 프롬프트, assistant 는 응답으로 본다. 가렸으면 가린 값을 저장한다.
+        PromptSecurityService.Decision ps = "assistant".equals(role)
+                ? promptSecurity.screenResponse(AuthUtil.who(authentication), content)
+                : promptSecurity.screenPrompt(AuthUtil.who(authentication), content);
+        if (ps.denied()) {
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("success", false);
+            err.put("errorCode", ps.code);
+            err.put("error", ps.message);
+            return ResponseEntity.badRequest().body(err);
+        }
+        if (ps.modified()) content = ps.text;
         if ("assistant".equals(role)) {
             MaskResult masked = guard.maskText(content);
             if (!masked.isEmpty()) {
@@ -406,8 +423,21 @@ public class AiChatController {
             return emitter;
         }
 
-        // 마지막 user 메시지 DB 저장
-        Map<String, String> lastUserMsg = messages.get(messages.size() - 1);
+        // 사내 Prompt Security — 저장·RAG·게이트보다 앞(함정 85 와 같은 이유: 차단·가림 전 원문이 저장되면 다음 턴 이력으로
+        // LLM 에 간다). 첨부 파일 → 마지막 user 문구. 통과하면 같은 요청의 게이트가 다시 보지 않도록 표지가 남는다.
+        PromptSecurityService.ChatScreen psScreen =
+                promptSecurity.screenChatInput(AuthUtil.who(authentication), messages, attachments);
+        if (!psScreen.allowed) {
+            logger.warn("[AI-Chat-Stream] Prompt Security 거부 — sessionId={}, code={}, by={}",
+                    sessionId, psScreen.code, AuthUtil.who(authentication));
+            SseJson.sendError(emitter, psScreen.code, psScreen.message);
+            return emitter;
+        }
+        final List<Map<String, String>> llmMessages = psScreen.messages;
+        final Map<String, Object> psInputSignal = psScreen.signal();
+
+        // 마지막 user 메시지 DB 저장 (가렸으면 가린 문구)
+        Map<String, String> lastUserMsg = llmMessages.get(llmMessages.size() - 1);
         if ("user".equals(lastUserMsg.get("role"))) {
             try {
                 AiChatMessage userMsg = new AiChatMessage();
@@ -477,7 +507,7 @@ public class AiChatController {
                 // onDone 보다 먼저 onChunk 로 내보내므로 여기서 빠지지 않는다.
                 StringBuilder fullText = new StringBuilder();
 
-                llmConfig.callLlmChatStream(messages, finalSystemPrompt, finalAttachments,
+                llmConfig.callLlmChatStream(llmMessages, finalSystemPrompt, finalAttachments,
                     chunk -> {
                         try {
                             fullText.append(chunk);
@@ -527,7 +557,8 @@ public class AiChatController {
 
                         try {
                             emitter.send(SseEmitter.event().name("done")
-                                .data(SseJson.done(latencyMs, saved, LlmGuardContext.takeLastOutputGuard())));
+                                .data(SseJson.done(latencyMs, saved, LlmGuardContext.takeLastOutputGuard(),
+                                        SseJson.mergeSignals(psInputSignal, LlmGuardContext.takeLastPromptSecurity()))));
                             emitter.complete();
                         } catch (Exception e) {
                             logger.warn("[AI-Chat-Stream] SSE done 이벤트 전송 실패 — sessionId={}", sid);

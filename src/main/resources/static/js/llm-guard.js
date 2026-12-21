@@ -7,6 +7,11 @@
  *   LlmGuard.attachBadge(el, og)      채팅 말풍선 아래 "개인정보로 보이는 n건을 가렸습니다" 배지
  *   LlmGuard.noteOutput(respOrGuard)  JSON AI 결과의 outputGuard 안내 토스트(자체 스타일)
  *
+ *   ── 사내 Prompt Security (2026-12-21) ── 서버가 done·JSON 결과에 promptSecurity 신호를 싣는다
+ *   LlmGuard.psNote(ps)               {promptModified, responseModified} → 안내 문구(없으면 null)
+ *   LlmGuard.attachPsBadge(el, ps)    채팅 말풍선 아래 "보안 정책에 따라 … 가렸습니다" 배지
+ *   LlmGuard.applyPsPrompt(msgs, ps)  promptModified 면 지역 이력의 마지막 user 문구를 가린 문구로 바꾼다(다음 턴에 원문이 다시 가지 않게)
+ *
  *   ── 중요정보 입력 금지 안내 (2026-12-08) ── AI Chat·분석 결과 플로팅 채팅이 같이 쓴다
  *   LlmGuard.usageNotice()            안내 요소(div.lgu-notice). 문구는 이 파일 한 곳에만 둔다
  *   LlmGuard.isOtherDay(lastAt)       마지막 기록 시각이 오늘과 다른 날인가(읽을 수 없으면 false)
@@ -142,11 +147,36 @@
         return b;
     }
 
+    /** Prompt Security 신호 → 안내 문구. 가린 것이 없으면 null. */
+    function psNote(ps) {
+        if (!ps) return null;
+        if (ps.promptModified && ps.responseModified) return '보안 정책(Prompt Security)에 따라 질문과 응답의 일부를 가렸습니다';
+        if (ps.promptModified) return '보안 정책(Prompt Security)에 따라 질문의 일부를 가려서 보냈습니다';
+        if (ps.responseModified) return '보안 정책(Prompt Security)에 따라 응답의 일부를 가렸습니다';
+        return null;
+    }
+
+    function attachPsBadge(el, ps) {
+        var text = psNote(ps);
+        if (!text) return null;
+        return attachBadge(el, { count: 1, items: [], message: text });
+    }
+
+    /** 지역 이력(messages 배열)의 마지막 user 문구를 서버가 가린 문구로 바꾼다. 바꿨으면 true. */
+    function applyPsPrompt(messages, ps) {
+        if (!ps || !ps.promptModified || typeof ps.prompt !== 'string' || !messages) return false;
+        for (var i = messages.length - 1; i >= 0; i--) {
+            if (messages[i] && messages[i].role === 'user') { messages[i].content = ps.prompt; return true; }
+        }
+        return false;
+    }
+
     var toastTimer = null;
-    /** JSON AI 결과 안내 — 자체 스타일 토스트(common.css 없이도 보인다). */
+    /** JSON AI 결과 안내 — 자체 스타일 토스트(common.css 없이도 보인다). Prompt Security 가림도 함께 알린다. */
     function noteOutput(resp) {
         var og = guardOf(resp);
-        if (!og || !og.count) return false;
+        var psText = resp && resp.promptSecurity ? psNote(resp.promptSecurity) : null;
+        if ((!og || !og.count) && !psText) return false;
         var old = document.querySelector('.lgu-toast');
         if (old && old.parentNode) old.parentNode.removeChild(old);
         if (toastTimer) clearTimeout(toastTimer);
@@ -154,7 +184,9 @@
         t.className = 'lgu-toast';
         t.setAttribute('role', 'status');
         t.innerHTML = SHIELD + '<span></span>';
-        t.lastChild.textContent = badgeText(og) + ' — AI 응답에서 개인정보로 보이는 값을 서버가 가렸습니다.';
+        t.lastChild.textContent = og && og.count
+            ? badgeText(og) + ' — AI 응답에서 개인정보로 보이는 값을 서버가 가렸습니다.'
+            : psText + '.';
         document.body.appendChild(t);
         toastTimer = setTimeout(function () {
             t.classList.add('lgu-hide');
@@ -211,6 +243,9 @@
         isOpen: isOpen,
         attachBadge: attachBadge,
         noteOutput: noteOutput,
+        psNote: psNote,
+        attachPsBadge: attachPsBadge,
+        applyPsPrompt: applyPsPrompt,
         usageNotice: usageNotice,
         isOtherDay: isOtherDay,
         todayLabel: todayLabel,

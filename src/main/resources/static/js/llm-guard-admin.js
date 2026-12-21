@@ -9,6 +9,8 @@
     'use strict';
 
     var API = '/api/admin/llm-guard';
+    /** 다른 탭 스크립트(prompt-security-admin.js)가 저장 후 '민감정보 탐지' 탭을 다시 읽게 한다. */
+    window.LlmGuardAdmin = { reloadSettings: function () { if (loaded.guard) loadSettings(); } };
     var esc = function (s) { return Common.escHtml(s == null ? '' : String(s)); };
     var toast = function (m, t) { Common.toast(m, t); };
     function ignored(tag, e) { Common.logIgnored('[LlmGuardAdmin] ' + tag, e); }
@@ -28,8 +30,11 @@
         return e.message || '요청에 실패했습니다.';
     }
 
-    var ACTION_LABEL = { CONFIRM_REQUESTED: '확인 요청', CONFIRMED: '확인 후 전송', BLOCKED: '차단', MASKED: '출력 가림' };
-    var ACTION_CLASS = { CONFIRM_REQUESTED: 'lg-b-confirm', CONFIRMED: 'lg-b-ok', BLOCKED: 'lg-b-block', MASKED: 'lg-b-mask' };
+    var ACTION_LABEL = { CONFIRM_REQUESTED: '확인 요청', CONFIRMED: '확인 후 전송', BLOCKED: '차단', MASKED: '출력 가림',
+        // 사내 Prompt Security(2026-12-21) — 같은 이력 표에 기록된다
+        PS_BLOCKED: 'PS 차단', PS_MODIFIED: 'PS 가림', PS_DETECTED: 'PS 탐지(미적용)', PS_ERROR: 'PS 검사 오류' };
+    var ACTION_CLASS = { CONFIRM_REQUESTED: 'lg-b-confirm', CONFIRMED: 'lg-b-ok', BLOCKED: 'lg-b-block', MASKED: 'lg-b-mask',
+        PS_BLOCKED: 'lg-b-block', PS_MODIFIED: 'lg-b-mask', PS_DETECTED: 'lg-b-confirm', PS_ERROR: 'lg-b-off' };
     var TYPE_LABEL = { BUILTIN: '내장 검증', REGEX: '정규식', KEYWORD: '키워드' };
     /**
      * 유형 열 — 내장 여부도 여기서 드러낸다(이름 옆 '내장' 배지는 기본 11행 전부에 붙어 변별력이 없어 뺐다).
@@ -44,7 +49,7 @@
 
     // ── 탭 ────────────────────────────────────────────────────
     var loaded = {};
-    var TAB_IDS = ['config', 'guard', 'guard-log'];
+    var TAB_IDS = ['config', 'guard', 'ps', 'guard-log'];
 
     function activate(id, focus) {
         if (TAB_IDS.indexOf(id) < 0) id = 'config';
@@ -68,6 +73,11 @@
         loaded[id] = true;
         if (id === 'guard') { loadSettings(); loadRules(); }
         if (id === 'guard-log') { loadStats(); loadRuleOptions(); loadLogs(0); }
+        if (id === 'ps') {
+            // prompt-security-admin.js 가 채운다(같은 페이지, 이 스크립트 뒤에 로드 — DOMContentLoaded 시점엔 정의돼 있다)
+            if (window.PromptSecurityAdmin) window.PromptSecurityAdmin.load();
+            else { loaded[id] = false; failed('Prompt Security 스크립트 없음', new Error('PromptSecurityAdmin undefined')); }
+        }
     }
 
     function bindTabs() {
@@ -94,6 +104,7 @@
             document.getElementById('lgOutputMask').checked = !!d.outputMaskEnabled;
             document.getElementById('lgOutputInstr').checked = !!d.outputInstructionEnabled;
             document.getElementById('lgSettingsState').textContent = '이력 보관 ' + d.retentionDays + '일';
+            document.getElementById('lgReplacedNote').hidden = !d.replacedByPromptSecurity;
         }).catch(function (e) { failed('설정 조회', e); toast('탐지 설정을 불러오지 못했습니다: ' + errMsg(e), 'error'); });
     }
 
@@ -378,6 +389,12 @@
             $('lgStatConfirmed').textContent = (ev.CONFIRMED || 0).toLocaleString();
             $('lgStatBlocked').textContent = (ev.BLOCKED || 0).toLocaleString();
             $('lgStatMasked').textContent = (ev.MASKED || 0).toLocaleString();
+            var psTotal = (ev.PS_BLOCKED || 0) + (ev.PS_MODIFIED || 0) + (ev.PS_DETECTED || 0) + (ev.PS_ERROR || 0);
+            $('lgStatPs').textContent = psTotal.toLocaleString();
+            $('lgStatPsSub').textContent = '차단 ' + (ev.PS_BLOCKED || 0).toLocaleString()
+                + ' · 가림 ' + (ev.PS_MODIFIED || 0).toLocaleString()
+                + ' · 탐지 ' + (ev.PS_DETECTED || 0).toLocaleString()
+                + ' · 오류 ' + (ev.PS_ERROR || 0).toLocaleString();
         }).catch(function (e) { failed('통계 조회', e); });
     }
 
