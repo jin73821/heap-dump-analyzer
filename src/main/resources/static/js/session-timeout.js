@@ -64,7 +64,7 @@
     var LOGOUT_URL        = '/logout';
     var EXPIRED_URL       = '/login?expired=true';
     var ENDED_URL_PREFIX  = '/login?ended=';   // 계정 변경으로 끊긴 세션 — 서버가 401 본문 ended 로 이유 코드를 준다
-    var ENDED_CODE_RE     = /^[a-z]{1,16}$/;   // 서버 고정 코드(role·disabled·password·otp·deleted)만 주소에 싣는다
+    var ENDED_CODE_RE     = /^[a-z]{1,16}$/;   // 서버 고정 코드(role·disabled·password·otp·deleted·concurrent·pwcheck)만 주소에 싣는다
     var BANNER_CACHE_KEY  = 'bannerStatusCache';   // 401 본문이 섞여 오염될 수 있어 만료 시 제거
 
     /* ── 내부 상태 ───────────────────────────────────────── */

@@ -112,6 +112,22 @@ class LoginCsrfExpiredTest {
     }
 
     @Test
+    @DisplayName("로그인·계정 신청은 보내기 직전에 토큰을 새로 받는다 — 화면이 뜬 뒤 세션 쿠키가 바뀌어도 거부되지 않게(함정 132)")
+    void refreshesTokenBeforeSubmit() throws IOException {
+        String login = Files.readString(Path.of("src/main/resources/templates/login.html"), StandardCharsets.UTF_8);
+        int form = login.indexOf("id=\"loginForm\"");
+        assertTrue(form > 0 && login.indexOf("/js/login-csrf.js") > form, "폼 뒤에 실어야 폼을 찾아 붙는다");
+        int refresh = login.indexOf("LoginCsrf.refresh(");
+        assertTrue(refresh > 0 && refresh < login.indexOf("fetch('/api/account-requests'"), "계정 신청도 갱신 뒤에 보낸다");
+
+        String js = Files.readString(Path.of("src/main/resources/static/js/login-csrf.js"), StandardCharsets.UTF_8);
+        assertTrue(js.contains("ev.preventDefault()") && js.contains("refresh(form).then(function () { form.submit(); })"),
+                "갱신에 실패해도 제출은 한다");
+        assertTrue(js.contains("fetch(form.action") && js.contains("cache: 'no-store'"), "제출할 주소에서 새로 받는다(프록시 경유 포함)");
+        assertTrue(js.contains("TIMEOUT_MS"), "응답이 없어도 로그인을 붙잡지 않는다");
+    }
+
+    @Test
     @DisplayName("종전 분기 유지 — /api/** 는 401 JSON, 살아 있는 OTP 단계는 OTP 화면, CSRF 아닌 거부는 403")
     void otherBranchesUnchanged() throws IOException {
         MockHttpServletResponse api = new MockHttpServletResponse();

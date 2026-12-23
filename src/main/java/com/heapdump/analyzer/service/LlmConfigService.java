@@ -201,8 +201,57 @@ public class LlmConfigService {
         logger.info("[LLM] enabled={}", enabled);
     }
 
-    public void setLlmConfig(String provider, String apiUrl, String model,
-                             int maxInputTokens, int maxOutputTokens) {
+    /** API 주소의 서버를 바꾸면서 새 키를 함께 주지 않았을 때(보안 조치 S5-015). */
+    public static class ApiKeyReentryRequiredException extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        ApiKeyReentryRequiredException() {
+            super("API URL 의 서버가 바뀌었습니다. 저장된 API Key 는 새 서버로 보내지 않습니다 — API Key 를 다시 입력한 뒤 저장하세요.");
+        }
+    }
+
+    /**
+     * 주소를 바꾸면서 키도 함께 정한다. 주소의 서버(프로토콜·호스트·포트)가 바뀌는데 저장된 키가 있으면 새 키가 있어야 한다 —
+     * 아니면 주소만 바꿔 화면에서 가려 둔 키를 다른 서버로 빼낼 수 있다(S5-015).
+     *
+     * <p>순서: <b>키를 먼저, 주소를 나중에</b> 쓴다. 호출부는 주소를 먼저, 키를 나중에 읽으므로 진행 중이던 호출이
+     * '새 주소 + 옛 키' 조합을 보는 일이 없다(LLM_RAG.md 함정 131).
+     *
+     * @throws ApiKeyReentryRequiredException 새 키가 필요한데 없을 때 — 아무것도 바꾸지 않는다
+     */
+    public synchronized void setLlmConfig(String provider, String apiUrl, String model,
+                                          int maxInputTokens, int maxOutputTokens, String newApiKey) {
+        boolean hasNewKey = newApiKey != null && !newApiKey.trim().isEmpty();
+        if (!hasNewKey && llmApiKey.isSet() && !sameServer(llmApiUrl, apiUrl)) {
+            throw new ApiKeyReentryRequiredException();
+        }
+        if (hasNewKey) setLlmApiKey(newApiKey.trim());
+        setLlmConfig(provider, apiUrl, model, maxInputTokens, maxOutputTokens);
+    }
+
+    /** 두 주소가 같은 서버인지 — 실제 연결과 같은 {@link java.net.URL} 로 해석한다. 해석할 수 없으면 다른 서버로 본다. */
+    static boolean sameServer(String a, String b) {
+        if (a == null || b == null) return false;
+        if (a.trim().equals(b.trim())) return true;
+        try {
+            java.net.URL x = new java.net.URL(a.trim()), y = new java.net.URL(b.trim());
+            return !x.getHost().isEmpty()
+                    && x.getProtocol().equalsIgnoreCase(y.getProtocol())
+                    && x.getHost().equalsIgnoreCase(y.getHost())
+                    && portOf(x) == portOf(y);
+        } catch (java.net.MalformedURLException e) {
+            logger.debug("[LLM] API URL 해석 불가 — 다른 서버로 본다: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private static int portOf(java.net.URL u) {
+        return u.getPort() >= 0 ? u.getPort() : u.getDefaultPort();
+    }
+
+    /** 검사 없이 값만 넣는다 — 화면·API 저장은 위 6-인자 메서드를 쓴다. */
+    void setLlmConfig(String provider, String apiUrl, String model,
+                      int maxInputTokens, int maxOutputTokens) {
         this.llmProvider = provider;
         this.llmApiUrl = apiUrl;
         this.llmModel = model;
@@ -718,6 +767,7 @@ public class LlmConfigService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("provider", llmProvider);
 
+        final String apiUrl = llmApiUrl;   // 키보다 먼저 읽는다(함정 131)
         final String apiKey = usableApiKey();
         if (apiKey == null) {
             logger.warn("[LLM-Test] 연결 테스트 거부 — API 키 사용 불가 (provider={}, healthy={})",
@@ -726,14 +776,14 @@ public class LlmConfigService {
             result.put("error", apiKeyErrorMessage());
             return result;
         }
-        if (llmApiUrl == null || llmApiUrl.trim().isEmpty()) {
+        if (apiUrl == null || apiUrl.trim().isEmpty()) {
             logger.warn("[LLM-Test] 연결 테스트 거부 — API URL 미설정 (provider={})", llmProvider);
             result.put("success", false);
             result.put("error", "API URL이 설정되지 않았습니다");
             return result;
         }
 
-        String effectiveUrl = normalizeChatCompletionsUrl(llmApiUrl);
+        String effectiveUrl = normalizeChatCompletionsUrl(apiUrl);
         logger.info("[LLM-Test] 연결 테스트 시작 — provider={}, model={}, url={}, sslVerify={}",
             llmProvider, llmModel, effectiveUrl, llmSslVerify);
         long start = System.currentTimeMillis();
@@ -896,6 +946,7 @@ public class LlmConfigService {
             result.put("error", "AI 분석 기능이 비활성화 상태입니다. Settings → AI/LLM Configuration에서 활성화하세요.");
             return result;
         }
+        final String apiUrl = llmApiUrl;   // 키보다 먼저 읽는다(함정 131)
         final String apiKey = usableApiKey();
         if (apiKey == null) {
             logger.warn("[AI-Insight][STEP] 분석 요청 거부 — API 키 사용 불가 (provider={}, healthy={})",
@@ -905,7 +956,7 @@ public class LlmConfigService {
             result.put("error", apiKeyErrorMessage());
             return result;
         }
-        if (llmApiUrl == null || llmApiUrl.trim().isEmpty()) {
+        if (apiUrl == null || apiUrl.trim().isEmpty()) {
             logger.warn("[AI-Insight][STEP] 분석 요청 거부 — API URL 미설정 (provider={})", llmProvider);
             result.put("success", false);
             result.put("errorCode", "NO_API_URL");
@@ -914,7 +965,7 @@ public class LlmConfigService {
         }
 
         long startTime = System.currentTimeMillis();
-        String effectiveUrl = normalizeChatCompletionsUrl(llmApiUrl);
+        String effectiveUrl = normalizeChatCompletionsUrl(apiUrl);
         logger.info("[AI-Insight][STEP 1/4] LLM 분석 시작 — provider={}, model={}, url={}, maxOutput={}",
             llmProvider, llmModel, effectiveUrl, llmMaxOutputTokens);
 
@@ -1100,6 +1151,7 @@ public class LlmConfigService {
             result.put("error", "AI 분석 기능이 비활성화 상태입니다.");
             return result;
         }
+        final String apiUrl = llmApiUrl;   // 키보다 먼저 읽는다(함정 131)
         final String apiKey = usableApiKey();
         if (apiKey == null) {
             result.put("success", false);
@@ -1107,7 +1159,7 @@ public class LlmConfigService {
             result.put("error", apiKeyErrorMessage());
             return result;
         }
-        if (llmApiUrl == null || llmApiUrl.trim().isEmpty()) {
+        if (apiUrl == null || apiUrl.trim().isEmpty()) {
             result.put("success", false);
             result.put("errorCode", "NO_API_URL");
             result.put("error", "API URL이 설정되지 않았습니다.");
@@ -1141,7 +1193,7 @@ public class LlmConfigService {
                 ? Math.max(llmMaxOutputTokens, 8000)
                 : Math.max(llmMaxOutputTokens, 2000);
 
-            java.net.URL url = new java.net.URL(normalizeChatCompletionsUrl(llmApiUrl));
+            java.net.URL url = new java.net.URL(normalizeChatCompletionsUrl(apiUrl));
             java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
             if (!llmSslVerify && conn instanceof javax.net.ssl.HttpsURLConnection) {
                 disableSslVerification((javax.net.ssl.HttpsURLConnection) conn);
@@ -1305,9 +1357,10 @@ public class LlmConfigService {
                                    java.util.function.BiConsumer<String, Long> onDone,
                                    java.util.function.BiConsumer<String, String> onError) {
         if (!llmEnabled) { onError.accept("LLM_DISABLED", "AI 분석 기능이 비활성화 상태입니다."); return; }
+        final String apiUrl = llmApiUrl;   // 키보다 먼저 읽는다(함정 131)
         final String apiKey = usableApiKey();
         if (apiKey == null) { onError.accept("NO_API_KEY", apiKeyErrorMessage()); return; }
-        if (llmApiUrl == null || llmApiUrl.trim().isEmpty()) { onError.accept("NO_API_URL", "API URL이 설정되지 않았습니다."); return; }
+        if (apiUrl == null || apiUrl.trim().isEmpty()) { onError.accept("NO_API_URL", "API URL이 설정되지 않았습니다."); return; }
 
         long startTime = System.currentTimeMillis();
         logger.info("[AI-Chat-Stream] 스트리밍 요청 시작 — provider={}, model={}, messageCount={}",
@@ -1335,7 +1388,7 @@ public class LlmConfigService {
                 ? Math.max(llmMaxOutputTokens, 8000)
                 : Math.max(llmMaxOutputTokens, 2000);
 
-            java.net.URL url = new java.net.URL(normalizeChatCompletionsUrl(llmApiUrl));
+            java.net.URL url = new java.net.URL(normalizeChatCompletionsUrl(apiUrl));
             java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
             if (!llmSslVerify && conn instanceof javax.net.ssl.HttpsURLConnection) {
                 disableSslVerification((javax.net.ssl.HttpsURLConnection) conn);
@@ -1549,9 +1602,10 @@ public class LlmConfigService {
                                    java.util.function.BiConsumer<String, Long> onDone,
                                    java.util.function.BiConsumer<String, String> onError) {
         if (!llmEnabled) { onError.accept("LLM_DISABLED", "AI 분석 기능이 비활성화 상태입니다."); return; }
+        final String apiUrl = llmApiUrl;   // 키보다 먼저 읽는다(함정 131)
         final String apiKey = usableApiKey();
         if (apiKey == null) { onError.accept("NO_API_KEY", apiKeyErrorMessage()); return; }
-        if (llmApiUrl == null || llmApiUrl.trim().isEmpty()) { onError.accept("NO_API_URL", "API URL이 설정되지 않았습니다."); return; }
+        if (apiUrl == null || apiUrl.trim().isEmpty()) { onError.accept("NO_API_URL", "API URL이 설정되지 않았습니다."); return; }
 
         long startTime = System.currentTimeMillis();
         int approxAttachBytes = attachments.stream()
@@ -1567,7 +1621,7 @@ public class LlmConfigService {
                 ? Math.max(llmMaxOutputTokens, 8000)
                 : Math.max(llmMaxOutputTokens, 2000);
 
-            java.net.URL url = new java.net.URL(normalizeChatCompletionsUrl(llmApiUrl));
+            java.net.URL url = new java.net.URL(normalizeChatCompletionsUrl(apiUrl));
             java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
             if (!llmSslVerify && conn instanceof javax.net.ssl.HttpsURLConnection) {
                 disableSslVerification((javax.net.ssl.HttpsURLConnection) conn);

@@ -1,0 +1,115 @@
+/* sosreport 분석 화면 (2026-12-23).
+ * 틀은 core-dump.css·gc-log.css·thread-dump.css 를 그대로 쓴다 — 여기에는 sosreport 에만 있는 것(개요 표·소견 근거·원문 탭)만 둔다.
+ * 좌측 색 띠·그림자 카드·큰 둥근 모서리는 쓰지 않는다. */
+
+/* ── 목록 ─────────────────────────────────────────── */
+#sosTable td.sos-col-file { min-width: 240px; }
+#sosTable td.sos-col-file .hi-filename { word-break: break-all; white-space: normal; color: inherit; text-decoration: none; }
+#sosTable td.sos-col-file .hi-filename:hover { text-decoration: underline; }
+/* OS·커널 열은 길어도 한 줄 — 넘치면 줄임표(전체 값은 title). 넓어지면 오른쪽 작업 열이 표 밖으로 밀린다 */
+#sosTable td.sos-col-os { max-width: 230px; }
+#sosTable td.sos-col-os > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sosTable td.sos-col-file { min-width: 260px; }
+#sosTable td.sos-col-os { font-size: 12px; max-width: 280px; }
+#sosTable td.sos-col-os div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sosTable td.thd-nowrap, #sosTable th { white-space: nowrap; }
+@media (max-width: 1200px) { #sosTable .thd-hide-md { display: none; } }
+.thd-upload-side .thd-upload-hint:first-child { margin-top: 0; }
+.thd-upload-hint code { font-family: "JetBrains Mono", monospace; font-size: 10.5px; background: #F3F4F6; padding: 1px 4px; border-radius: 3px; color: #374151; }
+
+/* ── 종합 진단 ────────────────────────────────────── */
+.sos-verdict { border: 1px solid #E5E7EB; border-radius: 8px; background: #fff; padding: 12px 16px; margin-bottom: 14px; }
+.sos-verdict.sev-Critical { border-color: #FECACA; background: var(--gcl-sev-critical-bg); }
+.sos-verdict.sev-High { border-color: #FED7AA; background: var(--gcl-sev-high-bg); }
+.sos-verdict.sev-Medium { border-color: #FDE68A; background: var(--gcl-sev-medium-bg); }
+.sos-verdict-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sos-verdict-title { font-size: 14px; font-weight: 700; color: #111827; }
+.sos-verdict-points { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: #374151; line-height: 1.7; }
+.thd-sev.sev-Info { background: #6B7280; }
+.sos-stale { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #92400E; background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
+.sos-stale[hidden] { display: none; }
+
+/* ── 개요 ─────────────────────────────────────────── */
+.sos-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 16px; }
+@media (max-width: 1100px) { .sos-grid2 { grid-template-columns: minmax(0, 1fr); } }
+.sos-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 13px; }
+.sos-kv dt { color: #6B7280; font-size: 12px; white-space: nowrap; }
+.sos-kv dd { margin: 0; color: #111827; word-break: break-word; min-width: 0; }
+.sos-kv dd.mono { font-family: "JetBrains Mono", monospace; font-size: 12px; word-break: break-all; }
+@media (max-width: 560px) { .sos-kv { grid-template-columns: minmax(0, 1fr); gap: 1px 0; } .sos-kv dd { margin-bottom: 6px; } }
+.sos-table td.mono { font-family: "JetBrains Mono", monospace; font-size: 11.5px; }
+.sos-table td.sos-dim { color: #6B7280; }
+.sos-table td.sos-cmd { max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+.sos-table td.sos-none { color: #9CA3AF; text-align: center; padding: 16px; }
+.sos-table td.warn, .sos-bar-v.warn { color: var(--gcl-sev-high); font-weight: 600; }
+.sos-table td.bad, .sos-bar-v.bad { color: var(--gcl-sev-critical); font-weight: 700; }
+.sos-table th { cursor: default; }
+.sos-bar { display: inline-block; vertical-align: middle; width: 90px; height: 6px; background: #F3F4F6; border-radius: 3px; overflow: hidden; margin-right: 8px; }
+.sos-bar i { display: block; height: 100%; background: #60A5FA; }
+.sos-bar.warn i { background: var(--gcl-sev-high); }
+.sos-bar.bad i { background: var(--gcl-sev-critical); }
+.sos-bar-v { font-variant-numeric: tabular-nums; font-size: 12px; }
+
+.sos-pre { margin: 0; font-family: "JetBrains Mono", "SF Mono", monospace; font-size: 11.5px; line-height: 1.55; color: #1F2937; background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 6px; padding: 10px 12px; overflow: auto; white-space: pre; tab-size: 8; }
+#sosXsosText { max-height: 520px; }
+
+/* ── 소견 ─────────────────────────────────────────── */
+.sos-area { font-size: 11px; color: #6B7280; font-weight: 600; }
+.sos-ev { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 12px; }
+.sos-ev-item { display: inline-flex; gap: 6px; min-width: 0; }
+.sos-ev-k { color: #6B7280; white-space: nowrap; }
+.sos-ev-v { color: #111827; font-variant-numeric: tabular-nums; word-break: break-all; }
+.sos-basis { margin-top: 8px; max-height: 190px; background: rgba(255,255,255,.7); }
+.sos-finding-foot { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 12px; color: #6B7280; }
+.sos-link { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: var(--pri-600, #2563EB); cursor: pointer; text-align: left; }
+.sos-link:hover { text-decoration: underline; }
+.sos-link .mono { font-family: "JetBrains Mono", monospace; font-size: 11px; }
+.gcl-finding.flash { outline: 2px solid var(--pri-500, #3B82F6); outline-offset: 1px; }
+
+/* ── 원문 ─────────────────────────────────────────── */
+.sos-raw { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 1000px) { .sos-raw { grid-template-columns: minmax(0, 1fr); } }
+.sos-raw-side { background: #fff; border: 1px solid #E5E7EB; border-radius: 8px; min-width: 0; }
+.sos-raw-search { padding: 8px; border-bottom: 1px solid #F3F4F6; }
+.sos-raw-search .cd-input { width: 100%; }
+.sos-tree { max-height: 620px; overflow: auto; padding: 4px 0; font-size: 12px; }
+@media (max-width: 1000px) { .sos-tree { max-height: 260px; } }
+.sos-tree-foot { padding: 6px 10px; border-top: 1px solid #F3F4F6; font-size: 11px; color: #9CA3AF; }
+.sos-tree-msg { padding: 10px 12px; font-size: 12px; color: #9CA3AF; display: flex; align-items: center; gap: 8px; }
+.sos-kids { padding-left: 14px; }
+.sos-kids[hidden] { display: none; }
+.sos-node-row { appearance: none; border: 0; background: none; width: 100%; display: flex; align-items: center; gap: 6px; padding: 3px 10px; font: inherit; font-family: "JetBrains Mono", monospace; font-size: 11.5px; color: #374151; cursor: pointer; text-align: left; min-width: 0; }
+.sos-node-row:hover { background: #F3F4F6; }
+.sos-node-row:focus-visible { outline: 2px solid var(--pri-500, #3B82F6); outline-offset: -2px; }
+.sos-node.file > .sos-node-row { padding-left: 24px; }
+.sos-node.file.flat > .sos-node-row { padding-left: 10px; }
+.sos-node-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sos-node.flat .sos-node-name { direction: rtl; text-align: left; }
+.sos-node-name.link { color: #6B7280; font-style: italic; }
+.sos-node.dir > .sos-node-row .sos-node-name { font-weight: 600; color: #111827; }
+.sos-node-size { flex: 0 0 auto; color: #9CA3AF; font-size: 10.5px; }
+.sos-caret { flex: 0 0 8px; width: 0; height: 0; border-left: 5px solid #9CA3AF; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s; }
+.sos-node.dir[aria-expanded="true"] > .sos-node-row .sos-caret { transform: rotate(90deg); }
+
+.sos-raw-main { min-width: 0; }
+.sos-find { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.sos-find .cd-input { width: 300px; max-width: 100%; }
+.sos-hits { border: 1px solid #E5E7EB; border-radius: 8px; background: #fff; margin-bottom: 10px; }
+.sos-hits[hidden] { display: none; }
+.sos-hits-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 12px; border-bottom: 1px solid #F3F4F6; font-size: 12px; color: #6B7280; }
+.sos-hits-list { max-height: 260px; overflow: auto; }
+.sos-hit-file { position: sticky; top: 0; background: #F9FAFB; padding: 4px 12px; font-size: 11px; color: #374151; font-weight: 600; border-bottom: 1px solid #F3F4F6; word-break: break-all; }
+.sos-hit { appearance: none; border: 0; background: none; width: 100%; display: flex; gap: 10px; padding: 3px 12px; font: inherit; font-family: "JetBrains Mono", monospace; font-size: 11.5px; color: #1F2937; cursor: pointer; text-align: left; }
+.sos-hit:hover { background: #EFF6FF; }
+.sos-hit-no { flex: 0 0 52px; text-align: right; color: #9CA3AF; font-variant-numeric: tabular-nums; }
+.sos-hit-text { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sos-view-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 2px 6px; font-size: 12px; }
+.sos-view-head[hidden] { display: none; }
+.sos-view-head .spacer { margin-left: auto; }
+.sos-view-path { font-family: "JetBrains Mono", monospace; color: #111827; font-weight: 600; word-break: break-all; }
+.sos-view-size { color: #6B7280; }
+.sos-view { height: 620px; background: #fff; }
+@media (max-width: 1000px) { .sos-view { height: 420px; } }
+.sos-view-empty { color: #9CA3AF; font-family: inherit; white-space: normal; }
+.sos-line-hit { background: #FEF08A; color: inherit; }
+.sos-ai-cmds { white-space: pre-wrap; word-break: break-all; }

@@ -133,11 +133,35 @@
         }
 
         /* ── Chat area ──────────────────────────────── */
-        .chat-area { flex: 1; display: flex; flex-direction: column; background: #FAFBFC; }
+        .chat-area { flex: 1; display: flex; flex-direction: column; background: #FAFBFC; position: relative; }
         .chat-messages {
             flex: 1; overflow-y: auto; padding: 24px;
             display: flex; flex-direction: column; gap: 12px;
             max-width: 800px; width: 100%; margin: 0 auto;
+            transition: opacity .2s ease-out;
+        }
+        /* 대화 내용 로딩(2026-12-22) — 채팅을 누르면 지금 내용이 흐려지며 사라지고(.is-loading, 0.15초),
+           응답이 150ms 안에 오지 않으면 스피너가 페이드인한다(.chat-msg-loading.is-visible).
+           응답이 오면 스피너는 페이드아웃, 새 내용은 투명에서 페이드인(0.2초). 스피너가 보였으면 최소 300ms 는 머문다.
+           값은 목록 스피너(afterSessionSpinner)·메모장 이력 창과 같다. 스피너의 top·height 는 JS 가 #chatMessages 에 맞춘다
+           (입력칸을 뺀 대화 영역의 가운데). 끄는 쪽은 visibility 를 늦게 내려 페이드아웃이 끝까지 보이게 한다. */
+        .chat-messages.is-loading { opacity: 0; pointer-events: none; transition-duration: .15s; }
+        .chat-msg-loading {
+            position: absolute; left: 0; right: 0; top: 0; bottom: 0;
+            display: flex; align-items: center; justify-content: center;
+            pointer-events: none; opacity: 0; visibility: hidden;
+            transition: opacity .2s ease-out, visibility 0s linear .2s;
+        }
+        .chat-msg-loading.is-visible { opacity: 1; visibility: visible; transition: opacity .2s ease-out, visibility 0s; }
+        .chat-msg-loading-box { display: inline-flex; align-items: center; gap: 10px; color: #6B7280; font-size: 13px; }
+        .chat-load-error { margin: auto; text-align: center; color: #6B7280; font-size: 13px; line-height: 1.7; }
+        .chat-load-retry {
+            margin-top: 10px; padding: 6px 14px; border: 1px solid #D1D5DB; border-radius: 6px; background: #fff;
+            color: #374151; font-family: inherit; font-size: 12px; font-weight: 600; line-height: 18px; cursor: pointer;
+        }
+        .chat-load-retry:hover { border-color: #2563EB; color: #2563EB; }
+        @media (prefers-reduced-motion: reduce) {
+            .chat-messages, .chat-msg-loading, .chat-msg-loading.is-visible { transition: none; }
         }
         .chat-messages::-webkit-scrollbar { width: 5px; }
         .chat-messages::-webkit-scrollbar-thumb { background: #D1D5DB; border-radius: 3px; }
@@ -311,6 +335,10 @@
             <div style="font-size:13px">좌측에서 채팅을 선택하거나 새 채팅을 시작하세요.</div>
         </div>
         <div class="chat-messages" id="chatMessages" style="display:none"></div>
+        <!-- 대화 내용 로딩 스피너 — startChatLoading/finishChatLoading 만 켜고 끈다 -->
+        <div class="chat-msg-loading" id="chatLoading">
+            <span class="chat-msg-loading-box" role="status"><span class="tb-spinner" aria-hidden="true"></span>대화 내용을 불러오는 중…</span>
+        </div>
         <div class="attach-preview-bar" id="chatAttachBar" style="display:none"></div>
         <div class="chat-input-area" id="chatInputArea" style="display:none">
             <input type="file" class="chat-file-input" accept="image/jpeg,image/png,image/gif,image/webp,text/plain,text/csv,text/markdown,application/json,application/xml,.log,.txt,.text,.csv,.tsv,.json,.xml,.md,.markdown,.yaml,.yml,.properties,.conf,.ini,.out,.trace,.gc,.diff,.patch" multiple
@@ -580,12 +608,15 @@ function createNewSession() {
 }
 
 function selectSession(id) {
+    /* 이미 열려 있거나 불러오는 중인 채팅을 다시 누르면(더블클릭·모바일에서 목록 갔다 같은 채팅) 다시 읽지 않는다 —
+       읽으면 내용이 페이드로 깜빡이고, 답변 스트리밍 중이면 그리던 말풍선이 지워졌다. 실패한 채팅은 다시 읽는다. */
+    var reload = !(id === _activeSessionId && (_msgLoadedId === id || _msgPendingId === id));
     _activeSessionId = id;
     document.getElementById('chatEmptyState').style.display = 'none';
     document.getElementById('chatMessages').style.display = '';
     document.getElementById('chatInputArea').style.display = '';
     renderSessionList();
-    loadMessages(id);
+    if (reload) loadMessages(id);
     // 모바일에서는 채팅 본문이 보이도록 배너 자동 닫기 + 인라인 사이드바→채팅 영역 전환
     if (window.innerWidth <= 900 && typeof closeMobileBanner === 'function') {
         closeMobileBanner();
@@ -607,6 +638,7 @@ function deleteSession(id) {
     .then(function(d) {
         if (d.success) {
             if (_activeSessionId === id) {
+                cancelChatLoading();   // 불러오던 중이면 스피너를 내리고 늦게 온 응답을 버린다
                 _activeSessionId = null;
                 _messages = [];
                 document.getElementById('chatMessages').innerHTML = '';
@@ -708,32 +740,143 @@ function cancelRenameSession(id, inputEl) {
 
 // ── 메시지 ─────────────────────────────────────────────
 
+/* 대화 내용 로딩 스피너 + 페이드인/아웃(2026-12-22) — 채팅을 누르면 지금 내용이 흐려지며 사라지고, 150ms 안에 응답이
+   없으면 스피너가 페이드인한다. 응답이 오면 스피너는 페이드아웃하고 새 내용이 투명에서 페이드인한다.
+   스피너가 나타나기 시작했으면 최소 300ms 는 보인 뒤 바꾼다(목록 스피너 afterSessionSpinner 와 같은 값 — 번쩍임 방지).
+   빠른 응답(150ms 미만)에선 스피너 없이 내용만 바뀌며 페이드인한다.
+   켜고 끄는 곳은 startChatLoading / finishChatLoading / cancelChatLoading 세 함수뿐이다. */
+var MSG_SPIN_DELAY_MS = 150;
+var MSG_SPIN_MIN_MS   = 300;
+var _msgReq = 0;            // 대화 내용 요청 순번 — 채팅을 연달아 누르면 늦게 온 옛 응답을 버린다
+var _msgLoadedId = null;    // _messages 가 어느 채팅의 기록인가 — 불러오기 전·실패 시엔 보내지 않는다(앞 채팅 맥락이 섞인다)
+var _msgPendingId = null;   // 지금 불러오는 채팅(응답을 그리기 전까지)
+var _msgSpinTimer = null;
+var _msgSpinShownAt = 0;    // 스피너가 나타나기 시작한 시각(0 = 안 보임)
+
+function startChatLoading() {
+    var msgs = document.getElementById('chatMessages');
+    msgs.classList.add('is-loading');          // 지금 내용 페이드아웃
+    msgs.setAttribute('aria-busy', 'true');
+    clearTimeout(_msgSpinTimer);
+    if (_msgSpinShownAt) return;                // 이미 보이는 중(연달아 누름) — 그대로 둔다
+    _msgSpinTimer = setTimeout(function() {
+        _msgSpinTimer = null;
+        var ov = document.getElementById('chatLoading');
+        ov.style.top = msgs.offsetTop + 'px';   // 입력칸을 뺀 대화 영역의 가운데에 둔다
+        ov.style.height = msgs.offsetHeight + 'px';
+        ov.classList.add('is-visible');
+        _msgSpinShownAt = Date.now();
+    }, MSG_SPIN_DELAY_MS);
+}
+
+/** 응답을 그린다 — 스피너가 보였으면 최소 표시 시간을 채운 뒤 스피너를 페이드아웃하고, render() 로 그린 새 내용을 페이드인한다. */
+function finishChatLoading(seq, render) {
+    clearTimeout(_msgSpinTimer);
+    _msgSpinTimer = null;
+    var wait = _msgSpinShownAt ? _msgSpinShownAt + MSG_SPIN_MIN_MS - Date.now() : 0;
+    var run = function() {
+        if (seq !== _msgReq) return;            // 기다리는 사이 다른 채팅을 눌렀다 — 새 요청이 그린다
+        document.getElementById('chatLoading').classList.remove('is-visible');
+        _msgSpinShownAt = 0;
+        _msgPendingId = null;
+        var msgs = document.getElementById('chatMessages');
+        // 새 내용은 투명에서 시작한다 — 옛 내용이 반쯤 흐려진 채(빠른 응답) 바뀌지 않게
+        msgs.style.transition = 'none';
+        msgs.classList.add('is-loading');
+        void msgs.offsetWidth;
+        msgs.style.transition = '';
+        try {
+            render();
+        } finally {
+            msgs.classList.remove('is-loading');    // 새 내용 페이드인 — 그리다 실패해도 투명한 채로 남지 않게
+            msgs.removeAttribute('aria-busy');
+        }
+    };
+    if (wait > 0) setTimeout(run, wait); else run();
+}
+
+/** 불러오던 것을 버린다(보던 채팅 삭제). 늦게 온 응답은 순번으로 버려진다. */
+function cancelChatLoading() {
+    _msgReq++;
+    _msgLoadedId = null;
+    _msgPendingId = null;
+    clearTimeout(_msgSpinTimer);
+    _msgSpinTimer = null;
+    _msgSpinShownAt = 0;
+    document.getElementById('chatLoading').classList.remove('is-visible');
+    var msgs = document.getElementById('chatMessages');
+    msgs.classList.remove('is-loading');
+    msgs.removeAttribute('aria-busy');
+}
+
 function loadMessages(sessionId) {
+    var seq = ++_msgReq;
+    _msgLoadedId = null;
+    _msgPendingId = sessionId;
+    startChatLoading();
     fetch('/api/ai-chat/sessions/' + sessionId + '/messages')
+    .then(checkAuth)
     .then(function(r){ return r.json(); })
     .then(function(messages) {
-        _messages = messages.map(function(m) { return { role: m.role, content: m.content }; });
-        var container = document.getElementById('chatMessages');
-        container.innerHTML = '';
-        if (!messages.length) {
-            var div = document.createElement('div');
-            div.className = 'chat-msg chat-msg-welcome';
-            div.innerHTML = '<strong>AI Chat</strong><br>질문을 입력하여 대화를 시작하세요.';
-            container.appendChild(div);
-            appendUsageNotice(null);
-        } else {
-            var lastDate = '';
-            messages.forEach(function(m) {
-                var dateStr = extractDate(m.createdAt);
-                if (dateStr && dateStr !== lastDate) {
-                    appendDateSep(dateStr, dayKeyOf(m.createdAt));
-                    lastDate = dateStr;
-                }
-                appendMsg(m.role, m.content, m.createdAt);
-            });
-            appendUsageNotice(messages[messages.length - 1].createdAt);
+        if (!Array.isArray(messages)) {
+            var bad = new Error('대화 내용 응답이 배열이 아니다');
+            bad.userMessage = messages && messages.error;   // 404 '세션을 찾을 수 없습니다.' 등 서버 문구
+            throw bad;
         }
-        container.scrollTop = container.scrollHeight;
+        if (seq !== _msgReq) return;
+        finishChatLoading(seq, function() {
+            _messages = messages.map(function(m) { return { role: m.role, content: m.content }; });
+            var container = document.getElementById('chatMessages');
+            container.innerHTML = '';
+            if (!messages.length) {
+                var div = document.createElement('div');
+                div.className = 'chat-msg chat-msg-welcome';
+                div.innerHTML = '<strong>AI Chat</strong><br>질문을 입력하여 대화를 시작하세요.';
+                container.appendChild(div);
+                appendUsageNotice(null);
+            } else {
+                var lastDate = '';
+                messages.forEach(function(m) {
+                    var dateStr = extractDate(m.createdAt);
+                    if (dateStr && dateStr !== lastDate) {
+                        appendDateSep(dateStr, dayKeyOf(m.createdAt));
+                        lastDate = dateStr;
+                    }
+                    appendMsg(m.role, m.content, m.createdAt);
+                });
+                appendUsageNotice(messages[messages.length - 1].createdAt);
+            }
+            container.scrollTop = container.scrollHeight;
+            _msgLoadedId = sessionId;   // 다 그린 뒤에야 보낼 수 있다
+        });
+    })
+    .catch(function(e) {
+        if (window.Common) Common.logError('[AI-Chat] 대화 내용 조회 실패', e);
+        if (seq !== _msgReq) return;
+        // 스피너를 내리고 '다시 시도' 를 둔다(안 내리면 영영 돈다). 앞 채팅의 기록으로 보내지 않게 _messages 도 비운다.
+        var detail = (e && e.userMessage)
+            || (e && e.message && e.message.indexOf('로그인이 만료') >= 0 ? e.message : '');   // checkAuth 문구
+        finishChatLoading(seq, function() {
+            _messages = [];
+            var container = document.getElementById('chatMessages');
+            container.innerHTML = '';
+            var box = document.createElement('div');
+            box.className = 'chat-load-error';
+            box.setAttribute('role', 'alert');
+            box.appendChild(document.createTextNode('대화 내용을 불러오지 못했습니다.'));
+            if (detail) {
+                box.appendChild(document.createElement('br'));
+                box.appendChild(document.createTextNode(detail));
+            }
+            var retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'chat-load-retry';
+            retry.textContent = '다시 시도';
+            retry.addEventListener('click', function() { loadMessages(sessionId); });
+            box.appendChild(document.createElement('br'));
+            box.appendChild(retry);
+            container.appendChild(box);
+        });
     });
 }
 
@@ -924,6 +1067,8 @@ function extractTime(dt) {
 
 function sendMessage() {
     if (_sending || !_activeSessionId) return;
+    // 대화 내용을 불러오는 중·실패 — _messages 가 앞 채팅의 기록이라 그대로 보내면 맥락이 섞인다. 문구는 입력칸에 남는다.
+    if (_msgLoadedId !== _activeSessionId) return;
     if (window.LlmGuard && LlmGuard.isOpen()) return;   // 민감정보 확인 창이 떠 있는 동안은 보내지 않는다
     var input = document.getElementById('chatInput');
     var text = input.value.trim();

@@ -1,0 +1,3 @@
+# 로그 줄 위조 차단(보안 조치 S6-002) — 로그 설정 직후, 빈이 만들어지기 전에 돌아야 해 여기서 등록한다
+org.springframework.context.ApplicationListener=\
+com.heapdump.analyzer.logging.LineSafeLoggingListener

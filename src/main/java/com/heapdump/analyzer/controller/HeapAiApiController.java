@@ -14,6 +14,7 @@ import com.heapdump.analyzer.service.llmguard.InputVerdict;
 import com.heapdump.analyzer.service.llmguard.LlmGuardService;
 import com.heapdump.analyzer.service.llmguard.MaskResult;
 import com.heapdump.analyzer.util.AuthUtil;
+import com.heapdump.analyzer.util.PersistOutcome;
 import com.heapdump.analyzer.util.FilenameValidator;
 import com.heapdump.analyzer.util.LlmGuardContext;
 import com.heapdump.analyzer.service.promptsecurity.PromptSecurityService;
@@ -126,10 +127,11 @@ public class HeapAiApiController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> setLlmEnabled(@RequestParam boolean enabled,
                                                              Authentication authentication) {
-        analyzerService.setLlmEnabled(enabled);
+        boolean persisted = analyzerService.setLlmEnabled(enabled);
         logger.info("[LLM-Config] action=enabled value={} by={}", enabled, who(authentication));
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
+        PersistOutcome.put(resp, persisted);
         resp.put("enabled", enabled);
         return ResponseEntity.ok(resp);
     }
@@ -153,22 +155,39 @@ public class HeapAiApiController {
         }
         if (model == null) model = llmConfig.getLlmModel();
 
-        analyzerService.setLlmConfig(provider, apiUrl, model, maxIn, maxOut);
+        // 주소의 서버를 바꿀 때만 필요하다(S5-015). 값·마스킹 모두 로그에 남기지 않는다
+        String newApiKey = body.get("apiKey") instanceof String ? (String) body.get("apiKey") : null;
+        boolean persisted;   // 저장할 때마다 설정 전체를 쓰므로 마지막 결과가 최종 상태다(S6-003)
+        try {
+            persisted = analyzerService.setLlmConfig(provider, apiUrl, model, maxIn, maxOut, newApiKey);
+        } catch (LlmConfigService.ApiKeyReentryRequiredException e) {
+            logger.warn("[LLM-Config] action=update-config result=REJECTED reason=key-reentry-required apiUrl={} by={}",
+                    safeUrl(apiUrl), who(authentication));
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("success", false);
+            err.put("code", "LLM_KEY_REENTRY_REQUIRED");
+            err.put("error", e.getMessage());
+            return ResponseEntity.badRequest().body(err);
+        }
 
         if (body.containsKey("sslVerify")) {
             boolean sslVerify = Boolean.parseBoolean(String.valueOf(body.get("sslVerify")));
-            analyzerService.setLlmSslVerify(sslVerify);
+            persisted = analyzerService.setLlmSslVerify(sslVerify);
         }
-        logger.info("[LLM-Config] action=update-config provider={} apiUrl={} model={} maxInputTokens={} maxOutputTokens={} sslVerify={} by={}",
+        logger.info("[LLM-Config] action=update-config provider={} apiUrl={} model={} maxInputTokens={} maxOutputTokens={} sslVerify={} keyChanged={} by={}",
                 AuthUtil.logSafe(llmConfig.getLlmProvider()), safeUrl(llmConfig.getLlmApiUrl()),
                 AuthUtil.logSafe(llmConfig.getLlmModel()), llmConfig.getLlmMaxInputTokens(),
-                llmConfig.getLlmMaxOutputTokens(), llmConfig.isLlmSslVerify(), who(authentication));
+                llmConfig.getLlmMaxOutputTokens(), llmConfig.isLlmSslVerify(),
+                newApiKey != null && !newApiKey.trim().isEmpty(), who(authentication));
 
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
+        PersistOutcome.put(resp, persisted);
         resp.put("provider", provider);
         resp.put("apiUrl", apiUrl);
         resp.put("model", model);
+        resp.put("apiKeySet", llmConfig.isLlmApiKeySet());
+        resp.put("apiKeyMasked", llmConfig.getLlmApiKeyMasked());
         resp.put("sslVerify", llmConfig.isLlmSslVerify());
         resp.put("fileAttachEnabled", llmConfig.isLlmFileAttachEnabled());
         resp.put("fileAttachCapable", llmConfig.isFileAttachCapable());
@@ -181,12 +200,13 @@ public class HeapAiApiController {
                                                             Authentication authentication) {
         String key = body.get("apiKey");
         if (key == null) key = "";
-        analyzerService.setLlmApiKey(key.trim());
+        boolean persisted = analyzerService.setLlmApiKey(key.trim());
         // 키 값·마스킹 값 모두 남기지 않는다 — 설정됐는지(빈 값이면 삭제)만
         logger.info("[LLM-Config] action=update-apikey changed=true apiKeySet={} by={}",
                 llmConfig.isLlmApiKeySet(), who(authentication));
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
+        PersistOutcome.put(resp, persisted);
         resp.put("apiKeySet", llmConfig.isLlmApiKeySet());
         resp.put("apiKeyMasked", llmConfig.getLlmApiKeyMasked());
         return ResponseEntity.ok(resp);
@@ -794,12 +814,13 @@ public class HeapAiApiController {
     public ResponseEntity<Map<String, Object>> saveChatPrompt(@RequestBody Map<String, String> body,
                                                               Authentication authentication) {
         String prompt = body.get("prompt");
-        analyzerService.setLlmChatSystemPrompt(prompt);
+        boolean persisted = analyzerService.setLlmChatSystemPrompt(prompt);
         // 프롬프트 본문은 길고 자유 입력이라 길이만 남긴다
         logger.info("[LLM-Config] action=update-chat-prompt length={} by={}",
                 prompt == null ? 0 : prompt.length(), who(authentication));
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
+        PersistOutcome.put(res, persisted);
         res.put("prompt", llmConfig.getLlmChatSystemPrompt());
         return ResponseEntity.ok(res);
     }
@@ -809,10 +830,11 @@ public class HeapAiApiController {
     public ResponseEntity<Map<String, Object>> setChatRestoreMode(@RequestBody Map<String, Object> body,
                                                                   Authentication authentication) {
         boolean include = Boolean.TRUE.equals(body.get("includeHistory"));
-        analyzerService.setLlmChatRestoreIncludeHistory(include);
+        boolean persisted = analyzerService.setLlmChatRestoreIncludeHistory(include);
         logger.info("[LLM-Config] action=chat-restore-mode includeHistory={} by={}", include, who(authentication));
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
+        PersistOutcome.put(res, persisted);
         res.put("includeHistory", llmConfig.isLlmChatRestoreIncludeHistory());
         return ResponseEntity.ok(res);
     }
@@ -821,11 +843,12 @@ public class HeapAiApiController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> setFileAttachEnabled(@RequestParam boolean enabled,
                                                                     Authentication authentication) {
-        analyzerService.setLlmFileAttachEnabled(enabled);
+        boolean persisted = analyzerService.setLlmFileAttachEnabled(enabled);
         logger.info("[LLM-Config] action=file-attach enabled={} provider={} by={}",
                 enabled, AuthUtil.logSafe(llmConfig.getLlmProvider()), who(authentication));
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
+        PersistOutcome.put(res, persisted);
         res.put("fileAttachEnabled", llmConfig.isLlmFileAttachEnabled());
         res.put("fileAttachCapable", llmConfig.isFileAttachCapable());
         return ResponseEntity.ok(res);
@@ -846,7 +869,7 @@ public class HeapAiApiController {
         int perDay     = intOrDefault(body.get("perDay"),     rateLimitService.getLlmRateLimitPerDay());
         int concurrent = intOrDefault(body.get("concurrent"), rateLimitService.getLlmRateLimitConcurrent());
 
-        analyzerService.setLlmRateLimit(enabled, perSecond, perMinute, perDay, concurrent);
+        boolean persisted = analyzerService.setLlmRateLimit(enabled, perSecond, perMinute, perDay, concurrent);
         logger.info("[LLM-Config] action=update-ratelimit enabled={} perSecond={} perMinute={} perDay={} concurrent={} by={}",
                 rateLimitService.isLlmRateLimitEnabled(), rateLimitService.getLlmRateLimitPerSecond(),
                 rateLimitService.getLlmRateLimitPerMinute(), rateLimitService.getLlmRateLimitPerDay(),
@@ -855,6 +878,7 @@ public class HeapAiApiController {
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
+        PersistOutcome.put(res, persisted);
         res.putAll(rateLimitView());
         return ResponseEntity.ok(res);
     }
@@ -989,13 +1013,14 @@ public class HeapAiApiController {
         int overlap   = parseInt(body.get("overlap"), 120);
         int maxPerDoc = parseInt(body.get("maxChunksPerDoc"), 3);
         int maxTotal  = parseInt(body.get("maxTotalChars"), 6000);
-        analyzerService.setRagChunkingConfig(enabled, strategy, size, overlap, maxPerDoc, maxTotal);
+        boolean persisted = analyzerService.setRagChunkingConfig(enabled, strategy, size, overlap, maxPerDoc, maxTotal);
         logger.info("[RAG] action=update-chunking enabled={} strategy={} size={} overlap={} maxChunksPerDoc={} maxTotalChars={} by={}",
                 ragConfig.isRagChunkingEnabled(), AuthUtil.logSafe(ragConfig.getRagChunkingStrategy()),
                 ragConfig.getRagChunkingSize(), ragConfig.getRagChunkingOverlap(),
                 ragConfig.getRagChunkingMaxChunksPerDoc(), ragConfig.getRagChunkingMaxTotalChars(), who(authentication));
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
+        PersistOutcome.put(res, persisted);
         res.put("enabled", ragConfig.isRagChunkingEnabled());
         res.put("strategy", ragConfig.getRagChunkingStrategy());
         res.put("size", ragConfig.getRagChunkingSize());
@@ -1099,7 +1124,7 @@ public class HeapAiApiController {
         String password = body.containsKey("password") ? (String) body.get("password") : null;
         String apiKey   = body.containsKey("apiKey")   ? (String) body.get("apiKey")   : null;
 
-        analyzerService.setRagConfig(url, authType, username, password, apiKey, index, sslVerify,
+        boolean persisted = analyzerService.setRagConfig(url, authType, username, password, apiKey, index, sslVerify,
                 searchMode, textField, topK, minScore, timeoutSec);
 
         String semQueryType    = body.containsKey("semanticQueryType")    ? (String) body.get("semanticQueryType")    : null;
@@ -1107,7 +1132,7 @@ public class HeapAiApiController {
         String semTokensField  = body.containsKey("semanticTokensField")  ? (String) body.get("semanticTokensField")  : null;
         String semField        = body.containsKey("semanticField")        ? (String) body.get("semanticField")        : null;
         if (semQueryType != null || semModelId != null || semTokensField != null || semField != null) {
-            analyzerService.setRagSemanticConfig(semQueryType, semModelId, semTokensField, semField);
+            persisted = analyzerService.setRagSemanticConfig(semQueryType, semModelId, semTokensField, semField);
         }
 
         String embProvider    = body.containsKey("embeddingProvider") ? (String) body.get("embeddingProvider") : null;
@@ -1120,7 +1145,7 @@ public class HeapAiApiController {
         int    knnCandidates  = body.containsKey("knnNumCandidates")  ? parseInt(body.get("knnNumCandidates"), -1)  : -1;
         if (embProvider != null || embApiUrl != null || embApiKey != null || embModel != null
                 || embDim > 0 || embTimeout > 0 || knnVectorField != null || knnCandidates > 0) {
-            analyzerService.setRagEmbeddingConfig(embProvider, embApiUrl, embApiKey, embModel,
+            persisted = analyzerService.setRagEmbeddingConfig(embProvider, embApiUrl, embApiKey, embModel,
                     embDim, embTimeout, knnVectorField, knnCandidates);
         }
 
@@ -1138,7 +1163,7 @@ public class HeapAiApiController {
                 || chCollection != null || chAuthType != null || chToken != null
                 || chSpace != null || chTimeout > 0 || body.containsKey("chromaSslVerify")) {
             boolean chSsl = !Boolean.FALSE.equals(body.get("chromaSslVerify"));
-            analyzerService.setRagChromaConfig(chUrl, chApiPath, chTenant, chDatabase, chCollection,
+            persisted = analyzerService.setRagChromaConfig(chUrl, chApiPath, chTenant, chDatabase, chCollection,
                     chAuthType, chToken, chSpace, chTimeout, chSsl);
         }
         // 시크릿 4종은 값 없이 '바꾸려 보냈는지'(키 있음·null 아님 — 빈 값은 삭제)만 남긴다
@@ -1153,6 +1178,7 @@ public class HeapAiApiController {
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("success", true);
+        PersistOutcome.put(res, persisted);
         res.put("url", ragConfig.getRagElasticsearchUrl());
         res.put("index", ragConfig.getRagIndex());
         res.put("searchMode", ragConfig.getRagSearchMode());

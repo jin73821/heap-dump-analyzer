@@ -585,19 +585,9 @@ public class CoreDumpSysrootService {
         ctx.extracted++;
     }
 
+    /** 압축 판별·해제는 {@link com.heapdump.analyzer.util.SafeArchive} 가 단일 출처다(2026-12-23). */
     private static InputStream maybeDecompress(InputStream in) throws IOException {
-        in.mark(8);
-        byte[] h = new byte[6];
-        int n = in.readNBytes(h, 0, h.length);
-        in.reset();
-        if (n >= 2 && (h[0] & 0xff) == 0x1f && (h[1] & 0xff) == 0x8b)
-            return new GzipCompressorInputStream(in, true);
-        if (n >= 3 && h[0] == 'B' && h[1] == 'Z' && h[2] == 'h')
-            return new BZip2CompressorInputStream(in, true);
-        if (n >= 6 && (h[0] & 0xff) == 0xfd && h[1] == '7' && h[2] == 'z'
-                && h[3] == 'X' && h[4] == 'Z' && h[5] == 0)
-            return new XZCompressorInputStream(in, true);
-        return in;
+        return com.heapdump.analyzer.util.SafeArchive.openDecompressed(in, 0);
     }
 
     private static boolean hasDotDotSegment(String name) {

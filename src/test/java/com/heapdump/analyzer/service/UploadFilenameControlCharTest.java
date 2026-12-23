@@ -107,7 +107,8 @@ class UploadFilenameControlCharTest {
                 new String[]{"HeapFileApiController", "originalName"},
                 new String[]{"HeapDumpViewController", "originalName"},
                 new String[]{"CoreDumpApiController", "originalName"},
-                new String[]{"ThreadDumpApiController", "name"})) {
+                new String[]{"ThreadDumpApiController", "name"},
+                new String[]{"SosReportApiController", "name"})) {
             String src = Files.readString(Path.of("src/main/java/com/heapdump/analyzer/controller/" + spec[0] + ".java"),
                     StandardCharsets.UTF_8);
             // 로그 인자 자리(쉼표 뒤)에 이름이 맨몸으로 오는 것 — logSafe(originalName) 은 괄호 뒤라 대상이 아니다

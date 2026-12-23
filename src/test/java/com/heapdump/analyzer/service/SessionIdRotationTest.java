@@ -137,4 +137,28 @@ class SessionIdRotationTest {
         assertTrue(svc.upgradeAfterPasswordChange(bare, res));
         Mockito.verify(history, Mockito.never()).moveSessionId(anyString(), anyString());
     }
+
+    @Test
+    @DisplayName("S5-016: 두 승격 모두 세션에 저장한 인증 객체에 비밀번호 해시가 없다")
+    void promotedPrincipalHasNoPasswordHash() {
+        String hash = "$2a$10$hash-must-not-be-stored";
+        Mockito.when(uds.loadUserByUsername("alice")).thenAnswer(i ->
+                org.springframework.security.core.userdetails.User.withUsername("alice").password(hash).roles("USER").build());
+        authenticateAs(TwoFactorAuthenticationSuccessHandler.ROLE_PRE_AUTH);
+        assertEquals(TwoFactorService.LoginCompletion.COMPLETE, svc.completeAuthentication(req, res));
+        assertNoHashInSession(hash);
+
+        authenticateAs(PasswordPolicyConfigService.ROLE_PWD_EXPIRED);
+        assertTrue(svc.upgradeAfterPasswordChange(req, res));
+        assertNoHashInSession(hash);
+    }
+
+    /** Spring Session JDBC 와 같은 Java 직렬화 결과에서 찾는다. */
+    private void assertNoHashInSession(String hash) {
+        Object ctx = session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        String bytes = new String(org.springframework.util.SerializationUtils.serialize(ctx),
+                java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertTrue(bytes.contains("alice"));
+        assertFalse(bytes.contains(hash), "세션에 저장되는 인증 객체에 비밀번호 해시가 남아 있다");
+    }
 }

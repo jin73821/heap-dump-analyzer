@@ -4,8 +4,8 @@
 <div th:fragment="banner">
 
 <!-- 공통 헬퍼 (window.Common) — 페이지 인라인 스크립트보다 먼저 로드 -->
-<script src="/js/common.js?v=2026-12-21"></script>
-<script src="/js/pw-change-gate.js?v=2026-11-27"></script>
+<script src="/js/common.js?v=2026-12-23"></script>
+<script src="/js/pw-change-gate.js?v=2026-12-23"></script>
 <!-- 세션 무동작 만료 시간(초). SessionModelAdvice 가 HttpSession.getMaxInactiveInterval() 에서 채운다 —
      설정값이 아니라 **이 세션의 실제 값**이라 관리자가 타임아웃을 바꿔도 어긋나지 않는다.
      meta 가 아니라 인라인 스크립트인 이유: 이 fragment 는 <head> 가 아니라 <body> 최상단에 삽입된다. -->
@@ -335,7 +335,7 @@ body.banner-no-transition .gb-nav-sub { transition: none !important; }
         </div>
         <div class="gb-header-text">
             <div class="gb-header-title">Heap Dump Analyzer</div>
-            <div class="gb-header-sub">v2.7.17 · MAT CLI</div>
+            <div class="gb-header-sub">v2.8.0 · MAT CLI</div>
         </div>
     </a>
 
@@ -473,6 +473,10 @@ body.banner-no-transition .gb-nav-sub { transition: none !important; }
                 <svg viewBox="0 0 24 24"><line x1="5" y1="4" x2="5" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="19" y1="4" x2="19" y2="20"/><circle cx="5" cy="9" r="1.6"/><circle cx="12" cy="15" r="1.6"/><circle cx="19" cy="7" r="1.6"/></svg>
                 스레드 덤프
             </a>
+            <a href="/sosreport" class="gb-nav-link" id="gbNavSosReport">
+                <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><line x1="7" y1="7" x2="7.01" y2="7"/><line x1="7" y1="17" x2="7.01" y2="17"/></svg>
+                sosreport
+            </a>
             <a href="/ai-chat" class="gb-nav-link" id="gbNavAiChat">
                 <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                 AI Chat
@@ -553,6 +557,7 @@ body.banner-no-transition .gb-nav-sub { transition: none !important; }
         <a href="/core-dump" class="gb-ci" title="코어 파일"><svg viewBox="0 0 24 24"><path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9l-6-6z"/><polyline points="9 3 9 9 15 9"/></svg></a>
         <a href="/gc-log" class="gb-ci" title="GC 로그"><svg viewBox="0 0 24 24"><polyline points="3 17 8 11 12 14 17 7 21 10"/><line x1="3" y1="21" x2="21" y2="21"/></svg></a>
         <a href="/thread-dump" class="gb-ci" title="스레드 덤프"><svg viewBox="0 0 24 24"><line x1="5" y1="4" x2="5" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="19" y1="4" x2="19" y2="20"/><circle cx="5" cy="9" r="1.6"/><circle cx="12" cy="15" r="1.6"/><circle cx="19" cy="7" r="1.6"/></svg></a>
+        <a href="/sosreport" class="gb-ci" title="sosreport"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><line x1="7" y1="7" x2="7.01" y2="7"/><line x1="7" y1="17" x2="7.01" y2="17"/></svg></a>
         <a href="/ai-chat" class="gb-ci" title="AI Chat"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></a>
         <a href="/servers" class="gb-ci" title="Servers"><svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg></a>
         <a href="/settings" class="gb-ci" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
@@ -899,6 +904,11 @@ function highlightActiveNav() {
     if ((window.Common && Common.stripAppPrefix ? Common.stripAppPrefix(path) : path).startsWith('/thread-dump')) {
         var threadDumpLink = document.getElementById('gbNavThreadDump');
         if (threadDumpLink) threadDumpLink.classList.add('active');
+    }
+    // sosreport 도 프록시가 보정하지 않는 경로다 — 접두사를 떼고 비교한다(함정 92)
+    if ((window.Common && Common.stripAppPrefix ? Common.stripAppPrefix(path) : path).startsWith('/sosreport')) {
+        var sosReportLink = document.getElementById('gbNavSosReport');
+        if (sosReportLink) sosReportLink.classList.add('active');
     }
     // /settings 또는 /admin/users 또는 /admin/leak-rules 경로면 Settings 서브 메뉴 펼치기 + 부모 활성화
     if (path.startsWith('/settings') || path.startsWith('/admin/users') || path.startsWith('/admin/leak-rules')) {

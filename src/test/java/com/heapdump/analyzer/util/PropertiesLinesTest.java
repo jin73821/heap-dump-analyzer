@@ -86,8 +86,9 @@ class PropertiesLinesTest {
                 "src/main/java/com/heapdump/analyzer/service/HeapDumpAnalyzerService.java",
                 "src/main/java/com/heapdump/analyzer/controller/HeapSystemApiController.java")) {
             String src = Files.readString(Path.of(f));
-            assertTrue(src.contains("PropertiesLines.replaceValues("), f + " 가 이스케이프 없이 쓴다");
+            assertTrue(src.contains("PropertiesLines.updateFile("), f + " 가 이스케이프 없이 쓴다");
             Matcher m = Pattern.compile("entry\\.getKey\\(\\)\\s*\\+\\s*\"=\"\\s*\\+\\s*entry\\.getValue\\(\\)").matcher(src);
+            assertFalse(src.contains("Files.write(propsFile"), f + " 가 제자리에 쓴다 — 디스크가 차면 파일이 잘린다(S6-003)");
             assertFalse(m.find(), f + " 에 key=value 를 그대로 잇는 코드가 남아 있다");
         }
     }

@@ -405,6 +405,63 @@ public class HeapDumpConfig {
 
     public static final String DEFAULT_CORE_SOURCE_ROOTS = "/usr/src,/usr/include,/usr/local/src,/usr/local/include";
 
+    // ── sosreport 설정 (2026-12-23) — @Value 전용: 런타임 변경 없음(threaddump.* 와 같은 정책, 5-place 미적용) ──
+    @Value("${sosreport.directory:/opt/sosreports}")
+    private String sosReportDirectory;
+
+    /** 업로드 상한(압축본 바이트). 기본 2GB. */
+    @Value("${sosreport.max-file-bytes:2147483648}")
+    private long sosReportMaxFileBytes;
+
+    /** 분석 중 해제 총량 상한. 넘으면 분석 실패(EXTRACT_LIMIT). */
+    @Value("${sosreport.extract.max-bytes:2147483648}")
+    private long sosReportExtractMaxBytes;
+
+    @Value("${sosreport.extract.max-entries:200000}")
+    private int sosReportExtractMaxEntries;
+
+    /** 파일 하나의 상한 — 넘는 파일은 건너뛰고 소견(SOS_INCOMPLETE)에 적는다. */
+    @Value("${sosreport.extract.max-file-bytes:67108864}")
+    private long sosReportExtractMaxFileBytes;
+
+    /** 해제 전 남아 있어야 하는 여유 공간. */
+    @Value("${sosreport.extract.min-free-bytes:1073741824}")
+    private long sosReportExtractMinFreeBytes;
+
+    /** xz 해제 메모리 상한(KiB). 운영 힙이 512MB 라 기본 96MB. */
+    @Value("${sosreport.extract.xz-memory-kb:98304}")
+    private int sosReportXzMemoryKb;
+
+    @Value("${sosreport.analysis.timeout-minutes:10}")
+    private int sosReportAnalysisTimeoutMinutes;
+
+    /** xsos(외부 도구) 개요 — 없거나 실패해도 분석은 성공한다. */
+    @Value("${sosreport.xsos.enabled:true}")
+    private boolean sosReportXsosEnabled;
+
+    @Value("${sosreport.xsos.path:/opt/xsos/xsos}")
+    private String sosReportXsosPath;
+    /** xsos 격리 실행 도구(bubblewrap). 없으면 xsos 를 돌리지 않는다 — xsos 가 sosreport 안의 파일을 실행하기 때문(함정 143). */
+    @Value("${sosreport.xsos.bwrap-path:/usr/bin/bwrap}")
+    private String sosReportXsosBwrapPath;
+
+    /** xsos 에 넘길 옵션(공백 구분). 비우면 xsos 기본 출력. 설치한 xsos 의 {@code --help} 로 확인해 정한다. */
+    @Value("${sosreport.xsos.args:-x -a}")
+    private String sosReportXsosArgs;
+
+    @Value("${sosreport.xsos.timeout-seconds:120}")
+    private int sosReportXsosTimeoutSeconds;
+
+    /** 원문 보기 한 조각(바이트). */
+    @Value("${sosreport.view.chunk-bytes:524288}")
+    private int sosReportViewChunkBytes;
+
+    @Value("${sosreport.search.max-hits:500}")
+    private int sosReportSearchMaxHits;
+
+    @Value("${sosreport.search.timeout-seconds:60}")
+    private int sosReportSearchTimeoutSeconds;
+
     // ── 스레드 덤프 설정 (2026-11-26) — @Value 전용: 런타임 변경 없음(gclog.* 와 같은 정책, 5-place 미적용) ──
     @Value("${threaddump.directory:/opt/threaddumps}")
     private String threadDumpDirectory;
@@ -502,6 +559,7 @@ public class HeapDumpConfig {
 
         // ── 2-2. 스레드 덤프 디렉토리 초기화 ──────────────────
         initThreadDumpDirectory();
+        initSosReportDirectory();
 
         // ── 3. MAT CLI 검증 ───────────────────────────────────
         validateMatCli();
@@ -554,6 +612,24 @@ public class HeapDumpConfig {
             }
         } catch (IOException e) {
             logger.error("[Config] Failed to create GC log directory: {} — {}", gcLogDirectory, e.getMessage());
+        }
+    }
+
+    private void initSosReportDirectory() {
+        logger.info("[Config] sosreport directory: {}", sosReportDirectory);
+        try {
+            for (String sub : new String[]{"", "dumpfiles", "tmp"}) {
+                Path p = sub.isEmpty() ? Paths.get(sosReportDirectory) : Paths.get(sosReportDirectory, sub);
+                if (!Files.exists(p)) {
+                    Files.createDirectories(p);
+                    logger.info("[Config] Created sosreport directory: {}", p);
+                }
+            }
+            if (!new File(sosReportDirectory).canWrite()) {
+                logger.warn("[Config] sosreport directory is NOT writable: {}", sosReportDirectory);
+            }
+        } catch (IOException e) {
+            logger.error("[Config] Failed to create sosreport directory: {} — {}", sosReportDirectory, e.getMessage());
         }
     }
 
@@ -798,6 +874,26 @@ public class HeapDumpConfig {
                 .filter(s -> s.startsWith("/"))
                 .toList();
     }
+
+    // ── sosreport getters ────────────────────────────────────────
+    public String  getSosReportDirectory()              { return sosReportDirectory; }
+    public String  getSosReportDumpFilesDirectory()     { return sosReportDirectory + File.separator + "dumpfiles"; }
+    public String  getSosReportTmpDirectory()           { return sosReportDirectory + File.separator + "tmp"; }
+    public long    getSosReportMaxFileBytes()           { return sosReportMaxFileBytes; }
+    public long    getSosReportExtractMaxBytes()        { return sosReportExtractMaxBytes; }
+    public int     getSosReportExtractMaxEntries()      { return sosReportExtractMaxEntries; }
+    public long    getSosReportExtractMaxFileBytes()    { return sosReportExtractMaxFileBytes; }
+    public long    getSosReportExtractMinFreeBytes()    { return sosReportExtractMinFreeBytes; }
+    public int     getSosReportXzMemoryKb()             { return sosReportXzMemoryKb; }
+    public int     getSosReportAnalysisTimeoutMinutes() { return sosReportAnalysisTimeoutMinutes; }
+    public boolean isSosReportXsosEnabled()             { return sosReportXsosEnabled; }
+    public String  getSosReportXsosPath()               { return sosReportXsosPath; }
+    public String  getSosReportXsosBwrapPath()          { return sosReportXsosBwrapPath; }
+    public String  getSosReportXsosArgs()               { return sosReportXsosArgs; }
+    public int     getSosReportXsosTimeoutSeconds()     { return sosReportXsosTimeoutSeconds; }
+    public int     getSosReportViewChunkBytes()         { return sosReportViewChunkBytes; }
+    public int     getSosReportSearchMaxHits()          { return sosReportSearchMaxHits; }
+    public int     getSosReportSearchTimeoutSeconds()   { return sosReportSearchTimeoutSeconds; }
 
     // ── 스레드 덤프 getters ───────────────────────────────────────
     public String  getThreadDumpDirectory()              { return threadDumpDirectory; }

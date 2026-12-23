@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -28,7 +29,7 @@ public class UserSessionService {
 
     private static final Logger logger = LoggerFactory.getLogger(UserSessionService.class);
 
-    static final String OWNER_SQL = "SELECT PRINCIPAL_NAME FROM SPRING_SESSION WHERE SESSION_ID = ?";
+    static final String BY_HANDLE_SQL = "SELECT SESSION_ID, PRINCIPAL_NAME FROM SPRING_SESSION WHERE PRIMARY_ID = ?";
     static final String SESSIONS_OF_SQL = "SELECT SESSION_ID FROM SPRING_SESSION WHERE PRINCIPAL_NAME = ?";
 
     /** 동시 로그인 제한으로 끊을 때의 감사 사유 — 끊긴 쪽에는 {@link EndedSessionRegistry#CONCURRENT} 문구가 간다. */
@@ -47,16 +48,22 @@ public class UserSessionService {
         this.endedSessions = endedSessions;
     }
 
+    /** {@link #terminateByHandle} 결과. */
+    public enum TerminateResult { TERMINATED, GONE, SELF }
+
     /**
-     * 세션 1건 종료. 이미 없는 세션이면 false.
-     * 소유자는 삭제 전에 잡아 감사 로그에 남긴다.
+     * 세션 1건 종료. {@code handle} 은 {@code SPRING_SESSION.PRIMARY_ID} 다 — 세션 ID 는 그대로 쿠키가 되는 자격이라
+     * 관리자 화면에도 내보내지 않는다(보안 조치 S5-014). PRIMARY_ID 로는 로그인할 수 없다.
+     * {@code currentSessionId}(요청한 관리자의 세션)와 같으면 지우지 않는다.
      */
-    public boolean terminate(String sessionId, String by) {
-        List<String> owner = jdbcTemplate.queryForList(OWNER_SQL, String.class, sessionId);
-        if (owner.isEmpty()) return false;
+    public TerminateResult terminateByHandle(String handle, String currentSessionId, String by) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(BY_HANDLE_SQL, handle);
+        if (rows.isEmpty()) return TerminateResult.GONE;
+        String sessionId = String.valueOf(rows.get(0).get("SESSION_ID"));
+        if (sessionId.equals(currentSessionId)) return TerminateResult.SELF;
         delete(sessionId);
-        logger.info("[Session] action=terminate target={} by={}", owner.get(0), by);
-        return true;
+        logger.info("[Session] action=terminate target={} by={}", rows.get(0).get("PRINCIPAL_NAME"), by);
+        return TerminateResult.TERMINATED;
     }
 
     /**

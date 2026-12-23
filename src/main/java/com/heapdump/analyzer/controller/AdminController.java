@@ -4,6 +4,7 @@ import com.heapdump.analyzer.model.entity.LoginHistory;
 import com.heapdump.analyzer.model.entity.User;
 import com.heapdump.analyzer.repository.LoginHistoryRepository;
 import com.heapdump.analyzer.service.UserService;
+import com.heapdump.analyzer.service.UserSessionService.TerminateResult;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -103,14 +104,20 @@ public class AdminController {
      * 계정 변경 뒤 대상 사용자의 로그인 세션을 끊는다(보안 조치 S2-002). 세션에 저장된 권한은 요청마다 다시 읽히지 않으므로
      * 끊지 않으면 비활성·삭제·강등된 사용자가 유휴 만료까지 옛 권한으로 계속 쓴다.
      * {@code keepCurrentIfSelf} 면 관리자가 자기 계정의 비밀번호·OTP 를 바꾼 경우 지금 세션은 남긴다.
-     * 응답에 끊은 세션 수({@code sessionsTerminated}, 실패 시 -1)를 싣는다.
+     * 응답에 끊은 세션 수({@code sessionsTerminated}, 실패 시 -1)를 싣고, 실패면 화면에 띄울 {@code sessionWarning} 을 더한다
+     * (보안 조치 S6-004) — 계정 변경은 이미 저장됐으므로 {@code success} 는 그대로다.
      */
     private void endSessions(String target, String reason, boolean keepCurrentIfSelf,
                              HttpServletRequest request, org.springframework.security.core.Authentication auth,
                              Map<String, Object> result) {
         boolean self = auth != null && target != null && target.equals(auth.getName());
         String keep = (keepCurrentIfSelf && self) ? currentSessionId(request) : null;
-        result.put("sessionsTerminated", userSessions.terminateAllFor(target, keep, reason, who(auth)));
+        int terminated = userSessions.terminateAllFor(target, keep, reason, who(auth));
+        result.put("sessionsTerminated", terminated);
+        if (terminated < 0) {
+            result.put("sessionWarning", "계정 변경은 저장됐지만 '" + target + "' 사용자의 열린 접속을 끊지 못했습니다. "
+                    + "끊을 때까지 이전 권한으로 계속 쓸 수 있으니 '현재 접속' 탭에서 직접 종료하세요.");
+        }
     }
 
     @GetMapping("/admin/users")
@@ -298,6 +305,7 @@ public class AdminController {
             result.put("success", true);
             return ResponseEntity.ok(result);
         } catch (Exception e) {
+            logger.warn("[User] action=password-set FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
             result.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(result);
@@ -323,6 +331,7 @@ public class AdminController {
             result.put("username", user.getUsername());
             return ResponseEntity.ok(result);
         } catch (Exception e) {
+            logger.warn("[User] action=password-reset-required FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
             result.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(result);
@@ -342,6 +351,7 @@ public class AdminController {
             result.put("username", user.getUsername());
             return ResponseEntity.ok(result);
         } catch (Exception e) {
+            logger.warn("[User] action=unlock FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
             result.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(result);
@@ -363,6 +373,7 @@ public class AdminController {
             result.put("username", user.getUsername());
             return ResponseEntity.ok(result);
         } catch (Exception e) {
+            logger.warn("[User] action=otp-reset FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
             result.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(result);
@@ -434,7 +445,6 @@ public class AdminController {
             m.put("ip", h.getIp());
             m.put("userAgent", h.getUserAgent());
             m.put("status", h.getStatus() != null ? h.getStatus().name() : null);
-            m.put("sessionId", h.getSessionId());
             m.put("failureReason", h.getFailureReason());
             items.add(m);
         }
@@ -456,7 +466,7 @@ public class AdminController {
         // SPRING_SESSION + login_history(가장 최근 SUCCESS) + users 조인
         // login_history는 session_id 단위로 1행 가정, 다중 매칭 시 최신 1건만 사용
         String sql =
-                "SELECT s.SESSION_ID, s.PRINCIPAL_NAME, s.CREATION_TIME, s.LAST_ACCESS_TIME, " +
+                "SELECT s.PRIMARY_ID, s.SESSION_ID, s.PRINCIPAL_NAME, s.CREATION_TIME, s.LAST_ACCESS_TIME, " +
                 "       s.MAX_INACTIVE_INTERVAL, s.EXPIRY_TIME, " +
                 "       u.display_name AS DISPLAY_NAME, u.role AS ROLE_NAME, " +
                 "       (SELECT lh.ip FROM login_history lh WHERE lh.session_id = s.SESSION_ID " +
@@ -477,7 +487,8 @@ public class AdminController {
         List<Map<String, Object>> items = jdbcTemplate.query(sql, (rs, rn) -> {
             Map<String, Object> m = new HashMap<>();
             String sid = rs.getString("SESSION_ID");
-            m.put("sessionId", sid);
+            // 세션 ID 는 그대로 쿠키가 되는 자격이라 응답에 싣지 않는다(S5-014) — 종료 요청은 PRIMARY_ID 로 받는다
+            m.put("handle", rs.getString("PRIMARY_ID"));
             m.put("username", rs.getString("PRINCIPAL_NAME"));
             m.put("displayName", rs.getString("DISPLAY_NAME"));
             m.put("role", rs.getString("ROLE_NAME"));
@@ -506,30 +517,32 @@ public class AdminController {
         Map<String, Object> body = new HashMap<>();
         body.put("items", items);
         body.put("totalElements", items.size());
-        body.put("currentSessionId", currentSessionId);
         return ResponseEntity.ok(body);
     }
 
-    @DeleteMapping("/api/admin/active-sessions/{sessionId}")
+    @DeleteMapping("/api/admin/active-sessions/{handle}")
     @ResponseBody
-    public ResponseEntity<Map<String, Object>> terminateSession(@PathVariable String sessionId,
+    public ResponseEntity<Map<String, Object>> terminateSession(@PathVariable String handle,
                                                                 HttpServletRequest request,
                                                                 org.springframework.security.core.Authentication auth) {
         Map<String, Object> result = new HashMap<>();
         try {
-            if (sessionId.equals(currentSessionId(request))) {
+            TerminateResult outcome = userSessions.terminateByHandle(handle, currentSessionId(request), who(auth));
+            if (outcome == TerminateResult.SELF) {
                 result.put("success", false);
                 result.put("message", "본인의 세션은 강제 종료할 수 없습니다.");
                 return ResponseEntity.badRequest().body(result);
             }
 
-            boolean deleted = terminateOne(sessionId, who(auth));
+            boolean deleted = outcome == TerminateResult.TERMINATED;
             result.put("success", deleted);
             if (!deleted) {
                 result.put("message", "이미 만료되었거나 존재하지 않는 세션입니다.");
             }
             return ResponseEntity.ok(result);
         } catch (Exception e) {
+            logger.warn("[Session] action=terminate FAILED handle={} by={} — {}",
+                    com.heapdump.analyzer.util.AuthUtil.logSafe(handle), who(auth), failReason(e));
             result.put("success", false);
             result.put("message", e.getMessage());
             return ResponseEntity.badRequest().body(result);
@@ -546,7 +559,7 @@ public class AdminController {
                                                                  HttpServletRequest request,
                                                                  org.springframework.security.core.Authentication auth) {
         Map<String, Object> result = new HashMap<>();
-        Object raw = body == null ? null : body.get("sessionIds");
+        Object raw = body == null ? null : body.get("handles");
         Set<String> ids = new LinkedHashSet<>();
         if (raw instanceof List) {
             for (Object o : (List<?>) raw) {
@@ -564,9 +577,12 @@ public class AdminController {
         String current = currentSessionId(request);
         int terminated = 0, alreadyGone = 0, skippedSelf = 0, failed = 0;
         for (String id : ids) {
-            if (id.equals(current)) { skippedSelf++; continue; }
             try {
-                if (terminateOne(id, by)) terminated++; else alreadyGone++;
+                switch (userSessions.terminateByHandle(id, current, by)) {
+                    case TERMINATED -> terminated++;
+                    case SELF -> skippedSelf++;
+                    default -> alreadyGone++;
+                }
             } catch (Exception e) {
                 failed++;
                 logger.warn("[Session] action=terminate 실패 by={}: {}", by, e.getMessage());
@@ -585,10 +601,5 @@ public class AdminController {
 
     private static String currentSessionId(HttpServletRequest request) {
         return request.getSession(false) != null ? request.getSession(false).getId() : null;
-    }
-
-    /** 세션 1건 종료 — 단건·일괄 공용. 이미 없는 세션이면 false. 실제 처리는 {@link com.heapdump.analyzer.service.UserSessionService}. */
-    private boolean terminateOne(String sessionId, String by) {
-        return userSessions.terminate(sessionId, by);
     }
 }

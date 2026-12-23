@@ -42,12 +42,12 @@
     function ignored(tag, e) { if (global.Common) global.Common.logIgnored('[AnalyzeConfirm] ' + tag, e); }
     function failed(tag, e) { if (global.Common) global.Common.logError('[AnalyzeConfirm] ' + tag, e); }
 
-    var KIND_LABEL = { heap: '힙 덤프', core: '코어 덤프', gclog: 'GC 로그', threaddump: '스레드 덤프', others: '기타(Others)' };
+    var KIND_LABEL = { heap: '힙 덤프', core: '코어 덤프', gclog: 'GC 로그', threaddump: '스레드 덤프', sosreport: 'sosreport', others: '기타(Others)' };
     /**
      * MAT 을 거치지 않고 자체 실행기로 분석하는 종류(2026-11-26). 이 종류는 힙 덤프 확장자 경고를 내지 않고 MAT 대기열 패널도 보이지 않는다.
      * 새 분석 종류를 추가하면 여기 한 줄이면 된다 — 종전엔 조건식 세 곳에 kind 를 일일이 이어 붙였다.
      */
-    var OWN_RUNNER = { core: 1, gclog: 1, threaddump: 1 };
+    var OWN_RUNNER = { core: 1, gclog: 1, threaddump: 1, sosreport: 1 };
 
     /**
      * 힙 덤프 확장자 — .hprof/.bin/.dump/.dmp (+ .gz 압축). 업로드 큐(_HEAP_EXTS)·FilenameValidator 와 같은 목록이다.
@@ -87,6 +87,7 @@
             '.ac-kind.core{background:#FEF3C7;color:#92400E}' +
             '.ac-kind.gclog{background:#DCFCE7;color:#166534}' +
             '.ac-kind.threaddump{background:#E0F2FE;color:#075985}' +
+            '.ac-kind.sosreport{background:#EDE9FE;color:#5B21B6}' +
             '.ac-kind.others{background:#F3F4F6;color:#4B5563}' +
             '.ac-queue{font-size:12px;line-height:1.55;border-radius:8px;padding:9px 12px;margin-bottom:12px;' +
             'background:#F0FDF4;color:#166534;border-left:3px solid #22C55E}' +
@@ -263,6 +264,7 @@
         if (kind === 'gclog') return '/gc-log/analyze/' + encodeURIComponent(filename) + '?start=1';
         // 스레드 덤프 화면은 프록시가 보정하지 않아 접두사(/dump)를 직접 붙인다(CLAUDE.md 함정 92)
         if (kind === 'threaddump') return appPath('/thread-dump/analyze/' + encodeURIComponent(filename) + '?start=1');
+        if (kind === 'sosreport') return appPath('/sosreport/analyze/' + encodeURIComponent(filename) + '?start=1');
         return '/analyze/' + encodeURIComponent(filename);
     }
 
@@ -322,6 +324,8 @@
             ? '아래 GC 로그를 파싱해 일시정지·처리량·힙 추세를 분석합니다. 수 초에서 수십 초 걸립니다.'
             : kind === 'threaddump'
             ? '아래 스레드 덤프에서 교착·락 경합·멈춘 스레드를 찾습니다. 수 초에서 수십 초 걸립니다.'
+            : kind === 'sosreport'
+            ? '아래 sosreport 를 임시로 풀어 시스템 개요와 소견을 만듭니다. 수십 초 걸리며 푼 파일은 분석 뒤 지웁니다.'
             : '아래 파일의 Eclipse MAT 분석을 시작합니다. 덤프 크기에 따라 수 분 이상 걸릴 수 있습니다.';
 
         // 코어 파일은 원래 확장자가 없고(core, core.1234) GC 로그·스레드 덤프는 .log/.out/.txt/.gz 다 — 확장자 경고는 MAT 로 가는 힙·기타에만

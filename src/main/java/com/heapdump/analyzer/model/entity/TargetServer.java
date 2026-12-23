@@ -80,6 +80,20 @@ public class TargetServer {
     @Column(name = "gc_log_path", length = 2500)
     private String gcLogPath;
 
+    /** sosreport 탐지 여부(2026-12-23). null은 false로 처리. 자동 탐지는 목록만 보고 전송하지 않는다 — 수동 전송 전용. */
+    @Column(name = "scan_sosreport")
+    private Boolean scanSosReport;
+
+    /** sosreport 탐지 경로 — 1~10개(보통 /var/tmp). 다중 경로는 줄바꿈(\n)으로 구분 저장. */
+    @Column(name = "sos_report_path", length = 2500)
+    private String sosReportPath;
+
+    public boolean isScanSosReport()  { return Boolean.TRUE.equals(scanSosReport); }
+
+    /** sosReportPath를 줄바꿈 기준으로 분리 — 빈/공백 제거, 최대 MAX_DUMP_PATHS개. */
+    @Transient
+    public List<String> getSosReportPaths() { return splitPaths(sosReportPath); }
+
     public boolean isScanHeap()       { return scanHeap == null || scanHeap; }
     public boolean isScanCore()       { return Boolean.TRUE.equals(scanCore); }
     public boolean isScanExecutable() { return Boolean.TRUE.equals(scanExecutable); }

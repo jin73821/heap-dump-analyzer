@@ -129,6 +129,8 @@ public class ServerController {
             if (body.containsKey("coreDumpPath"))   server.setCoreDumpPath((String) body.get("coreDumpPath"));
             if (body.containsKey("scanGcLog"))      server.setScanGcLog(Boolean.TRUE.equals(body.get("scanGcLog")));
             if (body.containsKey("gcLogPath"))      server.setGcLogPath((String) body.get("gcLogPath"));
+            if (body.containsKey("scanSosReport"))  server.setScanSosReport(Boolean.TRUE.equals(body.get("scanSosReport")));
+            if (body.containsKey("sosReportPath"))  server.setSosReportPath((String) body.get("sosReportPath"));
             server.setEnabled(true);
             checkPathColumns(server);
             RemoteDumpService.validateSshTarget(server);
@@ -163,7 +165,8 @@ public class ServerController {
      * 경로 상한을 10개로 늘리며(2026-11-11) 긴 경로 10개면 컬럼 2500자를 넘을 수 있다 — DB 오류 문구 대신 알아볼 수 있는 400 으로 막는다.
      */
     static void checkPathColumns(TargetServer s) {
-        String[][] cols = {{"힙덤프 경로", s.getDumpPath()}, {"코어파일 경로", s.getCoreDumpPath()}, {"GC 로그 경로", s.getGcLogPath()}};
+        String[][] cols = {{"힙덤프 경로", s.getDumpPath()}, {"코어파일 경로", s.getCoreDumpPath()}, {"GC 로그 경로", s.getGcLogPath()},
+                {"sosreport 경로", s.getSosReportPath()}};
         for (String[] c : cols) {
             if (c[1] != null && c[1].length() > PATH_COLUMN_MAX) {
                 throw new IllegalArgumentException(c[0] + " 전체 길이가 " + PATH_COLUMN_MAX + "자를 넘습니다(" + c[1].length()
@@ -200,6 +203,8 @@ public class ServerController {
             if (body.containsKey("coreDumpPath")) { server.setCoreDumpPath((String) body.get("coreDumpPath")); changed.add("coreDumpPath"); }
             if (body.containsKey("scanGcLog")) { server.setScanGcLog(Boolean.TRUE.equals(body.get("scanGcLog"))); changed.add("scanGcLog"); }
             if (body.containsKey("gcLogPath")) { server.setGcLogPath((String) body.get("gcLogPath")); changed.add("gcLogPath"); }
+            if (body.containsKey("scanSosReport")) { server.setScanSosReport(Boolean.TRUE.equals(body.get("scanSosReport"))); changed.add("scanSosReport"); }
+            if (body.containsKey("sosReportPath")) { server.setSosReportPath((String) body.get("sosReportPath")); changed.add("sosReportPath"); }
             checkPathColumns(server);
             RemoteDumpService.validateSshTarget(server);
             serverRepository.save(server);
@@ -751,14 +756,15 @@ public class ServerController {
         return ResponseEntity.ok(result);
     }
 
-    /** 단일 키 설정 변경 — apply 후 persistRuntimeSettings, {success:true, key: readBack}. */
+    /** 단일 키 설정 변경 — apply 후 persistRuntimeSettings, {success:true, persisted, key: readBack}(S6-003). */
     private ResponseEntity<Map<String, Object>> applySetting(String key, Runnable apply,
                                                              java.util.function.Supplier<Object> readBack) {
         try {
             apply.run();
-            analyzerService.persistRuntimeSettings();
+            boolean persisted = analyzerService.persistRuntimeSettings();
             Map<String, Object> result = new HashMap<>();
             result.put("success", true);
+            com.heapdump.analyzer.util.PersistOutcome.put(result, persisted);
             result.put(key, readBack.get());
             return ResponseEntity.ok(result);
         } catch (Exception e) {

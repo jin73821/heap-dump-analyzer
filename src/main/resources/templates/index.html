@@ -656,6 +656,7 @@
 <body>
 
 <div th:replace="~{fragments/banner :: banner}"></div>
+<div th:if="${sessionWarning}" class="flash-data" data-type="error" data-ms="10000" th:data-msg="${sessionWarning}" style="display:none"></div>
 
 <header class="topbar">
     <button class="gb-menu-btn" id="menuBtn" onclick="toggleMobileBanner()" aria-label="Menu">
@@ -679,7 +680,7 @@
 
         <div class="mobile-sidebar-header">
             <div class="ms-title">Heap Dump Analyzer</div>
-            <div class="ms-sub">v2.7.17 · MAT CLI Edition</div>
+            <div class="ms-sub">v2.8.0 · MAT CLI Edition</div>
         </div>
 
         <div class="sidebar-section">
@@ -1172,8 +1173,8 @@ var ALLOW_ALL_EXT       = /*[[${allowAllExtensions}]]*/ false;
 var DASHBOARD_DETECT_DAYS = /*[[${dashboardDetectDays}]]*/ 14;
 /*]]>*/
 </script>
-<script src="/js/upload-queue.js?v=2026-12-18"></script>
-<script src="/js/analyze-confirm.js?v=2026-11-27p"></script>
+<script src="/js/upload-queue.js?v=2026-12-23"></script>
+<script src="/js/analyze-confirm.js?v=2026-12-23"></script>
 <script src="/js/alert-bell.js?v=2026-09-26"></script>
 <script src="/js/live-refresh.js?v=2026-09-26"></script>
 <script src="/js/krds-tooltip.js?v=2026-10-31"></script>
@@ -1381,11 +1382,10 @@ function closeDeleteModal() {
 function saveSetting(k,v) {
     localStorage.setItem(k,v);
     if (k==='keepUnreachable')
-        fetch('/api/settings/unreachable?enabled='+v,{method:'POST'}).catch(function (e) {
-            /* 서버 반영 실패 — 화면은 '저장됨'으로 보이므로 반드시 남긴다 */
-            if (window.Common) Common.logError('[Settings] keepUnreachable 서버 반영 실패', e);
-        });
-    toast('Setting saved','success');
+        Common.fetchJSON('/api/settings/unreachable?enabled='+v,{method:'POST'})
+            .then(function (d) { Common.savedToast(d, 'Setting saved'); })
+            .catch(function (e) { toast('Setting save failed: ' + e.message, 'error'); });
+    else toast('Setting saved','success');
 }
 
 window.onUploadQueueDone = function() {
@@ -1394,6 +1394,13 @@ window.onUploadQueueDone = function() {
     var doneHeap = items.filter(function(i) { return i.fileType === 'heapdump' && i.status === 'done'; });
     var doneGc = items.filter(function(i) { return i.fileType === 'gclog' && i.status === 'done'; });
     var doneTd = items.filter(function(i) { return i.fileType === 'threaddump' && i.status === 'done'; });
+    // sosreport 는 대시보드·Files 목록에 나오지 않는다 — 그것만 올렸으면 전용 화면으로 보낸다(2026-12-23)
+    var doneSos = items.filter(function(i) { return i.fileType === 'sosreport' && i.status === 'done'; });
+    if (doneSos.length > 0 && items.every(function(i) { return i.fileType === 'sosreport' || i.status !== 'done'; })) {
+        var surl = doneSos.length === 1 ? '/sosreport/analyze/' + encodeURIComponent(doneSos[0].filename) + '?start=1' : '/sosreport';
+        window.location.href = window.Common && Common.appPath ? Common.appPath(surl) : surl;
+        return;
+    }
     // 스레드 덤프를 여러 개 올렸으면 목록 화면이 열릴 때 '이어 붙여 분석' 을 제안한다(2.7.1 — 자동으로 묶지 않는다)
     if (doneTd.length > 1) {
         try { sessionStorage.setItem('thdSuggest', JSON.stringify(doneTd.map(function(i) { return i.filename; }))); }

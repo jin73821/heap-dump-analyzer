@@ -55,6 +55,28 @@ class ProxyPrefixPathTest {
         assertTrue(bad.isEmpty(), "appPath 없이 /thread-dump 로 이동: " + bad);
     }
 
+    private static final Pattern SOS_LITERAL = Pattern.compile("['\"]/sosreport");
+
+    @Test
+    @DisplayName("sosreport 화면으로 가는 JS 경로도 appPath 로 감싼다 (2026-12-23)")
+    void sosReportJsPathsAreWrapped() throws IOException {
+        String[] files = { "/static/js/sosreport-index.js", "/static/js/sosreport-analyze.js", "/static/js/upload-queue.js" };
+        List<String> bad = new ArrayList<>();
+        for (String f : files) {
+            String[] lines = resource(f).split("\n");
+            for (int i = 0; i < lines.length; i++) {
+                String ln = lines[i];
+                if (!SOS_LITERAL.matcher(ln).find()) continue;
+                if (!(ln.contains("appPath(") || ln.contains("page("))) bad.add(f + ":" + (i + 1) + " " + ln.trim());
+            }
+        }
+        assertTrue(bad.isEmpty(), "appPath 없이 /sosreport 로 이동: " + bad);
+        String banner = resource("/templates/fragments/banner.html");
+        assertTrue(banner.contains("Common.stripAppPrefix(path) : path).startsWith('/sosreport')"), "배너 메뉴 활성 표시");
+        String ctl = Files.readString(Path.of("src/main/java/com/heapdump/analyzer/controller/SosReportViewController.java"));
+        assertFalse(ctl.contains("\"redirect:/"), "루트 기준 리다이렉트는 프록시 경유 시 /dump 를 잃는다");
+    }
+
     @Test
     @DisplayName("Common.appPath — /dump 판별·이미 붙은 접두사 중복 방지·템플릿 고정 링크 일괄 보정")
     void commonHelperContract() throws IOException {
@@ -62,7 +84,7 @@ class ProxyPrefixPathTest {
         assertTrue(js.contains("var PROXY_PREFIXES = ['/dump'];"), "프록시 접두사 후보");
         assertTrue(js.contains("if (p === px || p.indexOf(px + '/') === 0) return px;"), "/dumpXYZ 같은 다른 경로를 접두사로 오인하면 안 된다");
         assertTrue(js.contains("if (path === px || path.indexOf(px + '/') === 0) return path;"), "중복 접두사(/dump/dump) 방지");
-        assertTrue(js.contains("var PREFIXED_PAGES = ['/thread-dump'];"), "고정 링크 보정 대상");
+        assertTrue(js.contains("var PREFIXED_PAGES = ['/thread-dump', '/sosreport'];"), "고정 링크 보정 대상");
         assertTrue(js.contains("'a[href^=\"' + base + '\"], [data-href^=\"' + base + '\"]'"), "href·data-href 둘 다 보정");
         assertTrue(js.contains("Common.stripAppPrefix = function"), "메뉴 활성 표시용");
     }

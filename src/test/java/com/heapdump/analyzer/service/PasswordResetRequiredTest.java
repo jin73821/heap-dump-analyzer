@@ -210,6 +210,30 @@ class PasswordResetRequiredTest {
     }
 
     @Test
+    @DisplayName("S6-004: 강제 변경 뒤 다른 접속을 끊지 못하면 대시보드 알림(flash)으로 넘긴다 — 끊었으면 넘기지 않는다")
+    void controllerFlashesLeftSessions() throws Exception {
+        for (int terminated : new int[]{-1, 0}) {
+            TwoFactorService tfs = mock(TwoFactorService.class);
+            when(tfs.upgradeAfterPasswordChange(any(), any())).thenReturn(true);
+            UserService us = mock(UserService.class);
+            User u = user(User.Role.USER);
+            u.setPasswordChangeRequired(Boolean.TRUE);
+            when(us.findByUsername("alice")).thenReturn(Optional.of(u));
+            when(us.isPasswordChangeRequired("alice")).thenReturn(true);
+            UserSessionService sessions = mock(UserSessionService.class);
+            when(sessions.terminateAllFor(any(), any(), any(), any())).thenReturn(terminated);
+            MockHttpServletRequest req = new MockHttpServletRequest();
+            org.springframework.web.servlet.FlashMap flash = new org.springframework.web.servlet.FlashMap();
+            req.setAttribute(org.springframework.web.servlet.DispatcherServlet.OUTPUT_FLASH_MAP_ATTRIBUTE, flash);
+            assertEquals("redirect:/", new PasswordChangeController(tfs, policy(0, true), us, sessions).change(
+                    pwdExpiredAuth(), req, new MockHttpServletResponse(), null, "NewPass1!", "NewPass1!", new ExtendedModelMap()));
+            assertEquals(terminated < 0, flash.containsKey("sessionWarning"));
+        }
+        assertTrue(java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/templates/index.html"))
+                .contains("th:data-msg=\"${sessionWarning}\""));
+    }
+
+    @Test
     @DisplayName("/login/password: 새 비밀번호 확인 불일치는 재렌더(사유 유지)")
     void controllerMismatchRerenders() {
         TwoFactorService tfs = mock(TwoFactorService.class);

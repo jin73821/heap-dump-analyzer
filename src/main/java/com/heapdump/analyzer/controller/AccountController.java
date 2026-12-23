@@ -4,6 +4,9 @@ import com.heapdump.analyzer.model.entity.LoginHistory;
 import com.heapdump.analyzer.model.entity.MemoHistory;
 import com.heapdump.analyzer.model.entity.User;
 import com.heapdump.analyzer.repository.LoginHistoryRepository;
+import com.heapdump.analyzer.service.CurrentPasswordGuard;
+import com.heapdump.analyzer.service.CurrentPasswordMismatchException;
+import com.heapdump.analyzer.service.EndedSessionRegistry;
 import com.heapdump.analyzer.service.MemoHistoryService;
 import com.heapdump.analyzer.service.UserService;
 import com.heapdump.analyzer.util.AuthUtil;
@@ -41,27 +44,86 @@ public class AccountController {
     private final com.heapdump.analyzer.service.PasswordPolicyConfigService passwordPolicy;
     private final LoginHistoryRepository loginHistoryRepository;
     private final com.heapdump.analyzer.service.UserSessionService userSessions;
+    private final CurrentPasswordGuard passwordGuard;
+    private final EndedSessionRegistry endedSessions;
 
     public AccountController(UserService userService,
                             MemoHistoryService memoHistoryService,
                             com.heapdump.analyzer.service.PasswordPolicyConfigService passwordPolicy,
                             LoginHistoryRepository loginHistoryRepository,
-                            com.heapdump.analyzer.service.UserSessionService userSessions) {
+                            com.heapdump.analyzer.service.UserSessionService userSessions,
+                            CurrentPasswordGuard passwordGuard,
+                            EndedSessionRegistry endedSessions) {
         this.userService = userService;
         this.memoHistoryService = memoHistoryService;
         this.passwordPolicy = passwordPolicy;
         this.loginHistoryRepository = loginHistoryRepository;
         this.userSessions = userSessions;
+        this.passwordGuard = passwordGuard;
+        this.endedSessions = endedSessions;
     }
 
     /**
+     * 현재 비밀번호를 확인하는 본인 변경을 실행한다 — 한 세션에서 {@link CurrentPasswordGuard#MAX_FAILURES}번 틀리면
+     * 그 세션을 끊는다(보안 조치 S2-010). 실패는 감사 로그에 남긴다(비밀번호 값은 절대 넣지 않는다).
+     *
+     * @return 정상 처리면 {@code null}, 세션을 끊었으면 그대로 돌려줄 401 응답
+     */
+    private ResponseEntity<Map<String, Object>> withPasswordGuard(String action, Principal principal,
+                                                                  HttpServletRequest request, Runnable change) {
+        String sid = request.getSession().getId();
+        if (!passwordGuard.begin(sid)) return endGuessingSession(action, principal, request);
+        try {
+            change.run();
+            passwordGuard.clear(sid);
+            return null;
+        } catch (CurrentPasswordMismatchException e) {
+            int left = passwordGuard.remaining(sid);
+            logger.warn("[Account] action={} result=FAIL reason={} remaining={} by={}",
+                    action, AuthUtil.logSafe(e.getMessage()), left, AuthUtil.who(principal));
+            if (left == 0) return endGuessingSession(action, principal, request);
+            throw new IllegalArgumentException(e.getMessage() + " (" + left + "번 더 틀리면 로그아웃됩니다)");
+        } catch (IllegalArgumentException e) {
+            passwordGuard.release(sid);
+            logger.warn("[Account] action={} result=FAIL reason={} by={}",
+                    action, AuthUtil.logSafe(e.getMessage()), AuthUtil.who(principal));
+            throw e;
+        } catch (RuntimeException e) {
+            passwordGuard.release(sid);   // DB 장애 등 — 사용자가 틀린 것이 아니다
+            throw e;
+        }
+    }
+
+    /** 세션을 끊고, 미인증 응답(SecurityConfig.writeApiError)과 같은 모양의 401 로 이유를 알린다. */
+    private ResponseEntity<Map<String, Object>> endGuessingSession(String action, Principal principal,
+                                                                   HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        if (session != null) {
+            endedSessions.remember(session.getId(), EndedSessionRegistry.PASSWORD_CHECK);
+            session.invalidate();
+        }
+        logger.warn("[Session] action=terminate-self reason=password-guessing source={} by={}",
+                action, AuthUtil.who(principal));
+        Map<String, Object> res = new HashMap<>();
+        res.put("success", false);
+        res.put("code", "SESSION_EXPIRED");
+        res.put("error", EndedSessionRegistry.messageOf(EndedSessionRegistry.PASSWORD_CHECK));
+        res.put("ended", EndedSessionRegistry.PASSWORD_CHECK);
+        return ResponseEntity.status(401).body(res);
+    }
+
+    static final String OTHER_SESSIONS_LEFT =
+            "변경은 저장됐지만 다른 곳에 열려 있는 내 접속을 끊지 못했습니다. 관리자에게 접속 종료를 요청하세요.";
+
+    /**
      * 본인 비밀번호·OTP 를 바꾼 뒤 <b>지금 쓰는 세션은 남기고</b> 다른 곳의 세션을 모두 끊는다(보안 조치 S2-002) —
-     * 탈취된 세션이나 다른 PC 에 열어 둔 세션이 옛 자격으로 남지 않게. 응답에 끊은 수를 싣는다(실패 시 -1).
+     * 탈취된 세션이나 다른 PC 에 열어 둔 세션이 옛 자격으로 남지 않게. 응답에 끊은 수를 싣는다(실패 시 -1 + {@code sessionWarning}, S6-004).
      */
     private void endOtherSessions(Principal principal, String reason, HttpServletRequest request, Map<String, Object> res) {
         String keep = request.getSession(false) != null ? request.getSession(false).getId() : null;
-        res.put("otherSessionsTerminated",
-                userSessions.terminateAllFor(principal.getName(), keep, reason, AuthUtil.who(principal)));
+        int terminated = userSessions.terminateAllFor(principal.getName(), keep, reason, AuthUtil.who(principal));
+        res.put("otherSessionsTerminated", terminated);
+        if (terminated < 0) res.put("sessionWarning", OTHER_SESSIONS_LEFT);
     }
 
     // ── 페이지 ────────────────────────────────────────────────
@@ -164,17 +226,13 @@ public class AccountController {
         String current = body.get("currentPassword");
         String next    = body.get("newPassword");
         String confirm = body.get("confirmPassword");
-        try {
+        ResponseEntity<Map<String, Object>> ended = withPasswordGuard("password-change", principal, request, () -> {
             if (next == null || confirm == null || !next.equals(confirm)) {
                 throw new IllegalArgumentException("새 비밀번호와 확인 입력이 일치하지 않습니다.");
             }
             userService.changeOwnPassword(principal.getName(), current, next);
-        } catch (IllegalArgumentException e) {
-            // 실패도 남긴다(현재 비밀번호 대입 추적) — 비밀번호 값은 절대 로그에 넣지 않는다
-            logger.warn("[Account] action=password-change result=FAIL reason={} by={}",
-                    AuthUtil.logSafe(e.getMessage()), AuthUtil.who(principal));
-            throw e;
-        }
+        });
+        if (ended != null) return ended;
         logger.info("[Account] action=password-change result=OK by={}", AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
         endOtherSessions(principal, "own-password-change", request, res);
@@ -188,13 +246,9 @@ public class AccountController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> resetOwnOtp(@RequestBody Map<String, String> body,
                                                            Principal principal, HttpServletRequest request) {
-        try {
-            userService.resetOwnOtp(principal.getName(), body.get("currentPassword"));
-        } catch (IllegalArgumentException e) {
-            logger.warn("[Account] action=otp-reset result=FAIL reason={} by={}",
-                    AuthUtil.logSafe(e.getMessage()), AuthUtil.who(principal));
-            throw e;
-        }
+        ResponseEntity<Map<String, Object>> ended = withPasswordGuard("otp-reset", principal, request,
+                () -> userService.resetOwnOtp(principal.getName(), body.get("currentPassword")));
+        if (ended != null) return ended;
         logger.info("[Account] action=otp-reset result=OK by={}", AuthUtil.who(principal));
         Map<String, Object> res = new HashMap<>();
         endOtherSessions(principal, "own-otp-reset", request, res);

@@ -19,6 +19,7 @@ Always respond in Korean (한국어). Code and technical identifiers remain in E
 | 로그인·세션·CSRF·2FA·계정 정책·DB 장애 표시 | `docs/guide/AUTH_SECURITY.md` |
 | GC 로그 | `docs/guide/GC_LOG.md` |
 | 스레드 덤프 | `docs/guide/THREAD_DUMP.md` |
+| sosreport (RHEL `sos report` 분석·원문 열람·원격 가져오기) | `docs/guide/SOSREPORT.md` |
 | Kubernetes·폐쇄망 설치 패키지 | `docs/guide/DEPLOYMENT.md` |
 | 보안취약점 조사·조치 (단계별 진행 현황·결과 문서) | `docs/security/SECURITY_REVIEW_PLAN.md` |
 | 테스트 영역별 건수 | `docs/guide/TEST_INVENTORY.md` |
@@ -28,18 +29,19 @@ Always respond in Korean (한국어). Code and technical identifiers remain in E
 
 | 문서 | 함정 번호 |
 |---|---|
-| `FRONTEND.md` | 4 · 6 · 7 · 8 · 11 · 12 · 13 · 14 · 17 · 18 · 19 · 22 · 23 · 26 · 30 · 33 · 35 · 36 · 59 · 65 · 92 · 96 · 97 · 102 · 111 · 112 · 116 · 119 · 123 |
-| `AUTH_SECURITY.md` | 1 · 2 · 3 · 15 · 21 · 27 · 38 · 47 · 69 · 70 · 93 · 99 · 104 · 105 · 106 · 108 · 120 · 122 |
-| `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 · 98 · 100 · 101 · 103 · 107 · 109 · 113 · 114 · 115 · 117 · 118 |
-| `LLM_RAG.md` | 31 · 32 · 39 · 40 · 41 · 42 · 43 · 44 · 81 · 82 · 83 · 84 · 85 · 86 · 87 · 88 · 89 · 94 · 110 · 124 · 125 · 126 · 127 · 128 |
+| `FRONTEND.md` | 4 · 6 · 7 · 8 · 11 · 12 · 13 · 14 · 17 · 18 · 19 · 22 · 23 · 26 · 30 · 33 · 35 · 36 · 59 · 65 · 92 · 96 · 97 · 102 · 111 · 112 · 116 · 119 · 123 · 136 |
+| `AUTH_SECURITY.md` | 1 · 2 · 3 · 15 · 21 · 27 · 38 · 47 · 69 · 70 · 93 · 99 · 104 · 105 · 106 · 108 · 120 · 122 · 129 · 130 · 132 · 135 |
+| `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 · 98 · 100 · 101 · 103 · 107 · 109 · 113 · 114 · 115 · 117 · 118 · 133 · 134 |
+| `LLM_RAG.md` | 31 · 32 · 39 · 40 · 41 · 42 · 43 · 44 · 81 · 82 · 83 · 84 · 85 · 86 · 87 · 88 · 89 · 94 · 110 · 124 · 125 · 126 · 127 · 128 · 131 |
 | `GC_LOG.md` | 49 · 50 · 51 · 52 · 53 · 54 · 55 · 57 · 58 · 60 · 61 · 62 · 63 · 64 · 66 · 67 · 68 · 121 |
 | `THREAD_DUMP.md` | 72 · 73 · 74 · 75 · 76 · 77 · 78 · 79 · 80 · 90 · 91 · 95 |
+| `SOSREPORT.md` | 137 · 138 · 139 · 140 · 141 · 142 · 143 |
 
 새 규약·함정은 해당 영역 문서에 넣는다. 함정은 마지막 번호 다음 번호를 쓰고 위 색인에도 추가한다. 소스 주석이 번호로 참조하므로 **기존 번호를 바꾸거나 재사용하지 말 것.**
 
 ## Project Overview
 
-Java Spring Boot **4.1.3** + Java **17** (런타임 OpenJDK 21) 웹앱. 분석 대상 4종: 힙 덤프(Eclipse MAT CLI — .hprof/.bin/.dump) · 코어 덤프(gdb) · GC 로그(자체 파서) · 스레드 덤프(자체 파서 — jstack/kill -3/jcmd Thread.print, 2026-11-26 v2.7.0. v2.7.1 힙 덤프 연계·힙 덤프의 스레드 분석·여러 파일 이어 붙이기). **v2.7.2 AI 입·출력 민감정보 탐지(LLM Guard)** — 입력 확인/차단·출력 서버 가림·관리자 탭·탐지 이력 1년 보관(`docs/guide/LLM_RAG.md`). **v2.7.8 탐지 규칙 고도화** — 주민·외국인등록번호·카드·계좌 판정 보강 + 카드 보안코드·유효기간 규칙(함정 94). **v2.7.17 사내 Prompt Security 연동** — 모든 LLM 호출의 프롬프트·응답·채팅 첨부를 사내 PS 로 검사, 관리자 Protect/Detect 전환, 장애 시 허용(기본), PS 가 동작하면 자체 입력 점검·출력 가림을 대신한다(`docs/guide/LLM_RAG.md` '사내 Prompt Security 연동'). **v2.7.4 스레드 덤프 소견 점검·고도화** — 근거 줄·원인 연결·종합 진단·새 소견 3종(`docs/guide/THREAD_DUMP.md`). MariaDB(`192.168.56.9:3306/HEAPDB`) + Spring Security **7.1** 세션 기반(Spring Session **4.1** JDBC). Spring Framework **7.0** · Hibernate **7.4** · Tomcat **11** · **Jackson 3**(`tools.jackson.*`) + jakarta 네임스페이스. 이력: 2026-05-19 Boot 2.7→3.5(`docs/old/BOOT3_MIGRATION_PLAN.md`), **2026-09-11 Boot 3.5→4.1**(`docs/BOOT4_MIGRATION_PLAN.md` — 사내 CVSS 점검 조치 2단계), 2026-12-11 4.1.1→4.1.3 라이브러리 일괄 상향(`docs/security/S9_0_URGENT.md` 조치 D).
+Java Spring Boot **4.1.3** + Java **17** (런타임 OpenJDK 21) 웹앱. 분석 대상 5종: 힙 덤프(Eclipse MAT CLI — .hprof/.bin/.dump) · 코어 덤프(gdb) · GC 로그(자체 파서) · 스레드 덤프(자체 파서 — jstack/kill -3/jcmd Thread.print, 2026-11-26 v2.7.0. v2.7.1 힙 덤프 연계·힙 덤프의 스레드 분석·여러 파일 이어 붙이기) · **sosreport(RHEL `sos report` 아카이브 — 자체 규칙 + xsos 병용, 2026-12-23 v2.8.0. 푼 트리는 분석 뒤 지우고 원문은 압축본에서 읽는다 — `docs/guide/SOSREPORT.md`)**. **v2.7.2 AI 입·출력 민감정보 탐지(LLM Guard)** — 입력 확인/차단·출력 서버 가림·관리자 탭·탐지 이력 1년 보관(`docs/guide/LLM_RAG.md`). **v2.7.8 탐지 규칙 고도화** — 주민·외국인등록번호·카드·계좌 판정 보강 + 카드 보안코드·유효기간 규칙(함정 94). **v2.7.17 사내 Prompt Security 연동** — 모든 LLM 호출의 프롬프트·응답·채팅 첨부를 사내 PS 로 검사, 관리자 Protect/Detect 전환, 장애 시 허용(기본), PS 가 동작하면 자체 입력 점검·출력 가림을 대신한다(`docs/guide/LLM_RAG.md` '사내 Prompt Security 연동'). **v2.7.4 스레드 덤프 소견 점검·고도화** — 근거 줄·원인 연결·종합 진단·새 소견 3종(`docs/guide/THREAD_DUMP.md`). MariaDB(`192.168.56.9:3306/HEAPDB`) + Spring Security **7.1** 세션 기반(Spring Session **4.1** JDBC). Spring Framework **7.0** · Hibernate **7.4** · Tomcat **11** · **Jackson 3**(`tools.jackson.*`) + jakarta 네임스페이스. 이력: 2026-05-19 Boot 2.7→3.5(`docs/old/BOOT3_MIGRATION_PLAN.md`), **2026-09-11 Boot 3.5→4.1**(`docs/BOOT4_MIGRATION_PLAN.md` — 사내 CVSS 점검 조치 2단계), 2026-12-11 4.1.1→4.1.3 라이브러리 일괄 상향(`docs/security/S9_0_URGENT.md` 조치 D).
 
 **오픈소스 취약점 조치 (2026-09-11, `docs/SECURITY_AUDIT_OSS_CVE.md`):** 기준은 **사내 점검표에 기재된 "최신 버전" 이상**이다(최소 수정 버전이 아니다).
 - `pom.xml` `<properties>` 의 BOM 오버라이드 2종 — `tomcat.version` 11.0.30 / `logback.version` 1.6.8 — 은 **점검 기준 충족용**이다. 지우면 Boot 4.1.3 관리값(11.0.27 / 1.5.38)으로 내려간다. **오버라이드는 그 시점 최신을 붙잡을 뿐 따라 올라가지 않는다** — Boot 를 올릴 때마다 값도 다시 정한다.
@@ -57,11 +59,11 @@ Java Spring Boot **4.1.3** + Java **17** (런타임 OpenJDK 21) 웹앱. 분석 �
 
 ```bash
 mvn clean package -DskipTests           # 빌드 (10~13초)
-mvn test                                 # 단위 테스트 전체 1796건 (라이브 4건·PS 가이드 원본 샘플 1건 기본 skip, 약 40초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
+mvn test                                 # 단위 테스트 전체 1941건 (라이브 4건·PS 가이드 원본 샘플 1건 기본 skip, 약 80초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
 mvn test -Dtest=HttpHeaderValuesTest     # 단일 클래스
 mvn test -Dtest='HttpHeaderValuesTest#메서드명'   # 단일 메서드
 mvn test -Dtest=ChromaLiveIntegrationTest -Dchroma.live=true   # Chroma 라이브 통합 (실행 중인 Chroma 스택 필요)
-java -jar target/heap-analyzer-2.7.17.jar   # 버전은 pom.xml <version>과 항상 일치
+java -jar target/heap-analyzer-2.8.0.jar   # 버전은 pom.xml <version>과 항상 일치
 bash restart.sh                          # 운영(18080) 재기동
 ```
 
@@ -97,6 +99,8 @@ Spring MVC + JPA + MariaDB. **하이브리드 저장**: 메타데이터 + 분석
 └── tmp/          분석 중 복사본 (분석 후 항상 삭제)
 ```
 
+다른 분석 대상은 저장 루트가 따로다(각 영역 문서). **sosreport 는 `/opt/sosreports/`** — `dumpfiles/` 원본 압축본 · `tmp/sos-<uuid>/` 분석 중 해제본(분석 뒤 항상 삭제).
+
 **분석 흐름:** Upload → dumpfiles → tmp/ copy → MAT CLI(tmp 대상) → 성공 시 tmp 삭제 + data/{filename}/ 에 MAT 산출물 저장 + 상세 JSON 은 `analysis_result_detail` 저장 + (옵션)dumpfiles gzip / 실패 시 tmp만 삭제. **MAT CLI 성공 직후 `enrichWideHistogram()` 이 격리 디렉토리 `tmp/histq-*` 에서 `histogram` 단독 쿼리를 1회 더 돌려 Class Histogram 을 25→500행으로 바꾼다**(2026-09-13, 소형 덤프 ~3초, 실패 시 25행 유지, 킬 스위치 `mat.histogram.wide-query.enabled` — 함정 48).
 
 ## 어디서든 지킬 규칙
@@ -108,12 +112,15 @@ Spring MVC + JPA + MariaDB. **하이브리드 저장**: 메타데이터 + 분석
 - **계정 상태·권한·자격을 바꾸는 새 경로는 저장 뒤 `UserSessionService.terminateAllFor` 로 대상 세션을 끊는다.** 세션의 권한은 요청마다 다시 읽히지 않는다 (함정 104).
 - **새 ADMIN 변경 API:** `SecurityConfig` authorize 에 넣는다. CSRF 는 2026-12-12 부터 POST/PUT/PATCH/DELETE 전부에 저절로 걸린다 — **GET 인데 작업을 시작하는 경로만 `STATE_CHANGING_GET_PATHS` 에 추가**한다. 관리·변경 작업은 `[Domain] action=… by={who}` 감사 로그를 남긴다(AUTH_SECURITY.md 'CSRF').
 - **새 업로드(MultipartFile) API 는 `MultipartGuardFilter.UPLOAD_PATHS` 에도 넣는다.** 안 넣으면 415 로 막힌다 (AUTH_SECURITY.md 'multipart 가드').
+- **아카이브(tar·xz·gz)를 풀거나 읽는 새 코드는 `util/SafeArchive` 를 거친다.** 받은 순서대로 한 번에 풀면 링크를 거쳐 루트 밖에 쓰인다 (함정 138). **실제 sosreport·덤프를 테스트 픽스처로 커밋하지 않는다** (함정 142).
+- **올린 파일을 외부 도구에 먹일 땐 그 도구가 입력을 실행하지 않는지 먼저 확인한다.** xsos 는 sosreport 안의 파일을 `source`·`eval` 한다 — `XsosRunner` 의 bubblewrap 격리를 벗기거나 끄는 설정을 만들지 말 것 (함정 143).
+- **원격 수집 종류를 추가하면 `RemoteDumpService` 의 종류별 분기를 모두 고친다.** 모르는 종류는 힙 저장소로 들어간다 (함정 141).
 - **클라이언트 IP 는 `ClientIp.resolve(req)` 로만 얻는다.** `X-Forwarded-For` 를 직접 읽지 말 것. 프록시 뒤 배포는 계정 관리 → 설정 → "Client IP (Proxy)" 에서 프록시 IP 사용을 켜고 프록시 주소를 넣는다(기본 OFF).
 - **파일 조작(업로드·삭제·다운로드·분류·페어링·전송·분석 시작/취소) 핸들러는 `Authentication`/`Principal` 을 받아 `by=AuthUtil.who(…)` 를 남긴다.** 별도 스레드에서 끝나는 작업은 요청 스레드에서 수행자를 잡아 넘긴다. `FileOpAuditActorTest` 가 파일 컨트롤러 7종의 POST/DELETE·다운로드 핸들러를 검사한다.
 - **빈 catch 금지.** JS 는 `Common.logIgnored`/`logError`, Java 는 `logger.debug`/`warn` 을 쓴다.
 - **인라인 `onclick="…"` 의 JS 문자열에 값을 이어 붙이지 않는다.** `escHtml` 은 JS 문자열을 지키지 못한다 — 값은 `data-*`(escHtml)에 두고 `this.dataset` 으로 읽는다 (함정 112).
-- **런타임 설정 추가는 5곳 동기화** (`HeapDumpConfig` `@Value` · `init()` · 3-hook). 변경은 `HeapDumpAnalyzerService` setter 를 거친다 (함정 40). `application.properties` 에 기본값 줄도 넣는다 — 동기화는 있는 줄만 바꾼다.
-- **`application.properties` 에 값을 쓰는 코드는 `PropertiesLines.replaceValues` 를 거친다.** `key + "=" + value` 로 이으면 줄바꿈으로 다른 속성 줄이 생긴다 (함정 107).
+- **런타임 설정 추가는 5곳 동기화** (`HeapDumpConfig` `@Value` · `init()` · 3-hook). 변경은 `HeapDumpAnalyzerService` setter 를 거친다 (함정 40). `application.properties` 에 기본값 줄도 넣는다 — 동기화는 있는 줄만 바꾼다. setter 는 저장 결과(boolean)를 돌려주고 컨트롤러는 `PersistOutcome.put` 으로 응답에 싣는다 — 저장 실패를 성공으로 보이지 않게(함정 133·136).
+- **`application.properties` 에 값을 쓰는 코드는 `PropertiesLines.replaceValues` 를 거친다.** `key + "=" + value` 로 이으면 줄바꿈으로 다른 속성 줄이 생긴다 (함정 107). 파일 쓰기는 `PropertiesLines.updateFile`, 설정 파일 일반은 `AtomicFiles` 로 한다 — 제자리 쓰기는 디스크가 차면 파일을 자른다 (함정 133).
 - **ID/PW 인증 제공자는 `SecurityConfig.daoAuthenticationProvider` 빈 하나다.** `HttpSecurity` 에 따로 등록하지 말 것 — 잠김 검사가 비밀번호 앞으로 돌아온다 (함정 106).
 - **새 MAT 호출은 `runMatSingleQuery`/`runMatCliWithProgress` 경유,** 새 LLM 호출은 `acquireGate` + `Lease` 를 거친다. 외부 프로세스를 시간 초과·중단으로 끝낼 땐 `ProcessTrees.destroyTree`(자식부터)를 쓰고 출력 리더는 상한 있는 join 으로 기다린다 (함정 117).
 - **새 배경 폴러는 `SessionTimeout.managedInterval` 경유,** 자동 갱신에 `location.reload()` 금지 (함정 38·69).

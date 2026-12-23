@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="_csrf" th:content="${_csrf.token}">
+    <meta name="_csrf_header" th:content="${_csrf.headerName}">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <title th:text="${filename} + ' - sosreport 분석'">sosreport 분석</title>
+    <link rel="stylesheet" th:href="@{/css/common.css?v=2026-09-20}">
+    <link rel="stylesheet" th:href="@{/css/core-dump.css?v=2026-09-20}">
+    <link rel="stylesheet" th:href="@{/css/gc-log.css?v=2026-11-25}">
+    <link rel="stylesheet" th:href="@{/css/thread-dump.css?v=2026-12-03}">
+    <link rel="stylesheet" th:href="@{/css/sosreport.css?v=2026-12-23}">
+</head>
+<body>
+
+<div th:replace="~{fragments/banner :: banner}"></div>
+
+<div class="cd-topbar">
+    <div class="topbar-brand">
+        <button class="gb-menu-btn" id="menuBtn" onclick="toggleMobileBanner()" aria-label="Menu"><span></span><span></span><span></span></button>
+        <span class="topbar-title">sosreport 분석 결과</span>
+    </div>
+    <nav class="cd-steps" aria-label="분석 단계">
+        <span class="cd-step"><span class="cd-step-dot"></span><span class="cd-step-label">파일</span></span>
+        <span class="cd-step-sep">›</span>
+        <span class="cd-step" th:classappend="${status == 'ANALYZING'} ? 'is-current'"><span class="cd-step-dot"></span><span class="cd-step-label">분석</span></span>
+        <span class="cd-step-sep">›</span>
+        <span class="cd-step" th:classappend="${status == 'SUCCESS'} ? 'is-current'"><span class="cd-step-dot"></span><span class="cd-step-label">결과</span></span>
+    </nav>
+    <div class="topbar-right">
+        <a href="/sosreport" class="topbar-btn">sosreport 목록</a>
+    </div>
+</div>
+
+<div class="gcl-page"><div class="gcl-page-inner">
+
+    <!-- 헤더 카드 -->
+    <section class="gcl-headcard" aria-labelledby="sosFileTitle">
+        <div class="gcl-head">
+            <div class="gcl-head-main">
+                <div class="gcl-title-row">
+                    <span class="gcl-title-icon" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"></rect><rect x="3" y="14" width="18" height="6" rx="1.5"></rect><line x1="7" y1="7" x2="7.01" y2="7"></line><line x1="7" y1="17" x2="7.01" y2="17"></line></svg>
+                    </span>
+                    <h1 class="gcl-file" id="sosFileTitle" th:text="${filename}" th:title="${filename}">sosreport.tar.xz</h1>
+                    <span class="status-badge" id="sosStatusBadge"
+                          th:classappend="${status == 'SUCCESS'} ? 'status-success' : (${status == 'ERROR'} ? 'status-error' : (${status == 'ANALYZING'} ? 'status-analyzing' : 'status-not-analyzed'))"
+                          th:text="${status == 'SUCCESS'} ? '완료' : (${status == 'ERROR'} ? '실패' : (${status == 'ANALYZING'} ? '분석 중' : (${status == 'MISSING'} ? '파일 없음' : '미분석')))">완료</span>
+                </div>
+                <div class="gcl-meta" th:if="${entity != null}">
+                    <span class="gcl-meta-item" th:if="${entity.fileSize != null}"><span class="gcl-meta-k">크기</span><span class="gcl-meta-v" th:text="${entity.formattedSize}">20 MB</span></span>
+                    <span class="gcl-meta-item" th:if="${entity.sourceServer != null}"><span class="gcl-meta-k">가져온 곳</span><span class="gcl-meta-v" th:text="${entity.sourceServer}">was01</span></span>
+                    <span class="gcl-meta-item" th:if="${entity.uploadedBy != null}"><span class="gcl-meta-k">등록</span><span class="gcl-meta-v" th:text="${entity.uploadedBy}">admin</span></span>
+                    <span class="gcl-meta-item" th:if="${entity.analyzedAt != null}"><span class="gcl-meta-k">분석</span><span class="gcl-meta-v" th:text="${#temporals.format(entity.analyzedAt, 'yyyy-MM-dd HH:mm')}">2026-12-23 14:03</span></span>
+                    <span class="gcl-meta-item" th:if="${entity.analysisTimeMs != null and status == 'SUCCESS'}"><span class="gcl-meta-k">소요</span><span class="gcl-meta-v" th:text="${#numbers.formatDecimal(entity.analysisTimeMs / 1000.0, 1, 1)} + '초'">5.1초</span></span>
+                </div>
+            </div>
+            <div class="gcl-head-actions">
+                <button type="button" class="btn btn-sm btn-soft" id="sosBtnAi" onclick="sosRunAi()" th:disabled="${status != 'SUCCESS'}">AI 분석</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="sosBtnReanalyze" onclick="sosOpenReanalyze()" th:disabled="${status == 'ANALYZING' or !fileExists}">재분석</button>
+                <button type="button" class="btn btn-sm btn-ghost" onclick="sosDownloadOriginal()" th:disabled="${!fileExists}">원본 다운로드</button>
+                <button type="button" class="btn btn-sm btn-soft soft-danger" onclick="sosOpenDelete()">삭제</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- 분석 중 / 미분석 -->
+    <div class="gcl-progress" id="sosProgress" th:style="${status == 'SUCCESS' or status == 'ERROR'} ? 'display:none' : ''">
+        <div class="gcl-progress-title">
+            <span class="gcl-spinner" id="sosSpinner" th:style="${status == 'ANALYZING'} ? '' : 'display:none'"></span>
+            <span id="sosProgressTitle"
+                  th:text="${status == 'ANALYZING'} ? 'sosreport 를 분석하는 중입니다'
+                         : (${status == 'MISSING'} ? '파일이 없습니다' : '아직 분석하지 않았습니다')">분석 중</span>
+        </div>
+        <div class="gcl-progress-meta">
+            <span id="sosProgressPhase"></span>
+            <span id="sosProgressEntries"></span>
+            <span id="sosProgressBytes"></span>
+            <span id="sosProgressElapsed"></span>
+        </div>
+        <div class="gcl-progress-actions">
+            <button type="button" class="btn btn-sm btn-primary" id="sosStartBtn" onclick="sosStart()"
+                    th:style="${status == 'NOT_ANALYZED' and fileExists} ? '' : 'display:none'">분석 시작</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="sosCancelBtn" onclick="sosCancel()" th:style="${status == 'ANALYZING'} ? '' : 'display:none'">취소</button>
+        </div>
+    </div>
+
+    <!-- 실패 -->
+    <div class="gcl-error" id="sosError" th:style="${status == 'ERROR'} ? '' : 'display:none'">
+        <div class="gcl-error-title">분석 실패</div>
+        <div class="gcl-error-msg" id="sosErrorMsg" th:text="${entity != null ? entity.errorMessage : ''}"></div>
+        <div class="thd-sub" id="sosErrorHint" style="margin:8px 0 0"></div>
+        <div class="gcl-error-actions" th:if="${fileExists}">
+            <button type="button" class="btn btn-sm btn-primary" id="sosRetryBtn" onclick="sosOpenReanalyze()">다시 분석</button>
+            <span class="gcl-error-hint">위 오류는 마지막 분석 기록입니다. 원인을 고쳤다면 다시 분석하세요.</span>
+        </div>
+    </div>
+
+    <div class="thd-loading" id="sosLoading" role="status" aria-live="polite" hidden>
+        <span class="gcl-spinner"></span><span>분석 결과를 불러오는 중입니다…</span>
+    </div>
+
+    <!-- 결과 본문 — JS 가 /api/sosreport/{fn}/result 로 받아 그린다 -->
+    <div id="sosResult" style="display:none">
+
+        <div class="sos-stale" id="sosStale" hidden>
+            이 결과는 이전 규칙으로 분석한 것입니다. 재분석하면 새 규칙의 소견이 반영됩니다.
+            <button type="button" class="btn btn-sm btn-ghost" onclick="sosOpenReanalyze()">재분석</button>
+        </div>
+
+        <div class="sos-verdict" id="sosVerdict" hidden></div>
+
+        <div class="gcl-kpi-grid" id="sosKpi"></div>
+
+        <div class="thd-tabs" role="tablist" aria-label="결과 구분">
+            <button type="button" class="thd-tab active" role="tab" data-tab="overview" aria-selected="true" onclick="sosTab('overview')">개요</button>
+            <button type="button" class="thd-tab" role="tab" data-tab="findings" aria-selected="false" onclick="sosTab('findings')">소견<span class="cnt" id="sosTabFindingsCnt"></span></button>
+            <button type="button" class="thd-tab" role="tab" data-tab="raw" aria-selected="false" onclick="sosTab('raw')">원문</button>
+            <button type="button" class="thd-tab" role="tab" data-tab="ai" aria-selected="false" onclick="sosTab('ai')">AI 분석<span class="thd-tab-sev" id="sosTabAiSev"></span></button>
+        </div>
+
+        <!-- 개요 -->
+        <div class="thd-panel" id="sosPanel-overview" role="tabpanel">
+            <div class="sos-grid2">
+                <div class="content-card">
+                    <div class="content-card-title">시스템</div>
+                    <dl class="sos-kv" id="sosSys"></dl>
+                </div>
+                <div class="content-card">
+                    <div class="content-card-title">자원</div>
+                    <dl class="sos-kv" id="sosRes"></dl>
+                </div>
+            </div>
+            <div class="content-card">
+                <div class="content-card-title">파일시스템 <span class="title-count" id="sosFsCnt"></span></div>
+                <div class="gcl-table-wrap"><table class="gcl-table sos-table" id="sosFsTable"></table></div>
+            </div>
+            <div class="sos-grid2">
+                <div class="content-card">
+                    <div class="content-card-title">프로세스 <span class="title-count" id="sosProcCnt"></span></div>
+                    <div class="gcl-table-wrap"><table class="gcl-table sos-table" id="sosProcTable"></table></div>
+                </div>
+                <div class="content-card">
+                    <div class="content-card-title">네트워크 인터페이스</div>
+                    <div class="gcl-table-wrap"><table class="gcl-table sos-table" id="sosNicTable"></table></div>
+                </div>
+            </div>
+            <div class="content-card" id="sosXsosCard" hidden>
+                <div class="content-card-title">xsos 요약 <span class="title-count" id="sosXsosNote"></span></div>
+                <pre class="sos-pre" id="sosXsosText"></pre>
+            </div>
+            <div class="content-card">
+                <div class="content-card-title">수집·분석 정보</div>
+                <dl class="sos-kv" id="sosDiag"></dl>
+            </div>
+        </div>
+
+        <!-- 소견 -->
+        <div class="thd-panel" id="sosPanel-findings" role="tabpanel" hidden>
+            <div class="gcl-table-tools">
+                <select id="sosFindSev" class="cd-select" aria-label="심각도" onchange="sosRenderFindings()">
+                    <option value="all">심각도: 전체</option>
+                    <option value="Critical">Critical</option><option value="High">High</option>
+                    <option value="Medium">Medium</option><option value="Low">Low</option><option value="Info">Info</option>
+                </select>
+                <select id="sosFindArea" class="cd-select" aria-label="영역" onchange="sosRenderFindings()">
+                    <option value="all">영역: 전체</option>
+                </select>
+                <span class="thd-sub" style="margin:0">로그 소견은 수집 기간 전체에서 센 것입니다. 처음·마지막 시각을 함께 보세요.</span>
+            </div>
+            <div class="gcl-findings" id="sosFindings"></div>
+        </div>
+
+        <!-- 원문 -->
+        <div class="thd-panel" id="sosPanel-raw" role="tabpanel" hidden>
+            <div class="sos-raw">
+                <div class="sos-raw-side">
+                    <div class="sos-raw-search">
+                        <input type="search" id="sosTreeFilter" class="cd-input" placeholder="경로 걸러 보기 (예: messages)" autocomplete="off" aria-label="경로 걸러 보기">
+                    </div>
+                    <div class="sos-tree" id="sosTree" role="tree" aria-label="sosreport 파일"></div>
+                    <div class="sos-tree-foot" id="sosTreeFoot"></div>
+                </div>
+                <div class="sos-raw-main">
+                    <form class="sos-find" id="sosFindForm" onsubmit="return sosSearch(event)">
+                        <input type="search" id="sosFindQ" class="cd-input" placeholder="전체에서 찾기 (예: Out of memory)" maxlength="200" autocomplete="off" aria-label="찾을 말">
+                        <select id="sosFindScope" class="cd-select" aria-label="찾을 범위">
+                            <option value="logs">로그만</option>
+                            <option value="all">모든 파일</option>
+                        </select>
+                        <button type="submit" class="btn btn-sm btn-soft" id="sosFindBtn">찾기</button>
+                        <span class="thd-sub" style="margin:0" id="sosFindNote">대소문자를 가리지 않고 글자 그대로 찾습니다. 압축본을 처음부터 훑으므로 몇 초 걸립니다.</span>
+                    </form>
+                    <div class="sos-hits" id="sosHits" hidden></div>
+                    <div class="sos-view-head" id="sosViewHead" hidden>
+                        <span class="sos-view-path mono" id="sosViewPath"></span>
+                        <span class="sos-view-size" id="sosViewSize"></span>
+                        <span class="spacer"></span>
+                        <button type="button" class="btn btn-sm btn-ghost" id="sosViewMore" onclick="sosLoadMore()" hidden>이어서 읽기</button>
+                    </div>
+                    <pre class="sos-pre sos-view" id="sosView" tabindex="0"><span class="sos-view-empty">왼쪽에서 파일을 고르거나 소견의 '근거 원문' 을 누르세요.</span></pre>
+                </div>
+            </div>
+        </div>
+
+        <!-- AI -->
+        <div class="thd-panel" id="sosPanel-ai" role="tabpanel" hidden>
+            <div class="gcl-ai-warn">AI 로 보낼 때 호스트명·IP·MAC·계정명은 별칭(HOST_1, IP_1 …)으로 바꿔 보내고, 받은 답에서 원래 이름으로 되돌립니다. 원문 로그는 보내지 않고 위 개요와 소견만 보냅니다.</div>
+            <div id="sosAiBody">
+                <div class="gcl-ai-empty" id="sosAiEmpty" th:text="${llmEnabled} ? '아직 AI 분석을 하지 않았습니다. 위의 AI 분석 버튼을 누르세요.' : 'AI 분석이 꺼져 있습니다. 설정에서 LLM 을 활성화하세요.'"></div>
+            </div>
+        </div>
+    </div>
+
+</div></div>
+
+<!-- 재분석 확인 -->
+<div id="sosReanalyzeModal" class="modal-ov gcl-modal" role="dialog" aria-modal="true" aria-labelledby="sosReanalyzeTitle" onclick="if(event.target===this)sosCloseReanalyze()">
+    <div class="modal-box">
+        <div class="modal-title" id="sosReanalyzeTitle">다시 분석</div>
+        <div class="modal-body">
+            <span class="modal-filename" th:text="${filename}"></span>
+            <div class="modal-check-desc" style="margin-top:8px">지금 결과와 AI 분석은 새 결과로 바뀝니다. 압축본을 다시 풀어 분석하며 끝나면 푼 파일은 지웁니다.</div>
+        </div>
+        <div class="modal-btns">
+            <button type="button" class="mbtn-cancel" onclick="sosCloseReanalyze()">취소</button>
+            <button type="button" class="mbtn-primary" id="sosReanalyzeBtn" onclick="sosConfirmReanalyze()">다시 분석</button>
+        </div>
+    </div>
+</div>
+
+<!-- 삭제 확인 -->
+<div id="sosDeleteModal" class="modal-ov gcl-modal" role="dialog" aria-modal="true" aria-labelledby="sosDeleteTitle" onclick="if(event.target===this)sosCloseDelete()">
+    <div class="modal-box">
+        <div class="modal-title" id="sosDeleteTitle">sosreport 삭제</div>
+        <div class="modal-body">
+            <span class="modal-filename" th:text="${filename}"></span>
+            <div class="modal-check-row" th:if="${fileExists}">
+                <input type="checkbox" id="sosDeleteFileChk" checked>
+                <div>
+                    <label class="modal-check-label" for="sosDeleteFileChk">원본 파일도 삭제</label>
+                    <div class="modal-check-desc">체크 해제 시 분석 결과만 지우고 원본 파일은 보존합니다.</div>
+                </div>
+            </div>
+            <div class="modal-err" id="sosDeleteErr"></div>
+        </div>
+        <div class="modal-btns">
+            <button type="button" class="mbtn-cancel" onclick="sosCloseDelete()">취소</button>
+            <button type="button" class="mbtn-del" id="sosDeleteBtn" onclick="sosConfirmDelete()">삭제</button>
+        </div>
+    </div>
+</div>
+
+<div class="cd-toast-wrap" id="cdToastWrap"></div>
+
+<script th:inline="javascript">
+    var SOS_FILENAME = /*[[${filename}]]*/ '';
+    var SOS_STATUS = /*[[${status}]]*/ '';
+    var SOS_FILE_EXISTS = /*[[${fileExists}]]*/ false;
+    var SOS_LLM_ENABLED = /*[[${llmEnabled}]]*/ false;
+    var SOS_RULESET = /*[[${ruleset}]]*/ '';
+</script>
+<script th:src="@{/js/sosreport-analyze.js?v=2026-12-23}"></script>
+
+</body>
+</html>

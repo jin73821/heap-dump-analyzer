@@ -385,7 +385,7 @@ public class UserService {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
         if (!passwordEncoder.matches(currentPassword, user.getPassword())) {
-            throw new IllegalArgumentException("현재 비밀번호가 일치하지 않습니다.");
+            throw new CurrentPasswordMismatchException("현재 비밀번호가 일치하지 않습니다.");
         }
         validatePassword(newPassword, username);
         checkNotReused(user, newPassword, "새 비밀번호는 현재 비밀번호와 달라야 합니다.");
@@ -408,7 +408,7 @@ public class UserService {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
         if (!passwordEncoder.matches(currentPassword, user.getPassword())) {
-            throw new IllegalArgumentException("현재 비밀번호가 일치하지 않습니다.");
+            throw new CurrentPasswordMismatchException("현재 비밀번호가 일치하지 않습니다.");
         }
         if (user.getOtpSecret() == null || user.getOtpSecret().isEmpty()) {
             throw new IllegalArgumentException("등록된 OTP가 없습니다.");

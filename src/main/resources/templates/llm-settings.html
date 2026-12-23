@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="stylesheet" href="/css/common.css?v=2026-09-20">
     <!-- 민감정보 탐지 관리 탭 전용 — 관리자에게만 내려간다(일반 사용자 HTML 에는 마크업·스크립트·스타일 모두 없다) -->
-    <link th:if="${isAdmin}" rel="stylesheet" href="/css/llm-guard-admin.css?v=2026-12-21">
+    <link th:if="${isAdmin}" rel="stylesheet" href="/css/llm-guard-admin.css?v=2026-12-22">
     <title>AI / LLM Settings — Heap Dump Analyzer</title>
     <style>
         body { overflow-x: hidden; }  /* LLM Settings 페이지 전용 */
@@ -494,15 +494,16 @@
         <div class="card">
             <div class="lg-card-hd">
                 <h3 class="lg-h3">연동 설정</h3>
-                <span class="lg-muted">정보보호본부 Prompt Security 로 AI 에 보내는 프롬프트, AI 응답, 채팅 첨부 파일을 검사합니다.</span>
+                <span class="lg-muted">Prompt Security로 AI에 보내는 프롬프트, AI 응답, 채팅 첨부 파일을 검사합니다.</span>
             </div>
             <div class="setting-row">
                 <div>
                     <div class="setting-label">사용</div>
                     <div class="setting-desc">켜면 모든 AI 호출(채팅·힙/비교/GC/스레드/코어 AI 분석)을 검사합니다. 사용 중에는 '민감정보 탐지'의 입력 점검·출력 가림을 Prompt Security 가 대신합니다.</div>
                 </div>
-                <label class="lg-switch"><input type="checkbox" class="tog" id="psEnabled"><span class="tog-track"></span></label>
+                <label class="lg-switch"><input type="checkbox" class="tog" id="psEnabled" disabled><span class="tog-track"></span></label>
             </div>
+            <div id="psFields">
             <div class="setting-row ps-block">
                 <div>
                     <div class="setting-label">동작 모드</div>
@@ -528,7 +529,7 @@
                     <div class="lg-hint"><span id="psAppIdState"></span>
                         <label class="ps-inline"><input type="checkbox" id="psClearAppId"> 저장된 APP-ID 지우기</label></div>
                 </div>
-                <div class="lg-form-row">
+                <div class="lg-form-row ps-sep">
                     <span class="lg-label">검사 대상</span>
                     <div class="lg-checks">
                         <label><input type="checkbox" id="psCheckPrompt"> 프롬프트(보내기 전)</label>
@@ -544,7 +545,7 @@
                     </div>
                     <div class="lg-hint">연결 실패·시간 초과·오류 응답일 때의 처리입니다. 차단은 Protect 모드에서만 적용됩니다.</div>
                 </div>
-                <div class="lg-form-row ps-nums">
+                <div class="lg-form-row ps-nums ps-sep">
                     <div><label for="psConnectTimeout">연결 시간 초과(초)</label><input type="number" id="psConnectTimeout" min="1" max="30" step="1"></div>
                     <div><label for="psReadTimeout">응답 시간 초과(초)</label><input type="number" id="psReadTimeout" min="1" max="120" step="1"></div>
                     <div><label for="psFileMaxWait">파일 검사 최대 대기(초)</label><input type="number" id="psFileMaxWait" min="10" max="180" step="1"></div>
@@ -553,7 +554,7 @@
                     <label for="psFilePolicy">파일 정책 이름 <span class="lg-muted">(선택 — 비우면 APP-ID 기본 정책)</span></label>
                     <input type="text" id="psFilePolicy" maxlength="100" autocomplete="off">
                 </div>
-                <div class="setting-row" style="border-bottom:none;padding-left:0;padding-right:0">
+                <div class="setting-row ps-sep" style="border-bottom:none;padding-left:0;padding-right:0">
                     <div>
                         <div class="setting-label">SSL 인증서 검증</div>
                         <div class="setting-desc">https 주소일 때만 의미가 있습니다. 사내 인증서는 truststore 에 등록하고 켜 두는 것을 권장합니다.</div>
@@ -564,6 +565,7 @@
             <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                 <button type="button" class="btn-primary btn-act" id="psSave">설정 저장</button>
                 <span class="lg-muted" id="psSaveState"></span>
+            </div>
             </div>
         </div>
 
@@ -662,6 +664,17 @@
         <div class="modal-btns">
             <button type="button" class="mbtn-cancel" id="lgRuleCancel">취소</button>
             <button type="button" class="mbtn-save" id="lgRuleSave">저장</button>
+        </div>
+    </div>
+</div>
+
+<!-- Prompt Security 사용 ON/OFF 알림 모달 (2026-12-22) -->
+<div th:if="${isAdmin}" class="modal-ov" id="psNoticeModal" role="dialog" aria-modal="true" aria-labelledby="psNoticeTitle" aria-describedby="psNoticeBody">
+    <div class="modal-box lg-modal ps-notice">
+        <div class="modal-title" id="psNoticeTitle"></div>
+        <div class="modal-body" id="psNoticeBody"></div>
+        <div class="modal-btns">
+            <button type="button" class="mbtn-confirm" id="psNoticeOk">확인</button>
         </div>
     </div>
 </div>
@@ -850,7 +863,7 @@ function onProviderChange() {
 // ── Actions ───────────────────────────────────────────
 function toggleLlm(el) {
     Common.fetchJSON('/api/llm/enabled?enabled=' + el.checked, {method:'POST'})
-        .then(function(d){ updateBadge(d.enabled); toast('AI Analysis ' + (d.enabled ? 'enabled' : 'disabled'), 'success'); })
+        .then(function(d){ updateBadge(d.enabled); Common.savedToast(d, 'AI Analysis ' + (d.enabled ? 'enabled' : 'disabled')); })
         .catch(function(e){ el.checked = !el.checked; toast('Failed: ' + e.message, 'error'); });
 }
 
@@ -868,12 +881,37 @@ function saveLlmConfig() {
 
     var sslVerify = document.getElementById('llmSslVerify').checked;
 
-    Common.fetchJSON('/api/llm/config', {
-        method: 'POST',
-        body: JSON.stringify({provider:provider, apiUrl:apiUrl, model:model, maxInputTokens:maxIn, maxOutputTokens:maxOut, sslVerify:sslVerify})
+    var payload = {provider:provider, apiUrl:apiUrl, model:model, maxInputTokens:maxIn, maxOutputTokens:maxOut, sslVerify:sslVerify};
+    var post = function() { return Common.fetchJSON('/api/llm/config', { method: 'POST', body: JSON.stringify(payload) }); };
+    var keyInput = document.getElementById('llmApiKeyInput');
+    post().catch(function(e){
+        // 주소의 서버가 바뀌면 서버가 저장된 키를 쓰지 못하게 막는다(S5-015) — 입력해 둔 새 키가 있을 때만 함께 다시 보낸다
+        var err = llmKeyReentryError(e);
+        if (!err) throw e;
+        var key = keyInput.value.trim();
+        if (!key) { keyInput.focus(); throw new Error(err); }
+        payload.apiKey = key;
+        return post().then(function(d){ keyInput.value = ''; showLlmKeyStatus(d); return d; });
     })
-    .then(function(d){ toast('LLM config saved (Provider: ' + d.provider + ', Model: ' + d.model + ', SSL: ' + (d.sslVerify ? 'ON' : 'OFF') + ')', 'success'); })
+    .then(function(d){ Common.savedToast(d, 'LLM config saved (Provider: ' + d.provider + ', Model: ' + d.model + ', SSL: ' + (d.sslVerify ? 'ON' : 'OFF') + ')'); })
     .catch(function(e){ toast('Save failed: ' + e.message, 'error'); });
+}
+
+/** 키 재입력 요구 응답이면 안내 문구, 아니면 null. */
+function llmKeyReentryError(e) {
+    try {
+        var b = JSON.parse(e.body || '{}');
+        return b.code === 'LLM_KEY_REENTRY_REQUIRED' ? b.error : null;
+    } catch (x) {
+        Common.logIgnored('[LLM] 저장 오류 본문 — JSON 아님', x);
+        return null;
+    }
+}
+
+function showLlmKeyStatus(d) {
+    var ks = document.getElementById('llmKeyStatus');
+    ks.textContent = d.apiKeySet ? ('Set' + (d.apiKeyMasked ? ': ' + d.apiKeyMasked : '')) : 'Not set';
+    ks.style.color = d.apiKeySet ? '#065F46' : '#DC2626';
 }
 
 function saveLlmApiKey() {
@@ -885,10 +923,8 @@ function saveLlmApiKey() {
     })
     .then(function(d){
         document.getElementById('llmApiKeyInput').value = '';
-        var ks = document.getElementById('llmKeyStatus');
-        ks.textContent = d.apiKeySet ? ('Set' + (d.apiKeyMasked ? ': ' + d.apiKeyMasked : '')) : 'Not set';
-        ks.style.color = d.apiKeySet ? '#065F46' : '#DC2626';
-        toast('API Key saved', 'success');
+        showLlmKeyStatus(d);
+        Common.savedToast(d, 'API Key saved');
     })
     .catch(function(e){ toast('API Key save failed: ' + e.message, 'error'); });
 }
@@ -937,7 +973,7 @@ function saveChatPrompt() {
         method: 'POST',
         body: JSON.stringify({prompt: prompt})
     })
-    .then(function(d){ toast('Chat system prompt saved', 'success'); })
+    .then(function(d){ Common.savedToast(d, 'Chat system prompt saved'); })
     .catch(function(e){ toast('Save failed: ' + e.message, 'error'); });
 }
 
@@ -966,7 +1002,7 @@ function toggleChatRestoreMode(el) {
     })
     .then(function(d){
         updateChatRestoreDesc(!!d.includeHistory);
-        toast('대화 복원 모드: ' + (d.includeHistory ? 'ON' : 'OFF'), 'success');
+        Common.savedToast(d, '대화 복원 모드: ' + (d.includeHistory ? 'ON' : 'OFF'));
     })
     .catch(function(e){
         el.checked = !newVal;
@@ -998,7 +1034,7 @@ function saveRateLimit() {
         setNum('rlPerDay',     d.perDay,     500);
         setNum('rlConcurrent', d.concurrent, 3);
         document.getElementById('togRateLimit').checked = d.enabled !== false;
-        toast(d.enabled
+        Common.savedToast(d, d.enabled
             ? ('호출량 제한 저장됨 — 초당 ' + fmtLimit(d.perSecond) + ' / 분당 ' + fmtLimit(d.perMinute)
                + ' / 일 ' + fmtLimit(d.perDay) + ' / 동시 ' + fmtLimit(d.concurrent))
             : '호출량 제한 OFF — 제한 없이 호출됩니다', d.enabled ? 'success' : 'error');
@@ -1013,8 +1049,8 @@ function toggleFileAttach(el) {
     var newVal = el.checked;
     Common.fetchJSON('/api/llm/file-attach?enabled=' + newVal, {method: 'POST'})
     .then(function(d){
-        toast('파일 첨부 기능: ' + (d.fileAttachEnabled ? 'ON' : 'OFF')
-            + (d.fileAttachCapable ? '' : ' (현재 provider는 Vision 지원 불확실)'), 'success');
+        Common.savedToast(d, '파일 첨부 기능: ' + (d.fileAttachEnabled ? 'ON' : 'OFF')
+            + (d.fileAttachCapable ? '' : ' (현재 provider는 Vision 지원 불확실)'));
     })
     .catch(function(e){
         el.checked = !newVal;
@@ -1056,7 +1092,7 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 <!-- 탭 전환·민감정보 탐지 관리 — 관리자 전용(일반 사용자 HTML 에는 이 스크립트가 없다) -->
 <script th:if="${isAdmin}" src="/js/llm-guard-admin.js?v=2026-12-21"></script>
-<script th:if="${isAdmin}" src="/js/prompt-security-admin.js?v=2026-12-21"></script>
+<script th:if="${isAdmin}" src="/js/prompt-security-admin.js?v=2026-12-22"></script>
 
 </body>
 </html>

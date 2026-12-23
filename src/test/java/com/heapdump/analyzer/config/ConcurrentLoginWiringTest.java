@@ -99,6 +99,31 @@ class ConcurrentLoginWiringTest {
         }
     }
 
+    @Test
+    @DisplayName("S6-016: 만료 확인이 DB 오류로 실패하면 이미 저장된 완전 인증 세션을 버리고 로그인 화면으로 보낸다")
+    void expiryCheckFailureEndsSession() throws Exception {
+        TwoFactorService tfs = Mockito.mock(TwoFactorService.class);
+        Mockito.when(tfs.forcePasswordChangeIfExpired(anyString(), any(), any()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("DB 순간 오류"));
+        var handler = new TwoFactorAuthenticationSuccessHandler(Mockito.mock(TwoFactorConfigService.class), tfs, guard);
+        // 실제 로그인 필터 — 완전 인증을 세션에 저장한 뒤 성공 핸들러를 부른다
+        var filter = new org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter(a -> auth("ROLE_USER"));
+        filter.setSecurityContextRepository(new org.springframework.security.web.context.HttpSessionSecurityContextRepository());
+        filter.setAuthenticationSuccessHandler(handler);
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/login");
+        req.setServletPath("/login");
+        var session = new org.springframework.mock.web.MockHttpSession();
+        req.setSession(session);
+        MockHttpServletResponse res = new MockHttpServletResponse();
+
+        filter.doFilter(req, res, new org.springframework.mock.web.MockFilterChain());
+
+        assertEquals("/login?error=unavailable", res.getRedirectedUrl());
+        org.junit.jupiter.api.Assertions.assertTrue(session.isInvalid(), "완전 인증이 든 세션이 남으면 새 비밀번호 없이 들어간다");
+        org.junit.jupiter.api.Assertions.assertNull(SecurityContextHolder.getContext().getAuthentication());
+        Mockito.verifyNoInteractions(guard);
+    }
+
     @Nested
     @DisplayName("OTP 통과·강제 변경 뒤 승격 (TwoFactorService)")
     class Completion {

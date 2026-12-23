@@ -100,6 +100,12 @@
         var l = name.toLowerCase();
         return _HEAP_EXTS.some(function(e) { return l.endsWith(e); });
     }
+    /* ── sosreport 판별 (2026-12-23) — sos report 가 붙이는 이름(sosreport-<host>-<날짜>-<난수>.tar.xz). 서버가 내용으로 다시 확인한다.
+     *    전용 저장소(/sosreport)로 보낸다 — 판별하지 않으면 힙 확장자 검사에 걸려 거부된다. */
+    var _SOS_NAME_RE = /^sosreport-.+\.(tar|tar\.xz|tar\.gz|tar\.bz2|txz|tgz)$/i;
+    function isSosReportFilename(name) {
+        return _SOS_NAME_RE.test((name || '').split('/').pop());
+    }
     function hasNoExtension(name) {
         var base = name.split('/').pop();
         return base.indexOf('.') === -1;
@@ -212,6 +218,7 @@
         if (_uploadMode === 'gclog') return 'gclog';
         if (_uploadMode === 'threaddump') return 'threaddump';
         // auto: 코어 이름 → 스레드 덤프(내용) → 힙 확장자 → GC 로그(이름) → 스레드 덤프(이름) → GC 로그(내용) → 기타
+        if (isSosReportFilename(name)) return 'sosreport';
         if (isCoreDumpFilename(name)) return 'coredump';
         if (_tdByContent && typeof file !== 'string' && _tdByContent.has(file)) return 'threaddump';
         if (isRecognizedHeapExt(name)) return 'heapdump';
@@ -227,6 +234,7 @@
         coredump:   { label: 'CORE',   bg: '#FEF3C7', fg: '#92400E' },
         gclog:      { label: 'GC LOG', bg: '#DCFCE7', fg: '#166534' },
         threaddump: { label: 'THREAD', bg: '#E0F2FE', fg: '#075985' },
+        sosreport:  { label: 'SOS',    bg: '#FCE7F3', fg: '#9D174D' },
         exec:       { label: 'EXEC',   bg: '#EDE9FE', fg: '#5B21B6' },
         others:     { label: '?',      bg: '#F3F4F6', fg: '#6B7280' }
     };
@@ -280,7 +288,9 @@
             var ftype = resolveFileType(files[i]);
             var lower = files[i].name.toLowerCase();
             var extOk;
-            if (ftype === 'coredump' || ftype === 'gclog' || ftype === 'threaddump') {
+            if (ftype === 'sosreport') {
+                extOk = true; // 서버가 아카이브 안을 보고 sosreport 인지 판정한다
+            } else if (ftype === 'coredump' || ftype === 'gclog' || ftype === 'threaddump') {
                 extOk = true; // 코어 덤프·GC 로그·스레드 덤프는 확장자가 제각각(core.1234, gc.log.3, jstack.out) — 서버가 형식을 다시 검사한다
             } else {
                 extOk = global.ALLOW_ALL_EXT || heapExts.some(function(ext) { return lower.endsWith(ext); });
@@ -369,6 +379,7 @@
         if (idx >= _uploadQueue.length) { showStagedModal(); return; }
         var item = _uploadQueue[idx];
         // 힙 중복 검사는 힙덤프 저장소 기준 — 코어·GC 로그·스레드 덤프는 저장소가 달라 검사하지 않는다(서버가 같은 이름을 409 로 거부)
+        if (item.fileType === 'sosreport') { startDuplicateChecks(idx + 1); return; }   // 저장소가 다르다 — 같은 이름은 서버가 409 로 거부
         if (item.status === 'skipped' || item.fileType === 'coredump' || item.fileType === 'gclog' || item.fileType === 'threaddump') { startDuplicateChecks(idx + 1); return; }
         computePartialHash(item.file).then(function(hash) {
             item._hash = hash;
@@ -778,6 +789,11 @@
             var fdt = new FormData();
             fdt.append('threadDumpFile', item.file, item.uploadName);
             xhr.send(fdt);
+        } else if (item.fileType === 'sosreport') {
+            xhr.open('POST', '/api/sosreport/upload');
+            var fds = new FormData();
+            fds.append('sosReportFile', item.file, item.uploadName);
+            xhr.send(fds);
         } else {
             xhr.open('POST', '/api/upload');
             var fd = new FormData();
@@ -910,6 +926,7 @@
         looksLikeGcLogText: looksLikeGcLogText,
         looksLikeThreadDumpText: looksLikeThreadDumpText,
         isThreadDumpFilename: isThreadDumpFilename,
+        isSosReportFilename: isSosReportFilename,
         setUploadMode: function(mode) { _uploadMode = mode; },
         getLastQueueTypes: function() {
             return _uploadQueue.map(function(item) {

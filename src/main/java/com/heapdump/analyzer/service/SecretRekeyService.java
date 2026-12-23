@@ -154,7 +154,7 @@ public class SecretRekeyService {
                 changed.add(key);
             }
             if (!changed.isEmpty()) {
-                Files.write(propsFile.toPath(), lines, StandardCharsets.UTF_8);
+                com.heapdump.analyzer.util.PropertiesLines.writeLines(propsFile.toPath(), lines);
                 logger.info("[Secret] action=rekey target=properties file={} keys={} by=system", propsFile.getAbsolutePath(), changed);
             }
         } catch (IOException | RuntimeException e) {

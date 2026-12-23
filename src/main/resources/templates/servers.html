@@ -327,6 +327,8 @@
                         th:data-coredumppath="${s.coreDumpPath}"
                         th:data-scangclog="${s.isScanGcLog()}"
                         th:data-gclogpath="${s.gcLogPath}"
+                        th:data-scansosreport="${s.isScanSosReport()}"
+                        th:data-sosreportpath="${s.sosReportPath}"
                         th:attr="data-status=${!s.enabled ? 'DISABLED' : (s.connStatus == null ? 'UNKNOWN' : s.connStatus)}">
                         <td class="col-name" data-label="이름" style="font-weight:600">
                             <a th:href="@{'/servers/' + ${s.id}}" th:text="${s.name}"
@@ -373,6 +375,8 @@
                                     th:data-coredumppath="${s.coreDumpPath}"
                                     th:data-scangclog="${s.isScanGcLog()}"
                                     th:data-gclogpath="${s.gcLogPath}"
+                        th:data-scansosreport="${s.isScanSosReport()}"
+                        th:data-sosreportpath="${s.sosReportPath}"
                                     onclick="openEditModal(this.dataset)">수정</button>
                             <button class="action-btn danger"
                                     th:data-id="${s.id}" th:data-name="${s.name}"
@@ -446,6 +450,10 @@
                     <input type="checkbox" id="smScanGcLog" onchange="onScanGcLogChange()">
                     <span>GC 로그 파일 탐지 <span style="font-weight:400;color:#9CA3AF;font-size:11px">(gc.log · gc.log.N · gc-*.log · .gz — 기록 중인 최신 파일은 자동 전송 제외)</span></span>
                 </label>
+                <label class="modal-check">
+                    <input type="checkbox" id="smScanSosReport" onchange="onScanSosReportChange()">
+                    <span>sosreport 탐지 <span style="font-weight:400;color:#9CA3AF;font-size:11px">(sosreport-*.tar.xz · .gz — 목록만 보여 주고 자동 전송하지 않음)</span></span>
+                </label>
             </div>
         </div>
         <div class="modal-group">
@@ -468,6 +476,13 @@
             <button type="button" class="action-btn" id="smGcLogPathAdd"
                     style="margin-top:6px;font-size:11px;padding:4px 10px"
                     onclick="addGcLogPathRow()">+ 경로 추가</button>
+        </div>
+        <div class="modal-group" id="smSosReportPathSection" style="display:none">
+            <label class="modal-label">sosreport 경로 <span style="font-weight:400;color:#9CA3AF;font-size:11px">(최대 10개 — 보통 /var/tmp. 파일이 root 전용(0600)이면 SSH 계정이 읽을 수 있게 권한을 줘야 전송됩니다)</span></label>
+            <div id="smSosReportPathList"></div>
+            <button type="button" class="action-btn" id="smSosReportPathAdd"
+                    style="margin-top:6px;font-size:11px;padding:4px 10px"
+                    onclick="addSosReportPathRow()">+ 경로 추가</button>
         </div>
         <div class="modal-group">
             <label class="modal-check">
@@ -514,8 +529,8 @@
 <script src="/js/table-grid.js?v=2026-09-13"></script>
 <!-- [data-tooltip] 툴팁 — 덤프 경로 목록·연결 실패 사유. 종전엔 주석만 있고 로드가 빠져 두 툴팁 모두 뜨지 않았다(2026-09-16) -->
 <script src="/js/float-tooltip.js?v=2026-08-02"></script>
-<script src="/js/analyze-confirm.js?v=2026-11-27p"></script>
-<script src="/js/server-scan.js?v=2026-12-12"></script>
+<script src="/js/analyze-confirm.js?v=2026-12-23"></script>
+<script src="/js/server-scan.js?v=2026-12-23"></script>
 <script>
 function closeModal(id) {
     document.getElementById(id).classList.remove('open');
@@ -653,6 +668,44 @@ function collectGcLogPaths() {
     return out;
 }
 
+// sosreport 경로 (2026-12-23) — GC 로그 경로 섹션과 같은 행 헬퍼
+function setSosReportPaths(paths) {
+    var list = document.getElementById('smSosReportPathList');
+    list.innerHTML = '';
+    var arr = (paths && paths.length > 0) ? paths : ['/var/tmp'];
+    for (var i = 0; i < arr.length && i < MAX_DUMP_PATHS; i++) {
+        makeDumpPathRow(arr[i], 'smSosReportPathList', 'sm-sos-path-input', refreshSosReportPathAddBtn);
+    }
+    refreshSosReportPathAddBtn();
+}
+
+function addSosReportPathRow() {
+    makeDumpPathRow('', 'smSosReportPathList', 'sm-sos-path-input', refreshSosReportPathAddBtn);
+    refreshSosReportPathAddBtn();
+}
+
+function refreshSosReportPathAddBtn() {
+    var btn = document.getElementById('smSosReportPathAdd');
+    var count = document.querySelectorAll('#smSosReportPathList .sm-path-row').length;
+    if (btn) btn.style.display = count >= MAX_DUMP_PATHS ? 'none' : '';
+}
+
+function collectSosReportPaths() {
+    var inputs = document.querySelectorAll('#smSosReportPathList .sm-sos-path-input');
+    var out = [];
+    var seen = {};
+    for (var i = 0; i < inputs.length; i++) {
+        var v = inputs[i].value.trim();
+        if (v && !seen[v]) { seen[v] = 1; out.push(v); }
+    }
+    return out;
+}
+
+function onScanSosReportChange() {
+    var checked = document.getElementById('smScanSosReport').checked;
+    document.getElementById('smSosReportPathSection').style.display = checked ? '' : 'none';
+}
+
 function onScanGcLogChange() {
     var checked = document.getElementById('smScanGcLog').checked;
     document.getElementById('smGcLogPathSection').style.display = checked ? '' : 'none';
@@ -694,6 +747,9 @@ function openCreateModal() {
     document.getElementById('smScanGcLog').checked = false;
     document.getElementById('smGcLogPathSection').style.display = 'none';
     setGcLogPaths([]);
+    document.getElementById('smScanSosReport').checked = false;
+    document.getElementById('smSosReportPathSection').style.display = 'none';
+    setSosReportPaths([]);
     document.getElementById('smAutoDetect').checked = false;
     document.body.style.overflow = 'hidden';
     document.getElementById('serverModal').classList.add('open');
@@ -726,6 +782,10 @@ function openEditModal(ds) {
     document.getElementById('smGcLogPathSection').style.display = scanGc ? '' : 'none';
     var gcPaths = (ds.gclogpath || '').split(/\r?\n/).map(function(s) { return s.trim(); }).filter(function(s) { return s.length > 0; });
     setGcLogPaths(gcPaths);
+    var scanSos = ds.scansosreport === 'true';
+    document.getElementById('smScanSosReport').checked = scanSos;
+    document.getElementById('smSosReportPathSection').style.display = scanSos ? '' : 'none';
+    setSosReportPaths((ds.sosreportpath || '').split(/\r?\n/).map(function(s) { return s.trim(); }).filter(function(s) { return s.length > 0; }));
     document.getElementById('smAutoDetect').checked = ds.autodetect === 'true';
     document.body.style.overflow = 'hidden';
     document.getElementById('serverModal').classList.add('open');
@@ -738,9 +798,14 @@ function submitServer() {
     var scanHeap = document.getElementById('smScanHeap').checked;
     var scanGcLog = document.getElementById('smScanGcLog').checked;
     var gcPaths = scanGcLog ? collectGcLogPaths() : [];
+    var scanSos = document.getElementById('smScanSosReport').checked;
+    var sosPaths = scanSos ? collectSosReportPaths() : [];
 
-    if (!scanHeap && !scanCore && !scanGcLog) {
-        showToast('힙덤프·코어파일·GC 로그 탐지 중 하나 이상을 선택하세요.', 'error'); return;
+    if (!scanHeap && !scanCore && !scanGcLog && !scanSos) {
+        showToast('힙덤프·코어파일·GC 로그·sosreport 탐지 중 하나 이상을 선택하세요.', 'error'); return;
+    }
+    if (scanSos && sosPaths.length === 0) {
+        showToast('sosreport 탐지를 활성화한 경우 sosreport 경로(1개 이상)를 입력하세요.', 'error'); return;
     }
     if (scanGcLog && gcPaths.length === 0) {
         showToast('GC 로그 탐지를 활성화한 경우 GC 로그 경로(1개 이상)를 입력하세요.', 'error'); return;
@@ -770,7 +835,9 @@ function submitServer() {
         scanExecutable: document.getElementById('smScanExecutable').checked,
         coreDumpPath: corePaths.join('\n'),
         scanGcLog: scanGcLog,
-        gcLogPath: gcPaths.join('\n')
+        gcLogPath: gcPaths.join('\n'),
+        scanSosReport: scanSos,
+        sosReportPath: sosPaths.join('\n')
     };
     var id = document.getElementById('smId').value;
     var url = _isEdit ? '/api/servers/' + id : '/api/servers';

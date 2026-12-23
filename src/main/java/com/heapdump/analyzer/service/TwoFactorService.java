@@ -223,6 +223,7 @@ public class TwoFactorService {
 
         UsernamePasswordAuthenticationToken full =
                 UsernamePasswordAuthenticationToken.authenticated(ud, null, ud.getAuthorities());
+        full.eraseCredentials();   // principal 의 bcrypt 해시가 세션 테이블에 저장되지 않게(S5-016, 함정 129)
         SecurityContext ctx = SecurityContextHolder.createEmptyContext();
         ctx.setAuthentication(full);
         SecurityContextHolder.setContext(ctx);
@@ -291,6 +292,7 @@ public class TwoFactorService {
         if (oldId != null && rotated != null) historyRecorder.moveSessionId(oldId, rotated.getId());
         UsernamePasswordAuthenticationToken full =
                 UsernamePasswordAuthenticationToken.authenticated(ud, null, ud.getAuthorities());
+        full.eraseCredentials();   // principal 의 bcrypt 해시가 세션 테이블에 저장되지 않게(S5-016, 함정 129)
         SecurityContext ctx = SecurityContextHolder.createEmptyContext();
         ctx.setAuthentication(full);
         SecurityContextHolder.setContext(ctx);

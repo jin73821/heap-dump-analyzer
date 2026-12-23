@@ -259,12 +259,12 @@ class GcLogTemplateSmokeTest {
         assertTrue(ac.contains("if (kind === 'gclog') return '/gc-log/analyze/' + encodeURIComponent(filename) + '?start=1';"),
                 "gclog 는 결과 페이지로 + ?start=1 — 없으면 실패(ERROR) 파일은 옛 오류만 보이고 분석 요청이 나가지 않는다(2026-09-14 실제 결함)");
         // 자체 실행기 종류는 OWN_RUNNER 한 곳에서 정한다(2026-11-26, 스레드 덤프 추가로 조건식 나열을 맵으로 바꿨다)
-        assertTrue(ac.contains("var OWN_RUNNER = { core: 1, gclog: 1, threaddump: 1 };"), "자체 실행기 종류 목록");
+        assertTrue(ac.contains("var OWN_RUNNER = { core: 1, gclog: 1, threaddump: 1, sosreport: 1 };"), "자체 실행기 종류 목록");
         assertTrue(ac.contains("!OWN_RUNNER[kind] && !hasHeapDumpExtension"), "GC 로그는 확장자 경고 제외");
         assertTrue(ac.contains("if (OWN_RUNNER[kind]) { queueSeq++; els.queue.hidden = true; }"), "MAT 대기열 패널 숨김");
 
         String scan = js("server-scan.js");
-        assertTrue(scan.contains("var isGc = f.fileType === 'gclog';") && scan.contains("kind: isCore ? 'core' : isGc ? 'gclog' : 'heap'"), "스캔 패널 kind 분기");
+        assertTrue(scan.contains("var isGc = f.fileType === 'gclog';") && scan.contains("kind: isCore ? 'core' : isGc ? 'gclog' : isSos ? 'sosreport' : 'heap'"), "스캔 패널 kind 분기");
         assertTrue(scan.contains("badge-gclog") && scan.contains("badge-active"), "GC LOG·기록 중 배지");
 
         String uq = js("upload-queue.js");

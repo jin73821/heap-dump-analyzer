@@ -135,6 +135,48 @@ class AccountChangeSessionTerminationTest {
         }
 
         @Test
+        @DisplayName("S6-004: 세션을 끊지 못하면 success 는 그대로 두고 sessionWarning 으로 알린다")
+        void terminationFailureIsReported() throws Exception {
+            Mockito.when(sessions.terminateAllFor(anyString(), any(), anyString(), anyString())).thenReturn(-1);
+            Mockito.when(users.resetOtp(2L)).thenReturn(user(2, "bob", User.Role.USER, true));
+            mvc.perform(asAdmin(post("/api/admin/users/2/otp-reset")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(true))
+                    .andExpect(jsonPath("$.sessionsTerminated").value(-1))
+                    .andExpect(jsonPath("$.sessionWarning").value(org.hamcrest.Matchers.containsString("'bob'")));
+        }
+
+        @Test
+        @DisplayName("S6-017: 실패한 관리 작업도 수행자와 함께 로그에 남는다")
+        void failuresAreLogged() throws Exception {
+            var log = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(AdminController.class);
+            var seen = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+            seen.start();
+            log.addAppender(seen);
+            try {
+                var bad = new IllegalArgumentException("사용자를 찾을 수 없습니다.");
+                Mockito.doThrow(bad).when(users).resetPassword(eq(9L), any());
+                Mockito.when(users.requirePasswordChange(9L)).thenThrow(bad);
+                Mockito.when(users.unlockUser(9L)).thenThrow(bad);
+                Mockito.when(users.resetOtp(9L)).thenThrow(new IllegalStateException("jdbc:mariadb://내부주소"));
+                Mockito.when(sessions.terminateByHandle(anyString(), any(), anyString())).thenThrow(new IllegalStateException("db"));
+                mvc.perform(asAdmin(post("/api/admin/users/9/reset-password")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"Secret#123\"}")).andExpect(status().isBadRequest());
+                for (String a : new String[]{"require-password-change", "unlock", "otp-reset"}) {
+                    mvc.perform(asAdmin(post("/api/admin/users/9/" + a))).andExpect(status().isBadRequest());
+                }
+                mvc.perform(asAdmin(delete("/api/admin/active-sessions/h1"))).andExpect(status().isBadRequest());
+            } finally {
+                log.detachAppender(seen);
+            }
+            String all = seen.list.stream().map(e -> e.getFormattedMessage()).collect(java.util.stream.Collectors.joining("\n"));
+            for (String a : new String[]{"password-set", "password-reset-required", "unlock", "otp-reset", "terminate"}) {
+                org.junit.jupiter.api.Assertions.assertTrue(java.util.regex.Pattern.compile("action=" + a + " FAILED .*by=root").matcher(all).find(), a + "\n" + all);
+            }
+            org.junit.jupiter.api.Assertions.assertFalse(all.contains("Secret#123") || all.contains("jdbc:"), all);
+        }
+
+        @Test
         @DisplayName("비밀번호 수정: 남이면 전부, 자기 자신이면 지금 세션은 남긴다")
         void passwordSet() throws Exception {
             Mockito.when(users.findById(2L)).thenReturn(Optional.of(user(2, "bob", User.Role.USER, true)));
@@ -199,7 +241,8 @@ class AccountChangeSessionTerminationTest {
             users = Mockito.mock(UserService.class);
             sessions = Mockito.mock(UserSessionService.class);
             mvc = MockMvcBuilders.standaloneSetup(new AccountController(users, Mockito.mock(MemoHistoryService.class),
-                            Mockito.mock(PasswordPolicyConfigService.class), Mockito.mock(LoginHistoryRepository.class), sessions))
+                            Mockito.mock(PasswordPolicyConfigService.class), Mockito.mock(LoginHistoryRepository.class), sessions,
+                            new com.heapdump.analyzer.service.CurrentPasswordGuard(), new com.heapdump.analyzer.service.EndedSessionRegistry()))
                     .setControllerAdvice(new GlobalExceptionHandler())
                     .build();
         }
@@ -215,6 +258,16 @@ class AccountChangeSessionTerminationTest {
                             .content("{\"currentPassword\":\"a\",\"newPassword\":\"b\",\"confirmPassword\":\"b\"}"))
                     .andExpect(status().isOk());
             Mockito.verify(sessions).terminateAllFor("alice", "cur", "own-password-change", "alice");
+        }
+
+        @Test
+        @DisplayName("S6-004: 본인 변경 뒤 다른 접속을 끊지 못하면 sessionWarning 을 준다")
+        void ownChangeReportsLeftSessions() throws Exception {
+            Mockito.when(sessions.terminateAllFor(anyString(), any(), anyString(), anyString())).thenReturn(-1);
+            mvc.perform(asAlice(post("/api/account/password"))
+                            .content("{\"currentPassword\":\"a\",\"newPassword\":\"b\",\"confirmPassword\":\"b\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.sessionWarning").value(AccountController.OTHER_SESSIONS_LEFT));
         }
 
         @Test

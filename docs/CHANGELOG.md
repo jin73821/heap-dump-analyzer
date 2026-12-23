@@ -1,5 +1,147 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2026-12-23] xsos 설치 준비 — 격리 실행(bubblewrap) 필수화
+
+**요청:** "/opt/xsos/xsos에 두세요." (xsos 입수 방법에 대한 답)
+
+**버전:** 2.8.0 유지 · `mvn test` **1941건 통과**(새 3건, skip 5).
+
+- **발견:** GitHub `ryran/xsos` v0.7.42(sha256 `34f2923c…7292`)를 격리 폴더에 받아 실행 전에 읽어 보니, xsos 가 sosreport 안의 `etc/os-release` 를 `source` 하고 `etc/selinux/config` 값을 `eval` 한다. 명령을 심은 가짜 트리로 **앱 계정(root) 권한의 임의 명령 실행**을 재현했다. 업로드는 로그인 사용자 누구나 할 수 있다.
+- **조치 `XsosRunner`:** xsos 를 bubblewrap 격리 안에서만 실행한다 — 네트워크·PID·IPC 분리, 권한 전부 버림, nobody, 호스트에서 읽기 전용 `/usr`·`/etc/alternatives`·스크립트·해제본만 보임, 환경변수 비움. 격리 도구가 없으면 실행하지 않는다(`NO_SANDBOX`). 격리를 끄는 설정은 두지 않았다(함정 143).
+- **설정:** `sosreport.xsos.bwrap-path=/usr/bin/bwrap`(신규) · `sosreport.xsos.args=-x -a`(색 끔·전체 보기 — 실물에서 약 22KB·1초, 코드 기본값도 같다).
+- **대상 파일:** `XsosRunner` · `SosReportAnalyzerService` · `HeapDumpConfig` · `application.properties` · `sosreport-analyze.js` · `XsosRunnerTest`(+3) · `SOSREPORT.md`(함정 143) · `CLAUDE.md` · `DEPLOYMENT.md` · `TEST_INVENTORY.md`
+
+- **설치:** 18:40 `/opt/xsos/xsos`(root 소유 755). 격리 코드를 18:39 에 먼저 운영 반영한 뒤 두었다.
+
+**확인:** 설치본을 실제 실행기(`XsosRunner`)로 돌려 실물 sosreport 는 `OK`(21KB·1.1초), 악성 트리는 표식 파일 0. 격리 안에서 실물 sosreport 의 xsos 출력 정상, 같은 격리에서 악성 트리는 호스트에 파일을 만들지 못함(격리 없이는 만들어짐). 단위 테스트로 호스트 쓰기·호스트 파일 읽기·앱 환경변수 접근 불가를 고정했다.
+
+## [2026-12-23] v2.8.0 — RHEL sosreport 분석 (다섯 번째 분석 대상)
+
+**요청:** "RHEL sosreport 분석 기능 구현 Plan을 작성 하세요." → Plan 승인 뒤 구현. Plan: `docs/SOSREPORT_PLAN.md`.
+
+**결정(사용자 답변):** 입력 = 업로드 + 원격 가져오기(원격에서 `sos report` 실행은 안 함) · 결과 = 시스템 개요 + 규칙 기반 소견 + AI 분석 + 원문 열람·검색 · 보관 = 분석 후 푼 트리 삭제 · 엔진 = xsos 병용 + 자체 Java 규칙.
+
+**버전:** 2.7.18 → **2.8.0** · `mvn test` **1938건 통과**(새 66건, skip 5).
+
+- **업로드·판별·저장:** `sosreport-*.tar.xz`(`.gz`·`.bz2`·tar)를 그대로 받는다. 이름이 아니라 내용(최상위 디렉토리 1개 + `sos_commands/`)으로 판별한다. 저장 루트 `/opt/sosreports`(`sosreport.*` 15키, `@Value` 전용). 테이블 `sosreport_analysis`·`sosreport_result_detail`(자동 생성).
+- **안전 해제 `util/SafeArchive`(신규):** 경로 탈출·절대 경로·장치·FIFO 는 건너뛰고 집계, 엔트리·총량·파일당 상한, xz 메모리 상한, 트리 안을 가리키는 상대 심볼릭 링크만 2차로 검증해 되살린다(함정 138). `CoreDumpSysrootService` 의 압축 판별·해제기 열기를 여기로 옮겼다(코어 쪽 동작·상한은 그대로).
+- **분석 `parser/sosreport/*`(신규):** 개요(호스트·OS·커널·가동 시간·CPU·메모리·파일시스템·NIC·프로세스·패키지·실패 유닛) + 소견 39종(커널 panic/oops/lockup·OOM·파일시스템 가득/읽기 전용·IO 오류·멀티패스·부하·실패 유닛·SELinux·시각 동기화·NIC·본딩·conntrack·한도 등)에 근거 줄·근거 원문·연관 소견·종합 진단. 해제본은 `tmp/sos-<uuid>/` 에만 두고 분석 뒤 지운다(실패·취소·시간 초과 포함, 기동 때 잔여물 정리).
+- **xsos 병용 `XsosRunner`(신규):** 출력은 파싱하지 않고 개요의 원문 블록으로만 싣는다. 없거나 실패해도 분석은 성공한다(함정 139). **이 호스트에는 xsos 가 없다** — 설치는 하지 않았다.
+- **원문 열람·찾기:** 엔트리 색인만 DB 에 두고, 파일 조각(512KB)과 전체 찾기(리터럴, 500건·60초·동시 1건)는 원본 압축본을 스트리밍으로 훑는다(함정 137). 열람·찾기도 수행자를 로그에 남긴다.
+- **AI 분석:** 규칙 결과만 보낸다(원문 로그 미전송). 호스트명·IP·MAC·계정은 별칭(`HOST_1`·`IP_1` …)으로 바꿔 보내고 응답에서 되돌린다 — `SosAliasMap`(함정 140). 호출은 기존 `LlmConfigService.callLlmAnalysis`(호출량 게이트·Prompt Security·출력 가림 포함).
+- **원격 가져오기:** Servers 스캔 대상에 `sosreport` 추가(서버 설정 "sosreport 탐지" + 경로, `target_servers.scan_sosreport`·`sos_report_path` 컬럼 자동 생성). 읽기 권한 없는 파일은 목록에 표시한다. 자동 탐지는 sosreport 를 가져오지 않는다(수동 전송만). 받기 전 크기 상한, 받은 뒤 내용 판별(함정 141).
+- **화면:** 메뉴 `sosreport`, 목록(`/sosreport`)·결과(`/sosreport/analyze/{fn}` — 개요 · 소견 · 원문 · AI). 대시보드·Files 업로드 큐가 sosreport 를 알아보고 전용 화면으로 보낸다. 내부망 `/dump` 접두사 대응(`PREFIXED_PAGES`).
+- **1차 범위에서 뺀 것:** Files 목록·분류 이동, 현황판, 대시보드 집계, PDF 리포트, 원격 `sos report` 실행.
+
+**대상 파일**
+- 신규(main): `util/SafeArchive` · `model/SosReportResult` · `model/entity/SosReport{Analysis,ResultDetail}Entity` · `repository/SosReport{Analysis,ResultDetail}Repository` · `parser/sosreport/{SosException,SosTree,SosLineReader,SosRules,SosOverviewParser,SosLogScanner,SosAnalyzer,SosResultCodec}` · `service/{SosReportAnalyzerService,XsosRunner,SosAliasMap,SosReportPromptBuilder}` · `controller/SosReport{View,Api}Controller` · `templates/sosreport/{index,analyze}.html` · `static/js/sosreport-{index,analyze}.js` · `static/css/sosreport.css`
+- 수정(main): `HeapDumpConfig` · `application.properties` · `MultipartGuardFilter` · `LlmGuardContext` · `CoreDumpSysrootService` · `RemoteDumpService` · `TargetServer` · `DumpTransferLog`(주석) · `ServerController` · `fragments/banner.html` · `common.js` · `upload-queue.js` · `analyze-confirm.js` · `server-scan.js` · `servers.html` · `server-detail.html` · `server-logs.html` · `index.html` · `files.html` · `progress.html` · `gc-log/index.html`·`thread-dump/index.html`·`core-dump/index.html`(스크립트 캐시 버전) · `pom.xml`
+- 테스트: 신규 `SafeArchiveTest`(12) · `SosAnalyzerTest`(12) · `SosAliasAndPromptTest`(5) · `XsosRunnerTest`(6) · `SosReportAnalyzerServiceTest`(14) · `SosReportEndpointTest`(7) · `RemoteDumpSosReportTest`(9) · `SosFixtures`(가짜 tar 빌더), 갱신 `ProxyPrefixPathTest`(+1) · `FileOpAuditActorTest` · `UploadFilenameControlCharTest` · `RemoteDumpScanTargetsTest` · `GcLogTemplateSmokeTest`
+- 문서: `docs/guide/SOSREPORT.md`(신규, 함정 137~142) · `CLAUDE.md`(문서 지도·함정 색인·개요·규칙 2줄) · `ARCHITECTURE.md` · `DEPLOYMENT.md`(k8s 미반영 메모) · `TEST_INVENTORY.md` · `docs/SOSREPORT_PLAN.md`
+
+**확인:** 이 호스트의 실제 sosreport 5개(sos 4.7.1·4.7.2, Rocky 8.10, 18.6~21.8MB)를 실제 서비스 코드에 태워 모두 분석 성공 — 건당 4.0~6.1초, 분석 뒤 `tmp/` 잔여 0, 5건 뒤 힙 81MB(`-Xmx512m`). 개요 값은 원본(`uname`·`free`·`df`)과 대조해 일치. 실물 프롬프트에 호스트명 0건·루프백 외 IP 0건, 응답의 `HOST_1` 은 원래 이름으로 복원. 화면은 실제 템플릿을 렌더해 스텁 서버 + 헤드리스 Chrome 으로 확인(목록·결과 4탭·원문 열기·찾기·400px 폭·`/dump` 접두사의 링크·메뉴 활성). 목록 표의 작업 열이 1440px 에서 잘리던 것을 고쳤다.
+
+**확인하지 못한 것:** 실제 xsos 연동(미설치 — "없을 때 성공"과 가짜 스크립트 테스트까지) · RHEL 7(sos 3.x)·RHEL 9·수 GB 급 sosreport · 원격 서버에서 실제 scp 전송 · 로그인한 브라우저 화면 · 실제 LLM 호출(스텁 응답으로 확인).
+
+**남은 결정:** ① xsos 입수(GitHub `ryran/xsos` 를 받아 `/opt/xsos/xsos` 에 둘지, 사내 반입본을 쓸지) ② AI 전송 시 별칭화를 유지할지 ③ `/opt` 여유 2.3GB — 저장 위치를 다른 디스크로 둘지. k8s·폐쇄망 패키지에는 아직 반영하지 않았다(`DEPLOYMENT.md`).
+
+## [2026-12-23] 보안 조치 S6-002 · S6-003 · S6-004 · S6-016 · S6-017
+
+**요청:** "S6-002, S6-003·004·016·017 개선작업 진행하세요."
+
+**버전:** 2.7.18 유지. 2026-12-23 16:59 운영 반영.
+
+- **S6-002:** 로그 메시지·예외 문구의 줄바꿈이 새 줄을 만들지 못한다. `logging/LineSafeEncoder`·`LineSafeLoggingListener`, `META-INF/spring.factories` (함정 134).
+- **S6-003:** 설정 파일을 통째로 교체하고 `settings.json.bak` 으로 자동 복구한다. 저장 실패는 응답 `persisted:false`·`warning` 과 화면으로 알린다. `AtomicFiles`·`SettingsFile`·`PersistOutcome`·`PropertiesLines.updateFile`, 설정 컨트롤러 3종, `common.js` `Common.savedToast`, settings·llm-settings·rag-settings·index·admin/users 화면 (함정 133·136).
+- **S6-004:** 계정 변경 뒤 열린 접속을 끊지 못하면 `sessionWarning` 으로 알린다. `AdminController`·`AccountController`·`PasswordChangeController`, admin/users·account·index 화면, `pw-change-gate.js`.
+- **S6-016:** 로그인 때 비밀번호 만료 확인이 실패하면 세션을 버리고 로그인 화면으로 보낸다. `TwoFactorAuthenticationSuccessHandler` (함정 135).
+- **S6-017:** 비밀번호 지정·초기화, 잠금 해제, OTP 초기화, 단건 세션 종료의 실패를 수행자와 함께 기록한다. `AdminController`.
+
+**확인:** 테스트는 `docs/guide/TEST_INVENTORY.md`. 격리한 Boot·Tomcat 에 위조 요청을 보내 가짜 줄 0 을 확인했고, 반영 뒤 운영에서도 같은 결과였다. `/opt/heapdumps/backups` 의 5월 DB 백업은 사용자 지시로 삭제했다. 로그인한 브라우저 화면은 확인하지 않았다.
+
+## [2026-12-23] 보안취약점 조사 S6 — 오류 처리·로깅·설정·실행 환경
+
+**요청:** "S6 조사 시작하세요."
+
+**버전:** 변경 없음(문서만). 코드·설정·권한을 바꾸지 않았다.
+
+- **결과:** 상 0 · 중 1 · 하 11 · 정보 6. 결과 문서는 조치 뒤 공개한다.
+- **문서:** `docs/security/SECURITY_REVIEW_PLAN.md` 진행표와 H12·H13·H21 판정.
+
+**확인:** 운영에는 비인증 요청만 보냈다(16:19:44 · 16:21:20 · 16:23:59, 127.0.0.1). 앱 로그의 `FAKE-sectest` 줄은 이 시험의 흔적이다. 로그인 상태의 응답은 확인하지 않았다.
+
+## [2026-12-23] 자동 로그아웃 뒤 로그인하면 403 이 나오던 문제
+
+**요청:** "Files 페이지에서 자동 로그아웃된 후 새로고침 없이 로그인하면 403 Forbidden 이 발생합니다. 분석하여 개선하세요." (사내망에서 확인된 현상)
+
+**버전:** 2.7.18 · `mvn test` **1823건 통과**(새 1건, skip 5) · **12-23 16:16 운영 반영**(사용자 지시, 기동 15.6초).
+
+- **원인:** 끊긴 세션의 쿠키로 온 요청마다 서버가 새 세션 쿠키를 내려준다. 로그인 화면이 뜬 뒤 다른 탭·늦은 요청의 응답이 오면 쿠키와 화면의 CSRF 토큰이 어긋나 로그인이 거부된다. v2.7.11 이하는 이것이 403 화면으로 보이고, v2.7.12 부터는 "세션이 만료됐습니다. 다시 입력해 주세요." 로 보인다. 사내망은 12-11 기준 v2.7.10 이다(현재 버전·로그는 미확인).
+- **조치** (`static/js/login-csrf.js` 신규, `login.html`): 로그인·계정 신청을 보내기 직전에 토큰을 새로 받는다. 받지 못하면 종전 토큰으로 그대로 보낸다.
+
+**확인:** 헤드리스 Chrome 으로 운영 앱을 중계해 비교 — 다른 탭의 늦은 로그아웃·늦은 상태 폴링·세션 사라짐 3가지가 수정 전에는 모두 거부, 수정 후에는 모두 통과. 토큰 갱신 503·무응답(4초 뒤 제출)·연속 클릭(1회만 제출)도 확인. 실제 계정 로그인과 사내망 프록시 경유는 확인하지 않았다.
+
+**문서:** AUTH_SECURITY.md 함정 132.
+
+## [2026-12-23] 보안 조치 S2-010 · S5-014 · S5-015 · S5-016
+
+**요청:** "S2-010, S5-014, S5-016, S5-015 개선 진행하세요."
+
+**버전:** 2.7.18 · `mvn test` **1822건 통과**(새 16건, skip 5) · **12-23 16:16 운영 반영**(사용자 지시).
+
+- **S2-010 현재 비밀번호 대입 제한** (`CurrentPasswordGuard`·`CurrentPasswordMismatchException` 신규, `AccountController`, `UserService`, `EndedSessionRegistry`, `account.html`, `pw-change-gate.js`, `banner.html`): 비밀번호 변경·OTP 초기화를 합쳐 한 세션에서 5번 틀리면 세션을 끊고 로그인 화면에 이유를 보인다. 틀릴 때마다 남은 횟수를 알린다.
+- **S5-014 세션 ID 미노출** (`AdminController`, `UserSessionService`, `admin/users.html`): 활성 세션 목록·종료 API 가 세션 ID 대신 `handle`(PRIMARY_ID)을 쓴다. 요청 본문은 `sessionIds` → `handles`. 로그인 이력 응답의 `sessionId`, 활성 세션 응답의 `currentSessionId` 는 없앴다.
+- **S5-015 LLM 키와 주소 묶기** (`LlmConfigService`, `HeapDumpAnalyzerService`, `HeapAiApiController`, `llm-settings.html`): API URL 의 서버(프로토콜·호스트·포트)를 바꾸면 API Key 를 다시 입력해야 저장된다. 진행 중이던 호출이 옛 키를 새 주소로 보내지 않게 읽고 쓰는 순서도 맞췄다.
+- **S5-016 세션 속 비밀번호 해시 제거** (`TwoFactorService`): OTP 통과·강제 변경 승격 때 인증 객체의 bcrypt 해시를 지우고 저장한다.
+
+**확인:** 새 테스트 `CurrentPasswordGuessingTest`(4)·`LlmApiUrlKeyBindingTest`(9), 기존 테스트 +3. LLM 설정 저장 흐름은 실제 화면 함수를 node 스텁으로 4가지 확인. 브라우저·운영 확인은 하지 않았다.
+
+**문서:** AUTH_SECURITY.md 함정 129·130, LLM_RAG.md 함정 131, 보안 진행표.
+
+## [2026-12-22] Prompt Security 탭 — 문구·구분선 · 사용 토글 즉시 반영 + 알림 모달
+
+**요청:** 안내 문구에서 '정보보호본부' 제거, 구분선 3곳, 사용 토글 클릭 시 ON/OFF 모두 모달 알림(ON 은 필수값이 다 있으면 저장 버튼 없이 반영, 아니면 입력 후 저장 안내), OFF 시 하위 메뉴 비활성화.
+
+**버전:** 2.7.17 유지 · `mvn test` **1806건 통과**(새 3건, skip 5) · **12-22 14:11 운영 반영**(사용자 지시 "빌드, 배포하세요", 기동 16.5초, PS 는 꺼짐 유지).
+
+- **문구·구분선** (`templates/llm-settings.html`, `static/css/llm-guard-admin.css`): 'Prompt Security로 AI에 보내는 프롬프트, AI 응답, 채팅 첨부 파일을 검사합니다.' · 검사 대상 / 연결 시간 초과 / SSL 인증서 검증 위에 `.ps-sep` 1px 선.
+- **사용 ON** (`static/js/prompt-security-admin.js`): 필수값(URL 2종·APP-ID·시간 3종)이 다 있으면 폼 전체를 바로 저장하고 모달. 빠졌으면 저장하지 않고 빠진 항목을 모달로 안내, '확인' 을 누르면 첫 빠진 칸으로 포커스. Protect 전환 확인창은 그대로 뜬다.
+- **사용 OFF**: `{enabled:false}` 만 바로 저장하고 모달. 저장하지 않은 입력은 저장값으로 되돌린다. 하위 항목·저장 버튼 비활성화.
+- **탐지 안내 문구(같은 날 추가 요청, 12-22 14:16 운영 반영)**: 끄기 모달 '이제 Prompt Security 로 LLM 입출력을 탐지할 수 없습니다.' / 켜기 모달 '이제 Prompt Security 로 LLM 입력(프롬프트)·출력(응답)·채팅 첨부 파일을 탐지합니다.' — 켜진 검사 대상만 적고, 하나도 없으면 탐지할 수 없다고 알린다.
+- **끄기 문구 보완(같은 날 추가 요청, 12-22 14:22 운영 반영)**: 저장 전 상태(APP-ID 없음 등)에서 토글을 끌 때는 '켜기를 취소했습니다' 만 나오고 탐지 불가 문구가 없었다. 끄기 모달 두 경로가 같은 문구(`OFF_TEXT`)를 쓴다.
+- **예외 2개**: '저장된 APP-ID 지우기' 는 OFF 에서만 되는 작업(사용 중 삭제는 서버가 거부)이라 잠그지 않는다 — 체크하면 저장 버튼이 풀린다. '연결 시험' 카드는 켜기 전 확인용이라 그대로 쓸 수 있다.
+- 실패 시: 400(값 형식)은 고칠 수 있게 풀어 두고, 그 밖은 토글을 저장된 상태로 되돌린다. 둘 다 모달로 알린다.
+
+**확인:** 새 테스트 `PromptSecurityToggleTest`(3). 헤드리스 Chrome(실제 템플릿 + 작업 트리 CSS/JS, 설정 API 스텁) 15항목 통과 — ON 완비·미비, 저장 전 OFF, OFF, 400·500 실패, APP-ID 지우기, Protect 확인 취소, Esc·포커스, 페이지 오류 0.
+
+**문서:** `docs/guide/LLM_RAG.md`(관리자 화면), `TEST_INVENTORY.md`, `CLAUDE.md`(테스트 건수).
+
+## [2026-12-22] AI Chat 대화 내용 로딩 스피너(페이드인/아웃) · 힙 결과 스레드 분석 요약 카드 버튼 디자인
+
+**요청:** "1. AI Chat에서 채팅 클릭시 내용 표시에 스피너를 표시하세요. 스피너 표시와 사라지는 과정에 페이드인/아웃 애니메이션을 추가하세요. 2. Thread Overview 에서 내보내기 버튼과 자세히 보기 버튼의 디자인 문제점을 개선하세요."
+
+**버전:** 2.7.17 유지 · `mvn test` **1803건 통과**(새 7건, skip 5) · **12-22 09:14 운영 반영**(사용자 지시 "빌드, 배포하세요" — `mvn clean package -DskipTests` 후 `restart.sh`, 기동 16.5초, ERROR 0, WARN 8 은 기존 dominator_tree ZIP 없음. JAR 안 변경분·운영이 내려주는 `heap-threads-card.js` 새 내용 확인).
+
+### 1. AI Chat 대화 내용 로딩 (`templates/ai-chat.html`)
+- **전:** 채팅을 누르면 응답이 올 때까지 앞 채팅의 내용이 그대로 보였다가 한 번에 바뀌었다. 표시 중 알림 없음, 실패 처리 없음(`r.json()` 직접 — 세션 만료 HTML 이면 조용히 멈춤).
+- **후:** 누르는 즉시 지금 내용이 흐려지며 사라지고(0.15초) → 150ms 안에 응답이 없으면 스피너('대화 내용을 불러오는 중…', 목록과 같은 `.tb-spinner`)가 0.2초 페이드인 → 응답이 오면 스피너 0.2초 페이드아웃 + 새 내용이 투명에서 0.2초 페이드인. 스피너가 나타나기 시작했으면 최소 300ms 머문다(목록 스피너·메모장 이력 창과 같은 값 — 반쯤 나타났다 사라지는 번쩍임 방지). **0.15초 안에 끝나는 응답에선 스피너 없이 내용만 페이드인**한다.
+- `startChatLoading` / `finishChatLoading` / `cancelChatLoading` — 켜고 끄는 곳은 이 셋뿐. 스피너는 `.chat-area` 위에 겹치고 JS 가 `#chatMessages` 영역(입력칸 제외) 가운데에 맞춘다. 동작 줄이기면 페이드 없음.
+- 요청 순번 `_msgReq` — 연달아 누르면 늦게 온 옛 응답을 버린다(종전엔 늦게 온 응답이 새 채팅을 덮을 수 있었다).
+- 실패: `checkAuth` + 배열이 아닌 응답(404 '세션을 찾을 수 없습니다.' 등 서버 문구 표시) → 스피너를 내리고 '대화 내용을 불러오지 못했습니다.' + '다시 시도'.
+- 함께 고친 것: ① 불러오는 중·실패한 채팅에서는 보내지 않는다(`_msgLoadedId`) — 종전엔 불러오는 사이 보내면 **앞 채팅의 기록이 LLM 맥락으로** 나갔다. 문구는 입력칸에 남는다. ② 열려 있거나 불러오는 중인 채팅을 다시 누르면 다시 읽지 않는다 — 더블클릭마다 내용이 페이드로 깜빡이고, 답변 스트리밍 중이면 그리던 말풍선이 지워졌다. ③ 보던 채팅을 지우면 로딩을 취소한다.
+
+### 2. 힙 결과 Thread Overview — '스레드 분석 요약' 카드 버튼 (`templates/analyze.html`, `static/js/heap-threads-card.js`)
+- **원인:** 두 버튼이 `.btn/.btn-sm/.btn-ghost/.btn-soft` 를 썼는데 이 클래스는 `core-dump.css` 에만 있고 analyze.html 은 그 파일을 싣지 않는다. 그래서 '스레드 덤프로 내보내기' 는 **브라우저 기본 버튼**(회색 바탕·검은 2px outset 테두리·Arial 13.3px·모서리 0, 높이 23px), '자세히 보기 ↗' 는 **카드 제목 글자(18px 굵게) 크기의 맨 링크**(높이 29px)로 그려져 크기·글꼴·모양이 제각각이었다.
+- **바꾼 것:** 이 화면 전용 `.htc-btn` 한 규칙(높이 28px·12px 600·모서리 6px·글꼴 상속, ≥1200px 는 32px·13px — 카드 제목 확대에 맞춤). 내보내기 = 보조(흰 바탕·회색 테두리·문서+ 아이콘, 호버는 이 화면 `.btn-table` 처럼 파란 테두리·글자), 자세히 보기 = 주(옅은 파랑 → 호버 채움, → 아이콘). 색은 스레드 덤프 결과 화면 ghost/soft 와 같은 값. 두 버튼을 `.htc-actions` 로 묶어 오른쪽에 붙이고 좁으면 함께 다음 줄로 내린다(종전 `margin-left:auto` 2개 + 인접 형제 규칙 정리). ↗ 문자 대신 SVG.
+- 내보내는 중: 버튼 `textContent` 를 통째로 바꾸던 것을 라벨 span 만 바꾸고 아이콘 자리에 작은 스피너(`.is-busy`, `aria-busy`)를 두도록 — 폭은 그대로(라벨이 짧아져 163→115px 로 줄던 것). 캐시 키 `heap-threads-card.js?v=2026-12-22`.
+
+### 확인
+- 새 테스트 `AiChatMessageLoadingTest`(4) · `HeapThreadsCardButtonTest`(3). 기존 `AiUsageNoticeTest`·`AiChatSessionListLoadingTest`·`EmptyCatchGuardTest`·`InlineHandlerStringGuardTest`·`ProxyPrefixPathTest` 통과.
+- 헤드리스 Chrome — AI Chat(작업 트리 템플릿 + 실제 `common.js`·`llm-guard.js`, 대화 API 스텁으로 지연을 바꿔 가며, 매 프레임 불투명도 기록): 응답 0·100ms → 스피너 없음, 새 내용 0.01~0.11초에 바뀌어 0.2초 페이드인 / 200ms → 스피너 0.17초부터 나타나 0.47초까지(최소 300ms) 머문 뒤 교체 / 700ms → 0.71초 교체, 스피너 0.18초 페이드아웃·내용 0.2초 페이드인 / 500 오류·404 → '다시 시도'(404 는 서버 문구) / 2초짜리를 누르고 80ms 뒤 다른 채팅 → 나중 채팅만 그림 / 같은 채팅 다시 클릭 → 요청 0건 / 불러오는 중 Enter → stream 요청 0건·문구 유지 / 페이지 오류 0. 모바일 폭(520px)에서 스피너 영역 = 대화 영역.
+- 헤드리스 Chrome — 카드(실제 analyze.css + 템플릿 인라인 규칙 + 실제 `heap-threads-card.js`, 요약 API 스텁): 1000px 두 버튼 높이 28px·12px·같은 글꼴, 1400px 32px·13px, 700·460px 함께 다음 줄 오른쪽. 호버·진행 상태 스크린샷 확인.
+
+**문서:** `docs/guide/FRONTEND.md`('AI Chat 대화 내용 로딩 스피너'·'힙 결과 스레드 분석 요약 카드 버튼'), `TEST_INVENTORY.md`, `CLAUDE.md`(테스트 건수).
+
 ## [2026-12-21] v2.7.17 — 사내 Prompt Security 연동 (LLM_RAG.md 함정 124~128)
 
 **요청:** "/imsi/PromptSecurity_Guide_v1.7.docx 파일을 참고하여 사내망 Prompt Security와 연동을 위한 로직을 구현하세요." — 결정: 검사 범위 **모든 LLM 호출** / **관리자가 Protect·Detect 전환** / PS 장애 시 **허용 + 경고 기록**(기본, 차단으로 바꿀 수 있음) / **PS 를 켜면 자체 입력 점검·출력 가림을 대신**.

@@ -178,6 +178,7 @@ public final class LlmGuardContext {
         if (uri.startsWith("/api/thread-dump/heap/")) return "heap-thread-ai";
         if (uri.startsWith("/api/thread-dump/")) return "thread-ai";
         if (uri.startsWith("/api/core-dump/")) return "core-ai";
+        if (uri.startsWith("/api/sosreport/")) return "sos-ai";
         if (uri.startsWith("/api/admin/llm-guard/")) return "admin-test";
         if (uri.startsWith("/api/admin/prompt-security/")) return "admin-test";
         return "other";

@@ -1839,7 +1839,7 @@ function saveRagAll() {
         // ⚠ 별도 토스트로 띄우지 말 것 — 완료 메시지와 같은 좌표에 떠서 글자가 겹친다(2026-08-29 제보).
         //   상세 진단은 아래 loadChromaStatus() 가 요약 줄·상태 패널에 남긴다.
         var embMismatch = (connPayload.searchMode === 'chroma' && connPayload.embeddingProvider !== 'local-onnx');
-        toast(embMismatch
+        Common.savedToast(d, embMismatch
                 ? 'RAG 설정 저장 완료 — 단, Embedding provider 가 ' + connPayload.embeddingProvider
                   + ' 라 Chroma 질의 임베딩이 실패합니다'
                 : 'RAG 설정 저장 완료',

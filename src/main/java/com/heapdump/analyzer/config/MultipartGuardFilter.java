@@ -50,6 +50,7 @@ public class MultipartGuardFilter extends OncePerRequestFilter {
             "/api/core-dump/*/libs",
             "/api/gc-log/upload",
             "/api/thread-dump/upload",
+            "/api/sosreport/upload",
             "/api/settings/rag/learning/import",
             "/api/settings/rag/knowledge/import",
     };

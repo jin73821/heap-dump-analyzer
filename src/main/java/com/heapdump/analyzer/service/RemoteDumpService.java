@@ -76,6 +76,11 @@ public class RemoteDumpService {
     private GcLogAnalyzerService gcLogAnalyzerService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.heapdump.analyzer.repository.GcLogAnalysisRepository gcLogAnalysisRepository;
+    /** sosreport 등록(2026-12-23) — 선택 주입(단위 테스트 null 허용). 의존 방향: RemoteDumpService → sosreport 서비스 단방향. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SosReportAnalyzerService sosReportAnalyzerService;
+
+    void setSosReportAnalyzerService(SosReportAnalyzerService s) { this.sosReportAnalyzerService = s; }
 
     /**
      * GC 로그 find 이름 글롭 — 정적 상수(테스트가 고정). ⚠ {@code *gc*.log*} 한 방은 {@code logic.log}·{@code magic.log} 를
@@ -292,11 +297,11 @@ public class RemoteDumpService {
     }
 
     /** 스캔 대상 키 — 화면의 선택지·요청 파라미터 {@code types} 와 같은 이름. */
-    public static final String SCAN_HEAP = "heap", SCAN_CORE = "core", SCAN_GCLOG = "gclog";
-    public static final List<String> SCAN_TYPES = List.of(SCAN_HEAP, SCAN_CORE, SCAN_GCLOG);
+    public static final String SCAN_HEAP = "heap", SCAN_CORE = "core", SCAN_GCLOG = "gclog", SCAN_SOSREPORT = "sosreport";
+    public static final List<String> SCAN_TYPES = List.of(SCAN_HEAP, SCAN_CORE, SCAN_GCLOG, SCAN_SOSREPORT);
 
     /**
-     * 이번 스캔에서 훑을 경로 — {@code [heap, core, gclog]} 순서. 서버 설정의 탐지 대상(scanHeap/scanCore/scanGcLog)이 상한이고,
+     * 이번 스캔에서 훑을 경로 — {@code [heap, core, gclog, sosreport]} 순서. 서버 설정의 탐지 대상(scanHeap/scanCore/scanGcLog)이 상한이고,
      * {@code types} 가 있으면 그 안에서 더 좁힌다(2026-09-16 스캔 대상 선택). 설정에서 끈 대상은 선택해도 스캔하지 않는다 —
      * 코어·GC 경로는 설정 화면이 대상이 켜져 있을 때만 받으므로 꺼진 대상의 경로는 낡았을 수 있다.
      */
@@ -305,7 +310,8 @@ public class RemoteDumpService {
         List<String> heap = server.isScanHeap() && (all || types.contains(SCAN_HEAP)) ? server.getDumpPaths() : Collections.emptyList();
         List<String> core = server.isScanCore() && (all || types.contains(SCAN_CORE)) ? server.getCoreDumpPaths() : Collections.emptyList();
         List<String> gc = server.isScanGcLog() && (all || types.contains(SCAN_GCLOG)) ? server.getGcLogPaths() : Collections.emptyList();
-        return List.of(heap, core, gc);
+        List<String> sos = server.isScanSosReport() && (all || types.contains(SCAN_SOSREPORT)) ? server.getSosReportPaths() : Collections.emptyList();
+        return List.of(heap, core, gc, sos);
     }
 
     /**
@@ -322,8 +328,9 @@ public class RemoteDumpService {
         List<String> heapPaths = resolved.get(0);
         List<String> corePaths = resolved.get(1);
         List<String> gcPaths = resolved.get(2);
+        List<String> sosPaths = resolved.get(3);
 
-        if (types != null && heapPaths.isEmpty() && corePaths.isEmpty() && gcPaths.isEmpty()) {
+        if (types != null && heapPaths.isEmpty() && corePaths.isEmpty() && gcPaths.isEmpty() && sosPaths.isEmpty()) {
             result.put("errorCode", "NO_SCAN_TARGET");
             result.put("error", "선택한 스캔 대상에 설정된 탐지 경로가 없습니다. 서버 설정의 탐지 대상과 경로를 확인하세요.");
             result.put("files", files);
@@ -331,10 +338,10 @@ public class RemoteDumpService {
             return result;
         }
 
-        if (heapPaths.isEmpty() && corePaths.isEmpty() && gcPaths.isEmpty()) {
-            String errorMsg = server.isScanHeap() || server.isScanCore() || server.isScanGcLog()
+        if (heapPaths.isEmpty() && corePaths.isEmpty() && gcPaths.isEmpty() && sosPaths.isEmpty()) {
+            String errorMsg = server.isScanHeap() || server.isScanCore() || server.isScanGcLog() || server.isScanSosReport()
                     ? "탐지 경로가 설정되지 않았습니다."
-                    : "힙덤프·코어파일·GC 로그 탐지 경로가 설정되지 않았습니다.";
+                    : "힙덤프·코어파일·GC 로그·sosreport 탐지 경로가 설정되지 않았습니다.";
             result.put("errorCode", "NO_DUMP_PATH");
             result.put("error", errorMsg);
             result.put("files", files);
@@ -355,6 +362,9 @@ public class RemoteDumpService {
         // GC 로그 경로 스캔 (2026-09-14)
         scanPathList(server, gcPaths, this::scanGcLogPath, "GC 로그 스캔 실패: ",
                 "[RemoteDump] GC log scan failed for {} path={}: {}", files, seenPaths, pathErrors, acc);
+        // sosreport 경로 스캔 (2026-12-23)
+        scanPathList(server, sosPaths, this::scanSosReportPath, "sosreport 스캔 실패: ",
+                "[RemoteDump] sosreport scan failed for {} path={}: {}", files, seenPaths, pathErrors, acc);
 
         int successCount = acc.successCount;
         String firstFatalError = acc.firstFatalError;
@@ -378,8 +388,8 @@ public class RemoteDumpService {
         } else {
             updateServerStatus(server, "OK", null);
         }
-        logger.info("[RemoteDump] Scanned {} files ({} heap-paths, {} core-paths, {} gclog-paths) on server {} types={}",
-                files.size(), heapPaths.size(), corePaths.size(), gcPaths.size(), server.getName(), types == null ? "all" : types);
+        logger.info("[RemoteDump] Scanned {} files ({} heap-paths, {} core-paths, {} gclog-paths, {} sos-paths) on server {} types={}",
+                files.size(), heapPaths.size(), corePaths.size(), gcPaths.size(), sosPaths.size(), server.getName(), types == null ? "all" : types);
         return result;
     }
 
@@ -606,6 +616,79 @@ public class RemoteDumpService {
         }
         result.put("files", files);
         return result;
+    }
+
+    /** sosreport 아카이브 이름 — sos 가 붙이는 {@code sosreport-<host>-<날짜>-<난수>.tar.xz}(.gz/.bz2). 체크섬 파일은 뺀다. */
+    static final String SOSREPORT_FIND_EXPR =
+            "-name 'sosreport-*.tar*' ! -name '*.sha256' ! -name '*.md5' ! -name '*.gpg'";
+
+    /**
+     * sosreport 경로의 원격 find 명령(2026-12-23). 경로 바로 아래만 본다({@code /var/tmp} 를 깊이 훑지 않는다).
+     * sosreport 는 보통 root 0600 이라 수집 계정이 못 읽는다 — 줄 앞에 {@code R|}(읽을 수 있음)/{@code N|} 을 붙여 화면이 미리 알린다.
+     */
+    static String sosReportFindCommand(String sosPath) {
+        String q = shellSingleQuote(sosPath);
+        String fmt = "%T@|%TY-%Tm-%Td %TH:%TM|%s|%p\\n";
+        return "[ -d " + q + " ] || { echo SOS_PATH_NOT_FOUND >&2; exit 2; }; "
+             + "[ -r " + q + " ] || { echo SOS_PATH_NOT_READABLE >&2; exit 3; }; "
+             + "find " + q + " -maxdepth 1 -type f " + SOSREPORT_FIND_EXPR
+             + " \\( -readable -printf 'R|" + fmt + "' -o -printf 'N|" + fmt + "' \\) || true";
+    }
+
+    /** sosreport 단일 경로 스캔 — error/errorCode/files 키 반환. */
+    private Map<String, Object> scanSosReportPath(TargetServer server, String sosPath) throws Exception {
+        Map<String, Object> result = new HashMap<>();
+        List<Map<String, Object>> files = new ArrayList<>();
+        String[] cmd = buildSshCommand(server, sosReportFindCommand(sosPath));
+        ProcessResult pr = executeCommand(cmd, SSH_TIMEOUT_SEC);
+
+        if (pr.exitCode == 2) {
+            result.put("errorCode", "DUMP_PATH_NOT_FOUND");
+            result.put("error", "원격 sosreport 경로가 존재하지 않습니다: " + sosPath);
+            logger.warn("[RemoteDump] sosreport path not found on {}: {}", server.getName(), sosPath);
+        } else if (pr.exitCode == 3) {
+            result.put("errorCode", "DUMP_PATH_NOT_READABLE");
+            result.put("error", "원격 sosreport 경로 읽기 권한이 없습니다: " + sosPath);
+            logger.warn("[RemoteDump] sosreport path not readable on {} (user={}): {}", server.getName(), server.getSshUser(), sosPath);
+        } else if (pr.exitCode != 0) {
+            String errorMsg = sshFailureReason(pr.exitCode, pr.stdout, pr.stderr);
+            result.put("errorCode", sshFailureCode(pr.stdout, pr.stderr));
+            result.put("error", "SSH 오류: " + errorMsg);
+            logger.warn("[RemoteDump] SSH error on {} sosreport path={}: exit={}, reason={}", server.getName(), sosPath, pr.exitCode, errorMsg);
+        } else {
+            String nonFatal = stripBanners(pr.stderr, 5);
+            if (!nonFatal.isEmpty()) logger.info("[RemoteDump] find non-fatal stderr on {} sosreport path={}: {}", server.getName(), sosPath, nonFatal);
+            File localDir = localDirFor(SCAN_SOSREPORT);
+            for (String line : pr.stdout.split("\n")) {
+                Map<String, Object> fileInfo = parseSosReportLine(line);
+                if (fileInfo == null) continue;
+                String matchedLocalFilename = findTransferredLocal(server, (String) fileInfo.get("filename"), (String) fileInfo.get("path"),
+                        (Long) fileInfo.get("size"), local -> new File(localDir, local).exists());
+                boolean transferred = matchedLocalFilename != null;
+                boolean analyzed = transferred && sosReportAnalyzerService != null
+                        && sosReportAnalyzerService.find(matchedLocalFilename)
+                                .map(e -> com.heapdump.analyzer.model.entity.SosReportAnalysisEntity.STATUS_SUCCESS.equals(e.getStatus())).orElse(false);
+                fileInfo.put("transferred", transferred);
+                fileInfo.put("analyzed", analyzed);
+                if (matchedLocalFilename != null) fileInfo.put("localFilename", matchedLocalFilename);
+                fileInfo.put("sourceDumpPath", sosPath);
+                fileInfo.put("fileType", SCAN_SOSREPORT);
+                files.add(fileInfo);
+            }
+        }
+        result.put("files", files);
+        return result;
+    }
+
+    /** {@code R|mtime|date|size|path} 한 줄 → 파일 정보. 앞 표지가 {@code N} 이면 {@code readable=false}. 모양이 다르면 null. */
+    Map<String, Object> parseSosReportLine(String line) {
+        if (line == null) return null;
+        String l = line.trim();
+        if (l.length() < 3 || l.charAt(1) != '|' || (l.charAt(0) != 'R' && l.charAt(0) != 'N')) return null;
+        Map<String, Object> info = parsePrintfLine(l.substring(2));
+        if (info == null) return null;
+        if (l.charAt(0) == 'N') info.put("readable", false);
+        return info;
     }
 
     /**
@@ -898,7 +981,8 @@ public class RemoteDumpService {
             // core(코어덤프) / coreexec(코어의 실행 바이너리) 는 코어덤프 dumpfiles, gclog 는 GC 로그 dumpfiles, 그 외(힙) 는 힙 dumpfiles
             boolean toCoreDir = "core".equals(fileType) || "coreexec".equals(fileType);
             boolean isGcLog = "gclog".equals(fileType);
-            log.setFileType(isGcLog ? "gclog" : toCoreDir ? fileType : "heap");
+            boolean isSos = SCAN_SOSREPORT.equals(fileType);
+            log.setFileType(isSos ? SCAN_SOSREPORT : isGcLog ? "gclog" : toCoreDir ? fileType : "heap");
             localDir = localDirFor(fileType);
             if (!localDir.exists()) localDir.mkdirs();
 
@@ -914,9 +998,14 @@ public class RemoteDumpService {
 
             // 원격 총 크기 사전 조회 (실패해도 전송은 진행 — 진행률은 미정)
             long totalBytes = -1L;
-            if (listener != null) {
+            if (listener != null || isSos) {
                 totalBytes = fetchRemoteFileSize(server, remoteFilePath);
-                safeProgress(listener, 0L, totalBytes);
+                if (listener != null) safeProgress(listener, 0L, totalBytes);
+            }
+            // sosreport 는 업로드와 같은 크기 상한을 받기 전에 본다 — 수 GB 를 받아 놓고 거부하지 않게
+            if (isSos && sosReportAnalyzerService != null && totalBytes > sosReportAnalyzerService.maxFileBytes()) {
+                throw new IllegalStateException("sosreport 상한(" + (sosReportAnalyzerService.maxFileBytes() >> 20) + " MB)을 넘는 파일입니다 ("
+                        + formatBytes(totalBytes) + ").");
             }
 
             // Phase 1: SCP → 임시 경로 (sscuser 쓰기 가능)
@@ -928,7 +1017,16 @@ public class RemoteDumpService {
                     ? executeCommandWithProgress(cmd, SCP_TIMEOUT_SEC, tempFile, totalBytes, listener)
                     : executeCommand(cmd, SCP_TIMEOUT_SEC);
 
-            if (pr.exitCode == 0 && tempFile.exists() && tempFile.length() > 0) {
+            boolean received = pr.exitCode == 0 && tempFile.exists() && tempFile.length() > 0;
+            // 받은 것이 sosreport 인지 내용으로 확인한 뒤에만 저장소에 넣는다(업로드와 같은 판정)
+            String rejected = received && isSos ? sosReportRejectReason(tempFile) : null;
+            if (rejected != null) {
+                cleanupTempFile(tempFile);
+                log.setTransferStatus("FAILED");
+                log.setErrorMessage(rejected);
+                log.setCompletedAt(LocalDateTime.now());
+                logger.warn("[RemoteDump] sosreport rejected: {} from {} — {}", filename, server.getName(), rejected);
+            } else if (received) {
                 long finalSize = tempFile.length();
                 if (listener != null) safeProgress(listener, finalSize, totalBytes > 0 ? totalBytes : finalSize);
 
@@ -946,7 +1044,7 @@ public class RemoteDumpService {
                 logger.info("[RemoteDump] Transfer success: {} from {} ({}bytes)",
                         filename, server.getName(), localFile.length());
                 // 힙·GC 로그 전송이면 같은 접속으로 그 서버의 JVM 설정을 수집해 둔다 — 실패해도 전송은 SUCCESS.
-                if (!toCoreDir) log.setJvmInfo(captureJvmInfo(server, remoteFilePath, fileType));
+                if (!toCoreDir && !isSos) log.setJvmInfo(captureJvmInfo(server, remoteFilePath, fileType));
             } else {
                 cleanupTempFile(tempFile);
                 String errorMsg = cleanSshError(pr.stderr);
@@ -973,7 +1071,25 @@ public class RemoteDumpService {
             try { gcLogAnalyzerService.registerTransferred(log, server); }
             catch (Exception e) { logger.warn("[GcLog] register after transfer failed file={} — {}", log.getFilename(), e.getMessage()); }
         }
+        // sosreport 면 분석 이력에 등록(NOT_ANALYZED) — 등록 실패가 전송 결과를 바꾸지는 않는다
+        if (SCAN_SOSREPORT.equals(fileType) && "SUCCESS".equals(log.getTransferStatus()) && sosReportAnalyzerService != null) {
+            try {
+                sosReportAnalyzerService.registerTransferred(log.getFilename(), log.getFileSize() == null ? 0L : log.getFileSize(), null, server.getName());
+            } catch (Exception e) {
+                logger.warn("[SosReport] register after transfer failed file={} — {}", log.getFilename(), e.getMessage());
+            }
+        }
         return log;
+    }
+
+    /** 받은 파일이 sosreport 가 아니면 사유, 맞으면 null. 크기 상한도 여기서 한 번 더 본다(원격 크기 조회가 실패했을 수 있다). */
+    String sosReportRejectReason(File received) {
+        if (sosReportAnalyzerService == null) return null;
+        if (received.length() > sosReportAnalyzerService.maxFileBytes()) {
+            return "sosreport 상한(" + (sosReportAnalyzerService.maxFileBytes() >> 20) + " MB)을 넘는 파일입니다.";
+        }
+        return sosReportAnalyzerService.looksLikeSosReport(received) ? null
+                : "sosreport 아카이브가 아닙니다(받은 파일 안에 sos_commands 가 없습니다).";
     }
 
     /**
@@ -1026,6 +1142,11 @@ public class RemoteDumpService {
             return n -> repo != null && repo.existsByFilename(n);
         }
         if ("core".equals(fileType) || "coreexec".equals(fileType)) return n -> false;
+        if (SCAN_SOSREPORT.equals(fileType)) {
+            // 파일을 지워도 분석 기록은 남는다 — 그 이름으로 받으면 옛 결과가 새 파일에 붙어 보인다
+            SosReportAnalyzerService svc = sosReportAnalyzerService;
+            return n -> svc != null && svc.find(n).isPresent();
+        }
         return n -> n.toLowerCase(Locale.ROOT).endsWith(".gz")
                 ? new File(localDir, n.substring(0, n.length() - 3)).exists()
                 : new File(localDir, n + ".gz").exists();
@@ -1085,6 +1206,7 @@ public class RemoteDumpService {
     File localDirFor(String fileType) {
         if ("core".equals(fileType) || "coreexec".equals(fileType)) return new File(config.getCoreDumpDirectory(), "dumpfiles");
         if ("gclog".equals(fileType)) return new File(config.getGcLogDumpFilesDirectory());
+        if (SCAN_SOSREPORT.equals(fileType)) return new File(config.getSosReportDumpFilesDirectory());
         return new File(config.getDumpFilesDirectory());
     }
 
@@ -1285,6 +1407,7 @@ public class RemoteDumpService {
         switch (fileType == null ? "heap" : fileType) {
             case "core": roots = server.getCoreDumpPaths(); break;
             case "gclog": roots = server.getGcLogPaths(); break;
+            case SCAN_SOSREPORT: roots = server.getSosReportPaths(); break;
             default: roots = server.getDumpPaths();
         }
         if (roots == null) return false;
@@ -1406,6 +1529,8 @@ public class RemoteDumpService {
                     boolean transferred = (Boolean) dump.getOrDefault("transferred", false);
                     // 기록 중인 GC 로그(회전 전 최신 파일)는 잘린 채 오므로 자동 전송에서 건너뛴다 — 수동 전송은 허용
                     if (Boolean.TRUE.equals(dump.get("active"))) continue;
+                    // sosreport 는 자동으로 가져오지 않는다 — 크고(수백 MB), 필요할 때 사람이 골라 받는다
+                    if (SCAN_SOSREPORT.equals(dump.get("fileType"))) continue;
                     if (!transferred) {
                         String remotePath = (String) dump.get("path");
                         String fileType = (String) dump.getOrDefault("fileType", "heap");

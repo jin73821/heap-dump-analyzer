@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="_csrf" th:content="${_csrf.token}">
+    <meta name="_csrf_header" th:content="${_csrf.headerName}">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <title>sosreport 분석 - Heap Dump Analyzer</title>
+    <link rel="stylesheet" th:href="@{/css/common.css?v=2026-09-20}">
+    <link rel="stylesheet" th:href="@{/css/core-dump.css?v=2026-09-20}">
+    <link rel="stylesheet" th:href="@{/css/gc-log.css?v=2026-11-25}">
+    <link rel="stylesheet" th:href="@{/css/thread-dump.css?v=2026-12-03}">
+    <link rel="stylesheet" th:href="@{/css/sosreport.css?v=2026-12-23}">
+</head>
+<body>
+
+<div th:replace="~{fragments/banner :: banner}"></div>
+
+<div class="cd-topbar">
+    <div class="topbar-brand">
+        <button class="gb-menu-btn" id="menuBtn" onclick="toggleMobileBanner()" aria-label="Menu"><span></span><span></span><span></span></button>
+        <span class="topbar-title">sosreport 분석</span>
+    </div>
+    <nav class="cd-steps" aria-label="분석 단계">
+        <span class="cd-step is-current"><span class="cd-step-dot"></span><span class="cd-step-label">파일</span></span>
+        <span class="cd-step-sep">›</span>
+        <span class="cd-step"><span class="cd-step-dot"></span><span class="cd-step-label">분석</span></span>
+        <span class="cd-step-sep">›</span>
+        <span class="cd-step"><span class="cd-step-dot"></span><span class="cd-step-label">결과</span></span>
+    </nav>
+    <div class="topbar-right">
+        <a href="/servers" class="topbar-btn">Servers</a>
+        <a href="/" class="topbar-btn">Dashboard</a>
+    </div>
+</div>
+
+<div class="gcl-page"><div class="gcl-page-inner">
+
+    <!-- 업로드 카드 -->
+    <div class="content-card" id="sosUploadCard">
+        <div class="content-card-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="M17 8l-5-5-5 5"></path><path d="M12 3v12"></path></svg>
+            sosreport 업로드
+        </div>
+        <div class="thd-upload-grid">
+            <div>
+                <div class="upload-zone-label">sosreport 아카이브 <span class="required-badge">필수</span></div>
+                <div class="upload-zone" id="sosDropZone">
+                    <input type="file" id="sosFileInput" multiple accept=".xz,.gz,.bz2,.tar,.txz,.tgz" aria-label="sosreport 파일 선택">
+                    <span class="upload-zone-icon">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"></rect><rect x="3" y="14" width="18" height="6" rx="1.5"></rect><line x1="7" y1="7" x2="7.01" y2="7"></line><line x1="7" y1="17" x2="7.01" y2="17"></line></svg>
+                    </span>
+                    <div class="upload-zone-text">파일 선택 또는 드래그 <span class="upload-zone-multi">(여러 개 가능)</span></div>
+                    <div class="upload-zone-sub">sos report 가 만든 sosreport-*.tar.xz · tar.gz · tar.bz2 — 풀지 말고 그대로 올리세요</div>
+                    <div class="upload-zone-file" id="sosFileName"></div>
+                    <button type="button" class="upload-zone-clear" id="sosClearBtn" title="선택 해제" aria-label="sosreport 선택 해제">&times;</button>
+                </div>
+            </div>
+            <div class="thd-upload-side">
+                <div class="thd-upload-hint">대상 서버에서 <code>sos report --batch</code> (RHEL 7 은 <code>sosreport --batch</code>)로 만든 파일입니다. 보통 <code>/var/tmp</code> 에 생깁니다.</div>
+                <div class="thd-upload-hint">등록된 서버에 이미 만들어 둔 파일은 <a href="/servers">Servers</a> 화면의 스캔으로 가져올 수 있습니다.</div>
+                <div class="thd-upload-hint">분석할 때만 임시로 풀고 끝나면 지웁니다. 원본 압축본만 보관하며, 원문은 압축본에서 바로 읽습니다.</div>
+            </div>
+            <div class="thd-upload-cta">
+                <button class="btn btn-primary upload-submit-btn" id="sosUploadBtn" disabled>
+                    <span class="usb-progress" id="sosUploadFill"></span>
+                    <span class="usb-label" id="sosUploadLabel">sosreport 파일을 선택하세요</span>
+                </button>
+            </div>
+        </div>
+        <div class="thd-upload-err" id="sosUploadErr" role="alert"></div>
+    </div>
+
+    <!-- 목록 카드 -->
+    <div class="content-card">
+        <div class="content-card-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+            sosreport 목록
+            <span class="title-count" id="sosCount" th:text="${#lists.size(files)} + '건'"></span>
+        </div>
+
+        <div th:if="${#lists.isEmpty(files)}" class="empty-state">
+            <div class="empty-state-title">sosreport 가 없습니다</div>
+            <div class="empty-state-text">위에서 파일을 올리거나 Servers 화면에서 대상 서버의 sosreport 를 가져오세요.</div>
+        </div>
+
+        <div th:if="${!#lists.isEmpty(files)}">
+            <div class="thd-controls">
+                <input type="search" id="sosFilter" class="cd-input" placeholder="파일명·호스트 검색" autocomplete="off" aria-label="목록 검색">
+                <select id="sosStatusFilter" class="cd-select" aria-label="상태">
+                    <option value="all">상태: 전체</option>
+                    <option value="SUCCESS">완료</option>
+                    <option value="ERROR">실패</option>
+                    <option value="ANALYZING">분석 중</option>
+                    <option value="NOT_ANALYZED">미분석</option>
+                </select>
+            </div>
+            <div class="hi-table-wrap">
+                <table class="hi-table" id="sosTable">
+                    <thead>
+                        <tr>
+                            <th>파일</th>
+                            <th class="thd-hide-sm">호스트 · 수집 시각</th>
+                            <th>상태</th>
+                            <th>심각도</th>
+                            <th class="thd-hide-sm thd-hide-md">OS · 커널</th>
+                            <th class="thd-hide-sm">등록</th>
+                            <th><span class="sr-only">작업</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="item : ${files}" class="sos-row"
+                            th:data-filename="${item.filename}"
+                            th:data-name="${item.filename}"
+                            th:data-host="${item.hostname}"
+                            th:data-status="${item.status}">
+                            <td class="sos-col-file">
+                                <div class="hi-fname-main">
+                                    <a class="hi-filename" th:href="@{/sosreport/analyze/{fn}(fn=${item.filename})}" th:text="${item.filename}" th:title="${item.filename}">sosreport.tar.xz</a>
+                                    <span th:if="${item.fileDeleted}" class="hi-badge-gz" title="원본 파일이 삭제됨">파일 없음</span>
+                                </div>
+                                <div class="hi-fname-sub mono">
+                                    <span th:text="${item.formattedSize}">20 MB</span>
+                                    <span th:if="${item.sourceServer != null}" th:text="' · 가져온 곳 ' + ${item.sourceServer}"></span>
+                                </div>
+                                <div class="thd-err-note" th:if="${item.status == 'ERROR' and item.errorMessage != null}" th:text="${item.errorMessage}" th:title="${item.errorMessage}"></div>
+                            </td>
+                            <td class="thd-hide-sm thd-nowrap">
+                                <span th:if="${item.hostname != null}" class="hi-mono" th:text="${item.hostname}"></span>
+                                <span th:unless="${item.hostname != null}" class="hi-muted">–</span>
+                                <div class="hi-fname-sub mono" th:if="${item.collectedAt != null}" th:text="${#temporals.format(item.collectedAt, 'yyyy-MM-dd HH:mm')}" title="sosreport 수집 시각"></div>
+                            </td>
+                            <td>
+                                <span class="status-badge"
+                                      th:classappend="${item.status == 'SUCCESS'} ? 'status-success'
+                                                     : (${item.status == 'ERROR'} ? 'status-error'
+                                                     : (${item.status == 'ANALYZING'} ? 'status-analyzing' : 'status-not-analyzed'))"
+                                      th:text="${item.status == 'SUCCESS'} ? '완료'
+                                               : (${item.status == 'ERROR'} ? '실패'
+                                               : (${item.status == 'ANALYZING'} ? '분석 중' : '미분석'))"></span>
+                            </td>
+                            <td>
+                                <span th:if="${item.severity != null}" class="thd-sev" th:classappend="'sev-' + ${item.severity}"
+                                      th:text="${item.severity}" th:title="'소견 ' + ${item.findingCount} + '건'"></span>
+                                <span th:unless="${item.severity != null}" class="hi-muted">–</span>
+                            </td>
+                            <td class="thd-hide-sm thd-hide-md sos-col-os">
+                                <div th:if="${item.osRelease != null}" th:text="${item.osRelease}" th:title="${item.osRelease}"></div>
+                                <div th:if="${item.kernel != null}" class="hi-fname-sub mono" th:text="${item.kernel}" th:title="${item.kernel}"></div>
+                                <span th:if="${item.osRelease == null and item.kernel == null}" class="hi-muted">–</span>
+                            </td>
+                            <td class="thd-hide-sm thd-nowrap">
+                                <span class="hi-time" th:if="${item.createdAt != null}" th:text="${#temporals.format(item.createdAt, 'yyyy-MM-dd HH:mm')}"></span>
+                                <div th:if="${item.uploadedBy != null}" class="hi-fname-sub thd-hide-md" th:text="${item.uploadedBy}"></div>
+                            </td>
+                            <td class="thd-nowrap thd-col-actions">
+                                <div class="thd-row-actions">
+                                    <a th:if="${item.status == 'SUCCESS' or item.status == 'ANALYZING'}"
+                                       th:href="@{/sosreport/analyze/{fn}(fn=${item.filename})}"
+                                       class="btn btn-sm btn-soft" th:text="${item.status == 'SUCCESS'} ? '결과 보기' : '진행 확인'">결과 보기</a>
+                                    <a th:if="${(item.status == 'ERROR' or item.status == 'NOT_ANALYZED') and !item.fileDeleted}"
+                                       th:href="@{/sosreport/analyze/{fn}(fn=${item.filename},start=1)}"
+                                       class="btn btn-sm btn-primary"
+                                       th:text="${item.status == 'ERROR'} ? '다시 분석' : '분석'">분석</a>
+                                    <button type="button" class="thd-icon-btn" th:if="${!item.fileDeleted}" title="원본 다운로드"
+                                            th:attr="aria-label=${item.filename} + ' 다운로드'" th:data-filename="${item.filename}"
+                                            onclick="sosDownload(this.dataset.filename)">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"></path><path d="M7 10l5 5 5-5"></path><path d="M5 21h14"></path></svg>
+                                    </button>
+                                    <button type="button" class="thd-icon-btn danger" title="삭제"
+                                            th:attr="aria-label=${item.filename} + ' 삭제'" th:data-filename="${item.filename}" th:data-deleted="${item.fileDeleted}"
+                                            onclick="sosOpenDelete(this.dataset.filename, this.dataset.deleted)">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"></path></svg>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="empty-state" id="sosNoMatch" style="display:none">
+                <div class="empty-state-title">조건에 맞는 sosreport 가 없습니다</div>
+            </div>
+        </div>
+    </div>
+
+</div></div>
+
+<!-- 삭제 확인 -->
+<div id="sosDeleteModal" class="modal-ov gcl-modal" role="dialog" aria-modal="true" aria-labelledby="sosDeleteTitle" onclick="if(event.target===this)sosCloseDelete()">
+    <div class="modal-box">
+        <div class="modal-title" id="sosDeleteTitle">sosreport 삭제</div>
+        <div class="modal-body">
+            <span id="sosDeleteFilename" class="modal-filename"></span>
+            <div class="modal-check-row" id="sosDeleteFileRow">
+                <input type="checkbox" id="sosDeleteFileChk" checked>
+                <div>
+                    <label class="modal-check-label" for="sosDeleteFileChk">원본 파일도 삭제</label>
+                    <div class="modal-check-desc">체크 해제 시 분석 결과만 지우고 원본 파일은 보존합니다(미분석 상태로 돌아갑니다).</div>
+                </div>
+            </div>
+            <div class="modal-err" id="sosDeleteErr"></div>
+        </div>
+        <div class="modal-btns">
+            <button type="button" class="mbtn-cancel" onclick="sosCloseDelete()">취소</button>
+            <button type="button" class="mbtn-del" id="sosDeleteBtn" onclick="sosConfirmDelete()">삭제</button>
+        </div>
+    </div>
+</div>
+
+<div class="cd-toast-wrap" id="cdToastWrap"></div>
+
+<script th:inline="javascript">
+    var SOS_MAX_BYTES = /*[[${maxBytes}]]*/ 0;
+</script>
+<script th:src="@{/js/sosreport-index.js?v=2026-12-23}"></script>
+
+</body>
+</html>

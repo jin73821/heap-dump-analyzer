@@ -100,11 +100,14 @@
         global.Common.fetchJSON('/api/account/password', {
             method: 'POST',
             body: JSON.stringify({ currentPassword: cur, newPassword: np, confirmPassword: cf })
-        }).then(function () {
+        }).then(function (d) {
             _done = true;
             hide();
-            if (global.Common.toast) global.Common.toast('비밀번호를 변경했습니다.', 'success');
+            if (!global.Common.toast) return;
+            if (d && d.sessionWarning) global.Common.toast(d.sessionWarning, 'error', 10000);   // 다른 곳의 접속을 끊지 못함(S6-004)
+            else global.Common.toast('비밀번호를 변경했습니다.', 'success');
         }).catch(function (e) {
+            if (e && e.endedCode && global.SessionTimeout) { global.SessionTimeout.notifyExpired('pw-change-gate', e.endedCode); return; }
             showErr(errText(e));
         }).then(function () {
             _busy = false;

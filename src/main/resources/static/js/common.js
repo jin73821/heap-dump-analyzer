@@ -411,8 +411,9 @@
      * 토스트 (settings/llm-settings/rag-settings 계열) — div.toast.toast-{type} 생성 후 자동 제거.
      * CSS 는 common.css 의 .toast/.toast-success/.toast-error/@keyframes toastIn.
      * 동시에 여러 개가 뜨면 위에서부터 세로로 쌓인다(restackToasts).
+     * @param ms 표시 시간(기본 2.5초) — 두 문장 이상인 경고는 길게 준다
      */
-    Common.toast = function (msg, type) {
+    Common.toast = function (msg, type, ms) {
         var t = document.createElement('div');
         t.className = 'toast toast-stack toast-' + (type || 'success');
         t.textContent = msg;
@@ -422,7 +423,22 @@
             t.style.transition = 'opacity .4s';
             t.style.opacity = '0';
             setTimeout(function () { t.remove(); restackToasts(); }, 400);
-        }, 2500);
+        }, ms || 2500);
+    };
+
+    /**
+     * 설정 저장 결과 토스트 (보안 조치 S6-003, FRONTEND.md 함정 136).
+     * 서버가 persisted:false 를 주면 '적용은 됐지만 설정 파일에 저장하지 못했다'는 뜻이다 — 성공 문구 대신 warning 을 보인다.
+     * 화면의 값은 되돌리지 않는다(서버에는 이미 적용됐다).
+     * @return 저장까지 됐으면 true
+     */
+    Common.savedToast = function (d, okMsg, okType) {
+        if (d && d.persisted === false) {
+            Common.toast(d.warning || '적용됐지만 설정 파일에 저장하지 못했습니다. 재기동하면 이전 값으로 돌아갑니다.', 'error', 10000);
+            return false;
+        }
+        Common.toast(okMsg, okType || 'success');
+        return true;
     };
 
     /**
@@ -471,7 +487,7 @@
             if (!msg) return;
             // 스택 지원(2026-08-29) 후로는 겹치지 않지만, 다건 플래시는 순차로 읽는 편이
             // 이해하기 쉬워 지연을 유지한다.
-            setTimeout(function () { Common.toast(msg, el.getAttribute('data-type') || 'success'); }, i * 3100);
+            setTimeout(function () { Common.toast(msg, el.getAttribute('data-type') || 'success', Number(el.getAttribute('data-ms')) || 0); }, i * 3100);
         });
     }
     if (document.readyState === 'loading') {
@@ -553,7 +569,7 @@
     };
 
     /** 접두사를 붙여야 하는 화면 경로(프록시가 보정하지 않는 것). 템플릿의 고정 링크는 아래에서 한 번에 고친다. */
-    var PREFIXED_PAGES = ['/thread-dump'];
+    var PREFIXED_PAGES = ['/thread-dump', '/sosreport'];
     function prefixStaticLinks() {
         if (!Common.APP_PREFIX || !global.document) return;
         PREFIXED_PAGES.forEach(function (base) {

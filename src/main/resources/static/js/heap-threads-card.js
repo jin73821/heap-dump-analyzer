@@ -80,13 +80,24 @@
     function listLink(name) {
         return '<a href="' + tdPath('/thread-dump?file=' + encodeURIComponent(name)) + '">스레드 덤프 목록에서 보기</a>';
     }
+    /** 내보내기 버튼 진행 표시 — 라벨만 바꾸고 아이콘 자리에 작은 스피너(.is-busy). textContent 로 바꾸면 아이콘이 지워진다.
+     *  진행 중엔 폭을 그대로 둔다(라벨이 짧아져 버튼이 줄었다 늘었다 하지 않게). */
+    function setBusy(btn, busy) {
+        if (!btn) return;
+        btn.style.minWidth = busy ? btn.offsetWidth + 'px' : '';
+        btn.disabled = busy;
+        btn.classList.toggle('is-busy', busy);
+        btn.setAttribute('aria-busy', busy ? 'true' : 'false');
+        var label = btn.querySelector('.htc-btn-label');
+        if (label) label.textContent = busy ? '내보내는 중…' : '스레드 덤프로 내보내기';
+    }
     function htcExport(newName) {
         if (_exporting || typeof FILENAME === 'undefined') return;
         _exporting = true;
         var btn = byId('htcExportBtn');
-        if (btn) { btn.disabled = true; btn.textContent = '내보내는 중…'; }
+        setBusy(btn, true);
         msg('', '스레드 덤프 파일을 만드는 중입니다…');
-        var done = function () { _exporting = false; if (btn) { btn.disabled = false; btn.textContent = '스레드 덤프로 내보내기'; } };
+        var done = function () { _exporting = false; setBusy(btn, false); };
         Common.fetchJSON('/api/thread-dump/heap/' + encodeURIComponent(FILENAME) + '/export' + (newName ? '?newName=true' : ''), { method: 'POST' })
             .then(function (d) {
                 done();

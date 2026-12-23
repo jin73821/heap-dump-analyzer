@@ -59,6 +59,6 @@ class RemoteDumpScanTargetsTest {
     @Test
     @DisplayName("대상 키 목록은 화면·요청 파라미터와 같은 이름")
     void scanTypeKeys() {
-        assertEquals(List.of("heap", "core", "gclog"), RemoteDumpService.SCAN_TYPES);
+        assertEquals(List.of("heap", "core", "gclog", "sosreport"), RemoteDumpService.SCAN_TYPES);
     }
 }

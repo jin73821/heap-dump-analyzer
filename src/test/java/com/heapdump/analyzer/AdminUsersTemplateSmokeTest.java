@@ -213,7 +213,7 @@ class AdminUsersTemplateSmokeTest {
         // 본인 행은 체크박스가 없어야 한다 — 전체 선택은 disabled 를 보지 않고 모든 .row-check 를 켠다
         assertTrue(html.contains("var check = it.isCurrent ? '' :"), "본인 세션이 선택 대상에 들어간다");
         // 자동 갱신이 행을 다시 그려도 선택이 남는다
-        assertTrue(html.contains("(_asSelected[it.sessionId] ? ' checked' : '')"), "재렌더 시 선택 복원이 없다");
+        assertTrue(html.contains("(_asSelected[it.handle] ? ' checked' : '')"), "재렌더 시 선택 복원이 없다");
         // 탭을 벗어나면 하단 고정 바가 남지 않는다
         assertTrue(html.contains("if (_asMode.active) exitAsSelect();"), "탭 이동 시 선택 모드 종료가 없다");
         assertTrue(html.contains("el.scrollWidth > el.clientWidth"), "잘린 칸만 툴팁을 붙이는 판정이 없다");

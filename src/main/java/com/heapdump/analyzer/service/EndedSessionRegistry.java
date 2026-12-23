@@ -38,12 +38,16 @@ public class EndedSessionRegistry {
     /** 동시 로그인 제한(2026-12-14) — 같은 계정이 다른 곳에서 로그인을 끝내 이 세션이 밀려났다. */
     public static final String CONCURRENT = "concurrent";
 
+    /** 현재 비밀번호를 연속으로 틀려 끊은 세션 (S2-010, {@link CurrentPasswordGuard}). */
+    public static final String PASSWORD_CHECK = "pwcheck";
+
     /** 코드 → 로그인 화면·API 401 에 보일 문구 (2026-12-13 사용자 지정 문구 5종 + 12-14 동시 로그인). */
     private static final Map<String, String> MESSAGES = Map.of(
             ROLE, "계정의 역할이 변경되었습니다. 재로그인 하세요.",
             DISABLED, "계정이 비활성화 되었습니다. 관리자에게 문의하세요.",
             PASSWORD, "비밀번호가 수정/초기화 되었습니다. 재로그인 하세요.",
             OTP, "OTP 인증정보가 초기화 되었습니다. 재로그인 하세요.",
+            PASSWORD_CHECK, "현재 비밀번호를 여러 번 잘못 입력하여 접속이 종료되었습니다. 다시 로그인하세요.",
             DELETED, "계정이 삭제 되었습니다. 관리자에게 문의하세요.",
             CONCURRENT, "다른 곳에서 같은 계정으로 로그인하여 접속이 종료되었습니다. 본인이 아니면 비밀번호를 변경하세요.");
 

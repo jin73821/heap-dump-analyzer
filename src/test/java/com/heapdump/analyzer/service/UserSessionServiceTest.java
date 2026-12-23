@@ -13,7 +13,6 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.anyString;
 
 /**
@@ -157,11 +156,14 @@ class UserSessionServiceTest {
     }
 
     @Test
-    @DisplayName("단건 종료: 없는 세션은 false 이고 지우지 않는다")
-    void singleGone() {
-        Mockito.when(jdbc.queryForList(UserSessionService.OWNER_SQL, String.class, "gone")).thenReturn(Collections.emptyList());
+    @DisplayName("단건 종료: 없는 세션은 GONE, 요청한 본인 세션은 SELF 이고 지우지 않는다")
+    void singleGoneOrSelf() {
+        Mockito.when(jdbc.queryForList(UserSessionService.BY_HANDLE_SQL, "gone")).thenReturn(Collections.emptyList());
+        Mockito.when(jdbc.queryForList(UserSessionService.BY_HANDLE_SQL, "mine"))
+                .thenReturn(List.of(java.util.Map.of("SESSION_ID", "cur", "PRINCIPAL_NAME", "admin")));
 
-        assertFalse(svc.terminate("gone", "admin"));
+        assertEquals(UserSessionService.TerminateResult.GONE, svc.terminateByHandle("gone", "cur", "admin"));
+        assertEquals(UserSessionService.TerminateResult.SELF, svc.terminateByHandle("mine", "cur", "admin"));
         Mockito.verify(repo, Mockito.never()).deleteById(anyString());
     }
 

@@ -93,12 +93,17 @@ public class PasswordChangeController {
 
         // 다른 곳에 남은 이 사용자의 세션(옛 비밀번호로 연 것)을 끊는다 — 지금 세션은 아래에서 승격한다(보안 조치 S2-002)
         HttpSession current = req.getSession(false);
-        userSessions.terminateAllFor(auth.getName(), current != null ? current.getId() : null,
+        int terminated = userSessions.terminateAllFor(auth.getName(), current != null ? current.getId() : null,
                 "forced-password-change", AuthUtil.who(auth));
 
         // 변경 성공 → ROLE_PWD_EXPIRED 를 완전 인증으로 승격 (승격하며 세션 ID 를 바꾼다 — 보안 조치 S2-006, 함정 120)
         if (twoFactorService.upgradeAfterPasswordChange(req, res)) {
             logger.info("[PwdPolicy] action=forced-change result=OK kind={} by={}", kind, AuthUtil.who(auth));
+            if (terminated < 0) {   // 다른 곳의 접속을 끊지 못함 — 대시보드에서 알린다(S6-004)
+                org.springframework.web.servlet.FlashMap flash =
+                        org.springframework.web.servlet.support.RequestContextUtils.getOutputFlashMap(req);
+                if (flash != null) flash.put("sessionWarning", AccountController.OTHER_SESSIONS_LEFT);
+            }
             return "redirect:/";
         }
         // 비밀번호는 바뀌었지만 승격 실패(사용자 재조회 불가 등) — 다시 로그인하게 한다

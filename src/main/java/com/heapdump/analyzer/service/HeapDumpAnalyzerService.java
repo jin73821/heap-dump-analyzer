@@ -165,6 +165,7 @@ public class HeapDumpAnalyzerService {
 
     // 런타임 설정 (application.properties 초기값 → settings.json으로 영속화)
     private static final String SETTINGS_FILE = "settings.json";
+    private final Object settingsLock = new Object();
     private volatile boolean keepUnreachableObjects;
     private volatile boolean compressAfterAnalysis;
     private volatile boolean dominatorRefsEnabled;
@@ -1716,47 +1717,47 @@ public class HeapDumpAnalyzerService {
     // ── 설정 Getter/Setter ───────────────────────────────────────
 
     public boolean isKeepUnreachableObjects()      { return keepUnreachableObjects; }
-    public void    setKeepUnreachableObjects(boolean v) {
+    public boolean setKeepUnreachableObjects(boolean v) {
         this.keepUnreachableObjects = v;
         logger.info("keep_unreachable_objects set to {}", v);
-        persistSettings();
+        return persistSettings();
     }
 
     public boolean isCompressAfterAnalysis()      { return compressAfterAnalysis; }
-    public void    setCompressAfterAnalysis(boolean v) {
+    public boolean setCompressAfterAnalysis(boolean v) {
         this.compressAfterAnalysis = v;
         logger.info("compress_after_analysis set to {}", v);
-        persistSettings();
+        return persistSettings();
     }
 
     public boolean isDominatorRefsEnabled()       { return dominatorRefsEnabled; }
-    public void    setDominatorRefsEnabled(boolean v) {
+    public boolean setDominatorRefsEnabled(boolean v) {
         this.dominatorRefsEnabled = v;
         logger.info("mat.dominator-refs.enabled set to {}", v);
-        persistSettings();
+        return persistSettings();
     }
 
     public boolean isAllowAllExtensions()         { return allowAllExtensions; }
-    public void    setAllowAllExtensions(boolean v) {
+    public boolean setAllowAllExtensions(boolean v) {
         this.allowAllExtensions = v;
         com.heapdump.analyzer.util.FilenameValidator.setAllowAllExtensions(v);
         logger.info("allow_all_extensions set to {}", v);
-        persistSettings();
+        return persistSettings();
     }
 
     public int  getSessionTimeoutMinutes()        { return sessionTimeoutMinutes; }
-    public void setSessionTimeoutMinutes(int minutes) {
+    public boolean setSessionTimeoutMinutes(int minutes) {
         this.sessionTimeoutMinutes = com.heapdump.analyzer.config.SessionTimeoutPolicy.validate(minutes);
         logger.info("session_timeout_minutes set to {}", minutes);
-        persistSettings();
+        return persistSettings();
     }
 
     public int  getDashboardDetectDays()          { return dashboardDetectDays; }
-    public void setDashboardDetectDays(int days) {
+    public boolean setDashboardDetectDays(int days) {
         if (days < 7 || days > 90) throw new IllegalArgumentException("대시보드 탐지 기간은 7~90일 사이여야 합니다.");
         this.dashboardDetectDays = days;
         logger.info("dashboard_detect_days set to {}", days);
-        persistSettings();
+        return persistSettings();
     }
 
     /** 화면 자동 갱신 주기 허용값(초). 설정 화면의 선택지와 1:1 — 값을 늘리면 settings.html 의 option 도 함께. */
@@ -1778,23 +1779,23 @@ public class HeapDumpAnalyzerService {
         int n = config.getDashboardHistoryMaxDisplay();
         return n < 1 ? 5 : Math.min(n, 20);
     }
-    public void setDashboardHistoryMaxDisplay(int n) {
+    public boolean setDashboardHistoryMaxDisplay(int n) {
         if (!isRecentFilesAllowed(n)) throw new IllegalArgumentException("Recent Files 표시 개수는 5·10·15·20 중 하나여야 합니다.");
         config.setDashboardHistoryMaxDisplay(n);
         logger.info("dashboard_history_max_display set to {}", n);
-        persistSettings();
+        return persistSettings();
     }
 
     public int  getUiRefreshIntervalSec()      { return config.getUiRefreshIntervalSec(); }
-    public void setUiRefreshIntervalSec(int sec) {
+    public boolean setUiRefreshIntervalSec(int sec) {
         if (!isUiRefreshAllowed(sec)) throw new IllegalArgumentException("화면 갱신 주기는 10·30·60초 중 하나여야 합니다.");
         config.setUiRefreshIntervalSec(sec);
         logger.info("ui_refresh_interval_sec set to {}", sec);
-        persistSettings();
+        return persistSettings();
     }
 
     public long getMaxUploadSizeBytes()           { return maxUploadSizeBytes; }
-    public void setMaxUploadSizeBytes(long bytes) {
+    public boolean setMaxUploadSizeBytes(long bytes) {
         if (bytes <= 0) {
             throw new IllegalArgumentException("업로드 크기는 0보다 커야 합니다.");
         }
@@ -1803,7 +1804,7 @@ public class HeapDumpAnalyzerService {
         }
         this.maxUploadSizeBytes = bytes;
         logger.info("max_upload_size_bytes set to {} ({} GB)", bytes, bytes / (1024.0 * 1024 * 1024));
-        persistSettings();
+        return persistSettings();
     }
 
     /** Dominator Refs 사전계산 시간 예산 허용 범위(초). 60초 미만은 사실상 무의미, 30분 초과는 MAT 장기 점유. */
@@ -1815,60 +1816,60 @@ public class HeapDumpAnalyzerService {
      * 항목당 MAT 쿼리 2회(약 6초)이므로 top-n 30 전량에는 190초 이상이 필요하다.
      * 다음 분석부터 적용(진행 중인 사전계산에는 영향 없음).
      */
-    public void setDominatorRefsPrecomputeBudgetSeconds(long seconds) {
+    public boolean setDominatorRefsPrecomputeBudgetSeconds(long seconds) {
         if (seconds < DOM_PRECOMPUTE_BUDGET_MIN || seconds > DOM_PRECOMPUTE_BUDGET_MAX) {
             throw new IllegalArgumentException(
                     "사전계산 시간 예산은 " + DOM_PRECOMPUTE_BUDGET_MIN + "~" + DOM_PRECOMPUTE_BUDGET_MAX + "초 범위여야 합니다.");
         }
         config.setDominatorRefsPrecomputeBudgetSeconds(seconds);
         logger.info("[Settings] dominator-refs precompute budget set to {}s", seconds);
-        persistSettings();
+        return persistSettings();
     }
 
     // ── 로그인 2차인증 설정 facade (TwoFactorConfigService 위임 + 영속화) ──
 
-    public void setTwoFactorMode(String mode) {
+    public boolean setTwoFactorMode(String mode) {
         twoFactorConfig.setTwoFactorMode(mode);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setTwoFactorAdminPolicy(String policy) {
+    public boolean setTwoFactorAdminPolicy(String policy) {
         twoFactorConfig.setTwoFactorAdminPolicy(policy);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setSsoConfig(String endpointUrl, String clientId, String clientSecret, String redirectUri) {
+    public boolean setSsoConfig(String endpointUrl, String clientId, String clientSecret, String redirectUri) {
         twoFactorConfig.setSsoConfig(endpointUrl, clientId, clientSecret, redirectUri);
-        persistSettings();
+        return persistSettings();
     }
 
     // ── 비밀번호 만료 정책 facade (PasswordPolicyConfigService 위임 + 영속화) ──
 
-    public void setPasswordPolicy(int expiryDays, boolean adminExempt) {
+    public boolean setPasswordPolicy(int expiryDays, boolean adminExempt) {
         passwordPolicyConfig.setPasswordPolicy(expiryDays, adminExempt);
-        persistSettings();
+        return persistSettings();
     }
 
     // ── 비밀번호 반복 실패 잠금 정책 facade (AccountLockPolicyConfigService 위임 + 영속화) ──
 
-    public void setAccountLockPolicy(boolean enabled, int threshold, boolean adminExempt) {
+    public boolean setAccountLockPolicy(boolean enabled, int threshold, boolean adminExempt) {
         accountLockPolicyConfig.setAccountLockPolicy(enabled, threshold, adminExempt);
-        persistSettings();
+        return persistSettings();
     }
 
     // ── 클라이언트 IP 프록시 사용 facade (ClientIpConfigService 위임 + 영속화, v2.7.13) ──
 
     /** 호출 전에 {@link ClientIpConfigService#validate} 를 통과해야 한다. */
-    public void setProxyIpPolicy(boolean enabled, String addresses) {
+    public boolean setProxyIpPolicy(boolean enabled, String addresses) {
         clientIpConfig.setPolicy(enabled, addresses);
-        persistSettings();
+        return persistSettings();
     }
 
     // ── 동시 로그인 제한 facade (ConcurrentLoginConfigService 위임 + 영속화, 2026-12-14 S2-006 후속) ──
 
-    public void setConcurrentLoginLimit(boolean enabled) {
+    public boolean setConcurrentLoginLimit(boolean enabled) {
         concurrentLoginConfig.setEnabled(enabled);
-        persistSettings();
+        return persistSettings();
     }
 
     // ── 런타임 설정 영속화 (settings.json) ─────────────────────────
@@ -1877,15 +1878,14 @@ public class HeapDumpAnalyzerService {
      * 외부 서비스(예: RemoteDumpService 의 SSH local user/SCP temp dir/scan interval 변경)가
      * 런타임 설정을 바꾼 뒤 settings.json + application.properties 동기화를 트리거하기 위한 공개 진입점.
      */
-    public void persistRuntimeSettings() {
-        persistSettings();
+    public boolean persistRuntimeSettings() {
+        return persistSettings();
     }
 
     private File getSettingsFile() {
         return new File(config.getDataDirectory(), SETTINGS_FILE);
     }
 
-    @SuppressWarnings("unchecked")
     private void loadPersistedSettings() {
         File file = getSettingsFile();
 
@@ -1896,34 +1896,20 @@ public class HeapDumpAnalyzerService {
             return;
         }
 
-        // 2) 빈 파일(0 bytes) → 기본값으로 재생성
-        if (file.length() == 0) {
-            logger.warn("[Settings] settings.json is empty (0 bytes) — recreating with defaults");
-            persistSettings();
-            return;
-        }
-
-        // 3) JSON 파싱 — 실패 시에만 백업 + 기본값 재생성
-        //    ⚠️ 복원 단계(5)를 이 try 안에 넣지 말 것. 예전엔 한 try 로 묶여 있어
+        // 2) 읽기 — 비었거나 깨졌으면 마지막 저장본(settings.json.bak)으로 되돌리고, 그것도 없을 때만 기본값
+        //    ⚠️ 복원 단계(5)를 이 판정에 섞지 말 것. 예전엔 한 try 로 묶여 있어
         //    AES 복호화 실패 같은 복원 예외가 "깨진 JSON" 으로 오인됐고,
         //    settings.json 을 .corrupted 로 밀어낸 뒤 LLM/RAG/2FA/비밀번호정책/원격
-        //    설정 전량을 기본값으로 리셋했다.
-        Map<String, Object> parsed;
-        try {
-            parsed = objectMapper.readValue(file, Map.class);
-        } catch (Exception e) {
-            logger.error("[Settings] Failed to parse settings.json: {} — recreating with defaults", e.getMessage());
-            File backup = new File(file.getParent(), SETTINGS_FILE + ".corrupted");
-            if (file.renameTo(backup)) {
-                logger.info("[Settings] Corrupted file backed up to {}", backup.getName());
-            }
-            persistSettings();
+        //    설정 전량을 기본값으로 리셋했다(함정 25).
+        Map<String, Object> parsed = SettingsFile.read(file.toPath(), objectMapper);
+        if (parsed == null) parsed = SettingsFile.recover(file, objectMapper);
+        if (parsed == null && !Files.isReadable(file.toPath())) {
+            // 깨진 게 아니라 권한 문제다 — 기본값으로 덮어쓰면 멀쩡한 설정을 잃는다
+            logger.error("[Settings] settings.json 을 읽을 권한이 없어 기본값으로 기동합니다(파일은 그대로 둠): {}", file.getAbsolutePath());
             return;
         }
-
-        // 4) null 또는 빈 맵 → 기본값으로 재생성
-        if (parsed == null || parsed.isEmpty()) {
-            logger.warn("[Settings] settings.json contains no settings — recreating with defaults");
+        if (parsed == null) {
+            logger.error("[Settings] 되돌릴 저장본이 없어 application.properties 기본값으로 다시 만듭니다 — 2차 인증·계정 잠금·비밀번호 만료 설정을 확인하세요");
             persistSettings();
             return;
         }
@@ -1960,6 +1946,7 @@ public class HeapDumpAnalyzerService {
 
         // 6) application.properties 동기화 — 복원이 완전할 때만.
         //    반쪽 상태를 properties 로 내보내면 2차 오염이 된다.
+        SettingsFile.ensureBackup(file);
         if (failed.isEmpty()) {
             // 레거시 평문 LLM API 키는 여기서 1회 ENC(...) 로 봉인한다.
             // persistSettings() 가 syncApplicationProperties() 까지 수행하므로 중복 호출하지 않는다.
@@ -2117,11 +2104,18 @@ public class HeapDumpAnalyzerService {
      * 손상 복구)에서도 호출되기 때문에 여기서 던지면 앱이 뜨지 않는다. 대신 성공 여부를 돌려주어
      * 호출자가 "메모리에는 반영됐지만 재기동하면 사라진다"는 사실을 사용자에게 알릴 수 있게 한다
      * (2026-09-02 — 종전에는 IOException 을 삼켜 화면에 '저장 완료'가 떴다).
-     * 반환값을 무시하는 기존 호출자는 종전과 동일하게 동작한다.
+     * 화면에서 부르는 setter 는 이 값을 그대로 돌려주고, 컨트롤러가 {@code PersistOutcome} 으로 응답에 싣는다(S6-003).
      *
      * @return settings.json 에 실제로 기록됐으면 true
      */
     private boolean persistSettings() {
+        // 값을 모으는 것부터 쓰기까지 한 번에 하나만 — 동시에 저장하면 먼저 모은 옛 값이 나중에 쓰일 수 있다
+        synchronized (settingsLock) {
+            return persistSettingsLocked();
+        }
+    }
+
+    private boolean persistSettingsLocked() {
         File file = getSettingsFile();
         boolean persisted = false;
         try {
@@ -2159,13 +2153,12 @@ public class HeapDumpAnalyzerService {
             llmGuard.collectSettings(settings);
             promptSecurity.collectSettings(settings);
             remoteDumpService.collectSettings(settings);
-            objectMapper.writerWithDefaultPrettyPrinter().writeValue(file, settings);
+            SettingsFile.write(file, settings, objectMapper);
             persisted = true;
             logger.info("[Settings] Persisted settings to {}", file.getAbsolutePath());
-        } catch (tools.jackson.core.JacksonException e) {
-            // Jackson 3 는 쓰기 I/O 실패도 unchecked JacksonException(JacksonIOException) 으로 감싼다.
-            // 이 메서드는 기동 경로에서도 불리므로 던지지 않고 persisted=false 로만 알린다(종전 IOException 계약 유지).
-            logger.error("[Settings] Failed to persist settings: {}", e.getMessage());
+        } catch (IOException | tools.jackson.core.JacksonException e) {
+            // 이 메서드는 기동 경로에서도 불리므로 던지지 않고 persisted=false 로만 알린다.
+            logger.error("[Settings] settings.json 저장 실패 — 메모리에만 적용됨, 재기동하면 이전 값으로 돌아감: {}", e.toString());
         }
 
         // application.properties도 동기화
@@ -2185,7 +2178,6 @@ public class HeapDumpAnalyzerService {
         }
 
         try {
-            List<String> lines = Files.readAllLines(propsFile.toPath(), java.nio.charset.StandardCharsets.UTF_8);
             Map<String, String> updates = new LinkedHashMap<>();
             updates.put("mat.keep.unreachable.objects", String.valueOf(keepUnreachableObjects));
             updates.put("analysis.compress-after-analysis", String.valueOf(compressAfterAnalysis));
@@ -2212,8 +2204,7 @@ public class HeapDumpAnalyzerService {
             promptSecurity.collectApplicationProperties(updates);
             remoteDumpService.collectApplicationProperties(updates);
             // 값은 properties 형식으로 이스케이프한다 — 줄바꿈이 든 관리자 설정값이 새 속성 줄을 만들지 못하게(보안 조치 S1-009)
-            List<String> newLines = com.heapdump.analyzer.util.PropertiesLines.replaceValues(lines, updates);
-            Files.write(propsFile.toPath(), newLines, java.nio.charset.StandardCharsets.UTF_8);
+            com.heapdump.analyzer.util.PropertiesLines.updateFile(propsFile.toPath(), updates);
             logger.info("[Settings] application.properties 동기화 완료: {}", propsFile.getAbsolutePath());
         } catch (IOException e) {
             logger.warn("[Settings] application.properties 동기화 실패: {}", e.getMessage());
@@ -2283,35 +2274,35 @@ public class HeapDumpAnalyzerService {
 
     // ── LLM 설정 setter — LlmConfigService 위임 + persistSettings 부수효과.
     //    getter 는 2026-08-02 제거: 소비처가 LlmConfigService/RagConfigService 직접 주입.
-    public void setLlmEnabled(boolean enabled) {
+    public boolean setLlmEnabled(boolean enabled) {
         llmConfig.setLlmEnabled(enabled);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setLlmConfig(String provider, String apiUrl, String model,
-                             int maxInputTokens, int maxOutputTokens) {
-        llmConfig.setLlmConfig(provider, apiUrl, model, maxInputTokens, maxOutputTokens);
-        persistSettings();
+    public boolean setLlmConfig(String provider, String apiUrl, String model,
+                             int maxInputTokens, int maxOutputTokens, String newApiKey) {
+        llmConfig.setLlmConfig(provider, apiUrl, model, maxInputTokens, maxOutputTokens, newApiKey);
+        return persistSettings();
     }
 
-    public void setLlmApiKey(String apiKey) {
+    public boolean setLlmApiKey(String apiKey) {
         llmConfig.setLlmApiKey(apiKey);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setLlmChatSystemPrompt(String prompt) {
+    public boolean setLlmChatSystemPrompt(String prompt) {
         llmConfig.setLlmChatSystemPrompt(prompt);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setLlmChatRestoreIncludeHistory(boolean v) {
+    public boolean setLlmChatRestoreIncludeHistory(boolean v) {
         llmConfig.setLlmChatRestoreIncludeHistory(v);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setLlmSslVerify(boolean sslVerify) {
+    public boolean setLlmSslVerify(boolean sslVerify) {
         llmConfig.setLlmSslVerify(sslVerify);
-        persistSettings();
+        return persistSettings();
     }
 
     /**
@@ -2335,9 +2326,9 @@ public class HeapDumpAnalyzerService {
     }
 
     /** LLM 호출량 제한 — LlmRateLimitService 위임 + persistSettings 부수효과. */
-    public void setLlmRateLimit(boolean enabled, int perSecond, int perMinute, int perDay, int concurrent) {
+    public boolean setLlmRateLimit(boolean enabled, int perSecond, int perMinute, int perDay, int concurrent) {
         llmRateLimitService.setLlmRateLimit(enabled, perSecond, perMinute, perDay, concurrent);
-        persistSettings();
+        return persistSettings();
     }
 
     // ── RAG 설정 setter — RagConfigService 위임 + persistSettings 부수효과.
@@ -2348,43 +2339,43 @@ public class HeapDumpAnalyzerService {
         return persistSettings();
     }
 
-    public void setRagConfig(String url, String authType, String username,
+    public boolean setRagConfig(String url, String authType, String username,
                              String password, String apiKey, String index, boolean sslVerify,
                              String searchMode, String textField, int topK, double minScore,
                              int timeoutSeconds) {
         ragConfig.setRagConfig(url, authType, username, password, apiKey, index, sslVerify,
                 searchMode, textField, topK, minScore, timeoutSeconds);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setRagSemanticConfig(String queryType, String modelId, String tokensField, String semanticField) {
+    public boolean setRagSemanticConfig(String queryType, String modelId, String tokensField, String semanticField) {
         ragConfig.setRagSemanticConfig(queryType, modelId, tokensField, semanticField);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setRagEmbeddingConfig(String provider, String apiUrl, String apiKey, String model,
+    public boolean setRagEmbeddingConfig(String provider, String apiUrl, String apiKey, String model,
                                       int dimension, int timeoutSeconds, String vectorField, int numCandidates) {
         ragConfig.setRagEmbeddingConfig(provider, apiUrl, apiKey, model, dimension, timeoutSeconds, vectorField, numCandidates);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setRagChromaConfig(String url, String apiPath, String tenant, String database,
+    public boolean setRagChromaConfig(String url, String apiPath, String tenant, String database,
                                    String collection, String authType, String token,
                                    String space, int timeoutSeconds, boolean sslVerify) {
         ragConfig.setRagChromaConfig(url, apiPath, tenant, database, collection,
                 authType, token, space, timeoutSeconds, sslVerify);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setRagChunkingConfig(boolean enabled, String strategy, int size, int overlap,
+    public boolean setRagChunkingConfig(boolean enabled, String strategy, int size, int overlap,
                                      int maxChunksPerDoc, int maxTotalChars) {
         ragConfig.setRagChunkingConfig(enabled, strategy, size, overlap, maxChunksPerDoc, maxTotalChars);
-        persistSettings();
+        return persistSettings();
     }
 
-    public void setLlmFileAttachEnabled(boolean v) {
+    public boolean setLlmFileAttachEnabled(boolean v) {
         llmConfig.setLlmFileAttachEnabled(v);
-        persistSettings();
+        return persistSettings();
     }
 
     /**

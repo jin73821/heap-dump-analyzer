@@ -102,7 +102,7 @@ class SessionTimeoutPolicyTest {
         HeapDumpAnalyzerService svc = Mockito.mock(HeapDumpAnalyzerService.class);
         int[] current = {180};
         Mockito.when(svc.getSessionTimeoutMinutes()).thenAnswer(inv -> current[0]);
-        Mockito.doAnswer(inv -> { current[0] = SessionTimeoutPolicy.validate(inv.getArgument(0)); return null; })
+        Mockito.doAnswer(inv -> { current[0] = SessionTimeoutPolicy.validate(inv.getArgument(0)); return true; })
                 .when(svc).setSessionTimeoutMinutes(Mockito.anyInt());
         SessionTimeoutEnforcer enforcer = Mockito.mock(SessionTimeoutEnforcer.class);
         Constructor<?> ctor = HeapSystemApiController.class.getConstructors()[0];
@@ -122,6 +122,8 @@ class SessionTimeoutPolicyTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sessionTimeoutMinutes").value(30))
                 .andExpect(jsonPath("$.cappedSessions").value(4))
+                .andExpect(jsonPath("$.persisted").value(true))
+                .andExpect(jsonPath("$.warning").doesNotExist())
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("30분")))
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("열려 있는 세션에도 바로 적용했습니다(4개 단축)")));
         Mockito.verify(svc).setSessionTimeoutMinutes(30);

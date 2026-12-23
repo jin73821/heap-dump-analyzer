@@ -159,6 +159,20 @@
 .ps-nums > div > label { display: block; font-size: 12px; font-weight: 600; color: #374151; margin-bottom: 4px; }
 .ps-inline { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; cursor: pointer; }
 .ps-inline[hidden] { display: none; }
+/* 묶음 구분선 (2026-12-22) */
+.ps-form .ps-sep { margin-top: 18px; padding-top: 18px; border-top: 1px solid #E5E7EB; }
+/* 사용 OFF — 하위 항목 잠금. 입력 자체는 JS 가 disabled 로 막고 여기서는 흐리게만 한다 */
+.lg-switch .tog:disabled + .tog-track { opacity: .5; cursor: not-allowed; }
+.ps-locked .setting-label, .ps-locked .setting-desc, .ps-locked .lg-label, .ps-locked .lg-form-row > label,
+.ps-locked .ps-nums > div > label, .ps-locked .lg-checks label, .ps-locked .ps-radios label,
+.ps-locked .lg-form-row .lg-muted { color: #9CA3AF; }
+.ps-locked .lg-checks label, .ps-locked .ps-radios label { cursor: not-allowed; }
+.ps-locked .lg-form-row input:disabled { background: #F3F4F6; color: #9CA3AF; cursor: not-allowed; }
+#psSave:disabled { opacity: .5; cursor: not-allowed; }
+.lg-modal.ps-notice { width: 440px; }
+.ps-notice .modal-body { line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
+.ps-notice .modal-body p { margin: 0 0 6px; }
+.ps-notice .modal-body ul { margin: 0 0 6px; padding-left: 20px; }
 .ps-warn { margin-top: 6px; color: #92400E; }
 .ps-kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; }
 .ps-kv dt { color: #6B7280; }

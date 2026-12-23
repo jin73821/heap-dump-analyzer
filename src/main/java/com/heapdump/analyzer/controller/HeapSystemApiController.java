@@ -14,6 +14,7 @@ import com.heapdump.analyzer.util.AesEncryptor;
 import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.FilenameValidator;
 import com.heapdump.analyzer.util.FormatUtils;
+import com.heapdump.analyzer.util.PersistOutcome;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
@@ -97,19 +98,25 @@ public class HeapSystemApiController {
     // ── 공통 헬퍼 ─────────────────────────────────────────
 
     /** boolean 토글 응답 — {key: enabled, message}. 응답 키는 엔드포인트별 고유(프런트 참조 유지). */
-    private static ResponseEntity<Map<String, Object>> toggleResponse(String key, boolean enabled, String message) {
+    private static ResponseEntity<Map<String, Object>> toggleResponse(String key, boolean enabled, String message,
+                                                                      boolean persisted) {
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put(key, enabled);
         resp.put("message", message);
+        PersistOutcome.put(resp, persisted);
         return ResponseEntity.ok(resp);
     }
 
-    /** 숫자 설정 적용 — IllegalArgumentException 시 {success:false,message}+400, 성공 시 onSuccess 가 응답 키 채움. */
+    /**
+     * 숫자 설정 적용 — IllegalArgumentException 시 {success:false,message}+400, 성공 시 onSuccess 가 응답 키 채움.
+     * {@code apply} 는 settings.json 기록 성공 여부를 돌려준다(S6-003).
+     */
     private static ResponseEntity<Map<String, Object>> applyValidatedSetting(
-            Runnable apply, java.util.function.Consumer<Map<String, Object>> onSuccess) {
+            java.util.function.BooleanSupplier apply, java.util.function.Consumer<Map<String, Object>> onSuccess) {
         Map<String, Object> resp = new LinkedHashMap<>();
+        final boolean persisted;
         try {
-            apply.run();
+            persisted = apply.getAsBoolean();
         } catch (IllegalArgumentException e) {
             resp.put("success", false);
             resp.put("message", e.getMessage());
@@ -117,6 +124,7 @@ public class HeapSystemApiController {
         }
         resp.put("success", true);
         onSuccess.accept(resp);
+        PersistOutcome.put(resp, persisted);
         return ResponseEntity.ok(resp);
     }
 
@@ -124,27 +132,27 @@ public class HeapSystemApiController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> setUnreachable(@RequestParam boolean enabled,
                                                               java.security.Principal principal) {
-        analyzerService.setKeepUnreachableObjects(enabled);
+        boolean persisted = analyzerService.setKeepUnreachableObjects(enabled);
         logger.info("[Settings] action=unreachable value={} by={}", enabled, AuthUtil.who(principal));
-        return toggleResponse("keepUnreachableObjects", enabled, "Setting updated. Takes effect on next analysis.");
+        return toggleResponse("keepUnreachableObjects", enabled, "Setting updated. Takes effect on next analysis.", persisted);
     }
 
     @PostMapping("/api/settings/compress")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> setCompressAfterAnalysis(@RequestParam boolean enabled,
                                                                         java.security.Principal principal) {
-        analyzerService.setCompressAfterAnalysis(enabled);
+        boolean persisted = analyzerService.setCompressAfterAnalysis(enabled);
         logger.info("[Settings] action=compress value={} by={}", enabled, AuthUtil.who(principal));
-        return toggleResponse("compressAfterAnalysis", enabled, "Setting updated. Takes effect on next analysis.");
+        return toggleResponse("compressAfterAnalysis", enabled, "Setting updated. Takes effect on next analysis.", persisted);
     }
 
     @PostMapping("/api/settings/allow-all-extensions")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> setAllowAllExtensions(@RequestParam boolean enabled,
                                                                      java.security.Principal principal) {
-        analyzerService.setAllowAllExtensions(enabled);
+        boolean persisted = analyzerService.setAllowAllExtensions(enabled);
         logger.info("[Settings] action=allow-all-extensions value={} by={}", enabled, AuthUtil.who(principal));
-        return toggleResponse("allowAllExtensions", enabled, "확장자 제한 해제 = " + enabled + ". 다음 업로드부터 즉시 반영됩니다.");
+        return toggleResponse("allowAllExtensions", enabled, "확장자 제한 해제 = " + enabled + ". 다음 업로드부터 즉시 반영됩니다.", persisted);
     }
 
     @PostMapping("/api/settings/max-upload-size")
@@ -182,10 +190,11 @@ public class HeapSystemApiController {
             return ResponseEntity.badRequest().body(resp);
         }
         String before = twoFactorConfig.getTwoFactorMode();
-        analyzerService.setTwoFactorMode(mode);
+        boolean persisted = analyzerService.setTwoFactorMode(mode);
         logger.info("[TwoFactor] action=update field=mode before={} after={} by={}",
                 before, mode, auth != null ? auth.getName() : "unknown");
         resp.put("success", true);
+        PersistOutcome.put(resp, persisted);
         resp.put("twoFactorMode", mode);
         resp.put("message", "2차인증 모드가 변경되었습니다. 다음 로그인부터 적용됩니다.");
         return ResponseEntity.ok(resp);
@@ -203,10 +212,11 @@ public class HeapSystemApiController {
             return ResponseEntity.badRequest().body(resp);
         }
         String before = twoFactorConfig.getTwoFactorAdminPolicy();
-        analyzerService.setTwoFactorAdminPolicy(policy);
+        boolean persisted = analyzerService.setTwoFactorAdminPolicy(policy);
         logger.info("[TwoFactor] action=update field=admin-policy before={} after={} by={}",
                 before, policy, auth != null ? auth.getName() : "unknown");
         resp.put("success", true);
+        PersistOutcome.put(resp, persisted);
         resp.put("adminPolicy", twoFactorConfig.getTwoFactorAdminPolicy());
         resp.put("message", "관리자 OTP 정책이 변경되었습니다.");
         return ResponseEntity.ok(resp);
@@ -219,7 +229,7 @@ public class HeapSystemApiController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> setSsoConfig(@RequestBody Map<String, String> body,
                                                             org.springframework.security.core.Authentication auth) {
-        analyzerService.setSsoConfig(
+        boolean persisted = analyzerService.setSsoConfig(
                 body.get("endpointUrl"),
                 body.get("clientId"),
                 body.containsKey("clientSecret") ? body.get("clientSecret") : null,
@@ -230,6 +240,7 @@ public class HeapSystemApiController {
                 auth != null ? auth.getName() : "unknown");
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
+        PersistOutcome.put(resp, persisted);
         resp.put("ssoEndpointUrl", twoFactorConfig.getSsoEndpointUrl());
         resp.put("ssoClientId", twoFactorConfig.getSsoClientId());
         resp.put("ssoRedirectUri", twoFactorConfig.getSsoRedirectUri());
@@ -257,11 +268,12 @@ public class HeapSystemApiController {
         }
         int before = passwordPolicyConfig.getPasswordExpiryDays();
         boolean beforeExempt = passwordPolicyConfig.isAdminExempt();
-        analyzerService.setPasswordPolicy(expiryDays, adminExempt);
+        boolean persisted = analyzerService.setPasswordPolicy(expiryDays, adminExempt);
         logger.info("[PwdPolicy] action=update field=expiry before={}d/{} after={}d/{} by={}",
                 before, beforeExempt, passwordPolicyConfig.getPasswordExpiryDays(),
                 passwordPolicyConfig.isAdminExempt(), auth != null ? auth.getName() : "unknown");
         resp.put("success", true);
+        PersistOutcome.put(resp, persisted);
         resp.put("expiryDays", passwordPolicyConfig.getPasswordExpiryDays());
         resp.put("adminExempt", passwordPolicyConfig.isAdminExempt());
         resp.put("enabled", passwordPolicyConfig.isEnabled());
@@ -295,12 +307,13 @@ public class HeapSystemApiController {
         boolean beforeEnabled = accountLockPolicyConfig.isEnabled();
         int beforeThreshold = accountLockPolicyConfig.getThreshold();
         boolean beforeExempt = accountLockPolicyConfig.isAdminExempt();
-        analyzerService.setAccountLockPolicy(enabled, threshold, adminExempt);
+        boolean persisted = analyzerService.setAccountLockPolicy(enabled, threshold, adminExempt);
         logger.info("[LockPolicy] action=update before={}/{}회/{} after={}/{}회/{} by={}",
                 beforeEnabled, beforeThreshold, beforeExempt,
                 accountLockPolicyConfig.isEnabled(), accountLockPolicyConfig.getThreshold(),
                 accountLockPolicyConfig.isAdminExempt(), auth != null ? auth.getName() : "unknown");
         resp.put("success", true);
+        PersistOutcome.put(resp, persisted);
         resp.put("enabled", accountLockPolicyConfig.isEnabled());
         resp.put("threshold", accountLockPolicyConfig.getThreshold());
         resp.put("adminExempt", accountLockPolicyConfig.isAdminExempt());
@@ -333,11 +346,12 @@ public class HeapSystemApiController {
         }
         boolean beforeEnabled = clientIpConfig.isProxyEnabled();
         String beforeAddresses = clientIpConfig.getProxyAddresses();
-        analyzerService.setProxyIpPolicy(enabled, addresses);
+        boolean persisted = analyzerService.setProxyIpPolicy(enabled, addresses);
         logger.info("[Security] action=proxy-ip enabled={}->{} addresses=[{}]->[{}] by={}",
                 beforeEnabled, clientIpConfig.isProxyEnabled(), beforeAddresses, clientIpConfig.getProxyAddresses(),
                 AuthUtil.who(auth));
         resp.put("success", true);
+        PersistOutcome.put(resp, persisted);
         resp.put("enabled", clientIpConfig.isProxyEnabled());
         resp.put("addresses", clientIpConfig.getProxyAddresses());
         resp.put("currentIp", com.heapdump.analyzer.util.ClientIp.resolve(request));
@@ -357,11 +371,12 @@ public class HeapSystemApiController {
             @RequestParam boolean enabled,
             org.springframework.security.core.Authentication auth) {
         boolean before = concurrentLoginConfig.isEnabled();
-        analyzerService.setConcurrentLoginLimit(enabled);
+        boolean persisted = analyzerService.setConcurrentLoginLimit(enabled);
         logger.info("[Session] action=concurrent-login-policy enabled={}->{} by={}",
                 before, concurrentLoginConfig.isEnabled(), AuthUtil.who(auth));
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
+        PersistOutcome.put(resp, persisted);
         resp.put("enabled", concurrentLoginConfig.isEnabled());
         resp.put("message", concurrentLoginConfig.isEnabled()
                 ? "동시 로그인 제한을 켰습니다 — 다음 로그인부터 계정당 한 곳에서만 접속됩니다."
@@ -477,21 +492,20 @@ public class HeapSystemApiController {
 
         File propsFile = analyzerService.findExternalPropertiesFilePublic();
         if (propsFile == null) {
+            logger.warn("[Settings] action=database FAILED reason=properties-file-not-found by={}", AuthUtil.who(principal));
             resp.put("success", false);
             resp.put("message", "application.properties 파일을 찾을 수 없습니다.");
             return ResponseEntity.ok(resp);
         }
 
         try {
-            List<String> lines = Files.readAllLines(propsFile.toPath(), StandardCharsets.UTF_8);
             Map<String, String> updates = new LinkedHashMap<>();
             updates.put("spring.datasource.url", newUrl);
             updates.put("spring.datasource.username", username);
             updates.put("spring.datasource.password", "ENC(" + encryptedPw + ")");
 
             // 값은 properties 형식으로 이스케이프한다(보안 조치 S1-009) — 형식 검사를 통과한 값이라도 한 줄을 벗어나지 않게
-            List<String> newLines = com.heapdump.analyzer.util.PropertiesLines.replaceValues(lines, updates);
-            Files.write(propsFile.toPath(), newLines, StandardCharsets.UTF_8);
+            com.heapdump.analyzer.util.PropertiesLines.updateFile(propsFile.toPath(), updates);
 
             resp.put("success", true);
             resp.put("message", "DB 설정이 저장되었습니다. 변경사항을 적용하려면 앱을 재시작하세요.");
@@ -780,9 +794,10 @@ public class HeapSystemApiController {
         final int before = analyzerService.getSessionTimeoutMinutes();
         final int[] capped = {0};
         return applyValidatedSetting(() -> {
-            analyzerService.setSessionTimeoutMinutes(value);
+            boolean persisted = analyzerService.setSessionTimeoutMinutes(value);
             // 새 세션의 기본값 + 설정보다 긴 열린 세션(지금 이 관리자 세션 포함)을 줄인다
             capped[0] = sessionTimeoutEnforcer.onChanged(value, request.getSession(false));
+            return persisted;
         }, resp -> {
             resp.put("sessionTimeoutMinutes", value);
             resp.put("cappedSessions", capped[0]);

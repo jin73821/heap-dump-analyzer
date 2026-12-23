@@ -19,6 +19,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -26,6 +27,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -39,9 +41,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AdminActiveSessionsTerminateTest {
 
-    private static final String OWNER_SQL = "SELECT PRINCIPAL_NAME FROM SPRING_SESSION WHERE SESSION_ID = ?";
+    private static final String BY_HANDLE_SQL = "SELECT SESSION_ID, PRINCIPAL_NAME FROM SPRING_SESSION WHERE PRIMARY_ID = ?";
 
     private JdbcTemplate jdbc;
+    private final LoginHistoryRepository history = Mockito.mock(LoginHistoryRepository.class);
     private FindByIndexNameSessionRepository<?> repo;
     private MockMvc mvc;
     private final MockHttpSession self = new MockHttpSession(null, "self");
@@ -55,18 +58,23 @@ class AdminActiveSessionsTerminateTest {
         com.heapdump.analyzer.service.UserSessionService sessions = new com.heapdump.analyzer.service.UserSessionService(jdbc, new com.heapdump.analyzer.service.EndedSessionRegistry());
         ReflectionTestUtils.setField(sessions, "sessionRepository", repo);
         AdminController controller = new AdminController(Mockito.mock(UserService.class),
-                Mockito.mock(LoginHistoryRepository.class), jdbc,
+                history, jdbc,
                 Mockito.mock(PasswordPolicyConfigService.class), Mockito.mock(TwoFactorConfigService.class),
                 Mockito.mock(AccountLockPolicyConfigService.class),
                 Mockito.mock(com.heapdump.analyzer.service.ClientIpConfigService.class),
                 Mockito.mock(com.heapdump.analyzer.service.ConcurrentLoginConfigService.class),
                 sessions);
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
-        Mockito.when(jdbc.queryForList(eq(OWNER_SQL), eq(String.class), anyString())).thenReturn(List.of("alice"));
+        // 핸들(PRIMARY_ID) "h-x" 의 세션 ID 는 "x" — 둘을 섞어 쓰면 아래 검증이 깨진다
+        Mockito.when(jdbc.queryForList(eq(BY_HANDLE_SQL), anyString())).thenAnswer(inv -> {
+            String h = inv.getArgument(1);
+            return h.startsWith("h-") ? List.of(Map.of("SESSION_ID", h.substring(2), "PRINCIPAL_NAME", "alice"))
+                    : Collections.emptyList();
+        });
     }
 
     private void sessionGone(String id) {
-        Mockito.when(jdbc.queryForList(OWNER_SQL, String.class, id)).thenReturn(Collections.emptyList());
+        Mockito.when(jdbc.queryForList(BY_HANDLE_SQL, "h-" + id)).thenReturn(Collections.emptyList());
     }
 
     private org.springframework.test.web.servlet.ResultActions terminate(String json) throws Exception {
@@ -79,7 +87,7 @@ class AdminActiveSessionsTerminateTest {
     void skipsSelfAndCountsGone() throws Exception {
         sessionGone("gone");
 
-        terminate("{\"sessionIds\":[\"a\",\"self\",\"gone\",\"b\",\"a\"]}")
+        terminate("{\"handles\":[\"h-a\",\"h-self\",\"h-gone\",\"h-b\",\"h-a\"]}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.terminated").value(2))
@@ -98,7 +106,7 @@ class AdminActiveSessionsTerminateTest {
     void continuesAfterFailure() throws Exception {
         Mockito.doThrow(new IllegalStateException("db")).when(repo).deleteById("bad");
 
-        terminate("{\"sessionIds\":[\"bad\",\"ok\"]}")
+        terminate("{\"handles\":[\"h-bad\",\"h-ok\"]}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.terminated").value(1))
@@ -110,12 +118,12 @@ class AdminActiveSessionsTerminateTest {
     @Test
     @DisplayName("빈 요청·잘못된 형식·상한 초과는 400 이고 아무것도 지우지 않는다")
     void rejectsEmptyAndOverLimit() throws Exception {
-        terminate("{\"sessionIds\":[]}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.success").value(false));
-        terminate("{\"sessionIds\":\"a\"}").andExpect(status().isBadRequest());
+        terminate("{\"handles\":[]}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.success").value(false));
+        terminate("{\"handles\":\"a\"}").andExpect(status().isBadRequest());
         terminate("{}").andExpect(status().isBadRequest());
 
         String ids = IntStream.range(0, 501).mapToObj(i -> "\"s" + i + "\"").collect(Collectors.joining(","));
-        terminate("{\"sessionIds\":[" + ids + "]}").andExpect(status().isBadRequest());
+        terminate("{\"handles\":[" + ids + "]}").andExpect(status().isBadRequest());
 
         Mockito.verify(repo, Mockito.never()).deleteById(any());
     }
@@ -123,20 +131,59 @@ class AdminActiveSessionsTerminateTest {
     @Test
     @DisplayName("단건 DELETE: 본인은 400, 없는 세션은 success=false, 있으면 종료")
     void singleDelete() throws Exception {
-        mvc.perform(delete("/api/admin/active-sessions/self").session(self))
+        mvc.perform(delete("/api/admin/active-sessions/h-self").session(self))
                 .andExpect(status().isBadRequest());
 
         sessionGone("gone");
-        mvc.perform(delete("/api/admin/active-sessions/gone").session(self))
+        mvc.perform(delete("/api/admin/active-sessions/h-gone").session(self))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(false));
 
-        mvc.perform(delete("/api/admin/active-sessions/a").session(self))
+        mvc.perform(delete("/api/admin/active-sessions/h-a").session(self))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 
         Mockito.verify(repo).deleteById("a");
         Mockito.verify(repo, Mockito.never()).deleteById("self");
         Mockito.verify(repo, Mockito.never()).deleteById("gone");
+    }
+
+    @Test
+    @DisplayName("S5-014: 세션 ID 를 핸들로 보내면 아무것도 끊지 않는다")
+    void sessionIdIsNotAHandle() throws Exception {
+        mvc.perform(delete("/api/admin/active-sessions/a").session(self))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(false));
+        Mockito.verify(repo, Mockito.never()).deleteById(any());
+    }
+
+    @Test
+    @DisplayName("S5-014: 활성 세션·로그인 이력 응답 어디에도 세션 ID 가 없고, 본인 표시와 핸들은 있다")
+    @SuppressWarnings("unchecked")
+    void responsesCarryNoSessionId() throws Exception {
+        java.sql.ResultSet rs = Mockito.mock(java.sql.ResultSet.class);
+        Mockito.when(rs.getString("SESSION_ID")).thenReturn("self");
+        Mockito.when(rs.getString("PRIMARY_ID")).thenReturn("pk-1");
+        Mockito.when(rs.getString("PRINCIPAL_NAME")).thenReturn("root");
+        Mockito.when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class)))
+                .thenAnswer(inv -> List.of(((org.springframework.jdbc.core.RowMapper<Object>) inv.getArgument(1)).mapRow(rs, 0)));
+        String active = mvc.perform(get("/api/admin/active-sessions").session(self))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].handle").value("pk-1"))
+                .andExpect(jsonPath("$.items[0].isCurrent").value(true))
+                .andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertFalse(active.contains("\"self\"") || active.contains("essionId"), active);
+
+        com.heapdump.analyzer.model.entity.LoginHistory h = new com.heapdump.analyzer.model.entity.LoginHistory();
+        h.setUsername("bob");
+        h.setSessionId("live-session-id");
+        Mockito.when(history.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                        any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(h)));
+        String hist = mvc.perform(get("/api/admin/login-history").session(self))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].username").value("bob"))
+                .andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertFalse(hist.contains("live-session-id"), hist);
     }
 }

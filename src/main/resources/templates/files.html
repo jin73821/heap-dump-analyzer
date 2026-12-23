@@ -1222,8 +1222,8 @@ var MAX_UPLOAD_GB    = /*[[${maxUploadSizeGb}]]*/ 5;
 var ALLOW_ALL_EXT    = /*[[${allowAllExtensions}]]*/ false;
 /*]]>*/
 </script>
-<script src="/js/upload-queue.js?v=2026-12-18"></script>
-<script src="/js/analyze-confirm.js?v=2026-11-27p"></script>
+<script src="/js/upload-queue.js?v=2026-12-23"></script>
+<script src="/js/analyze-confirm.js?v=2026-12-23"></script>
 <script src="/js/table-grid.js?v=2026-09-13"></script>
 <script src="/js/select-mode.js?v=2026-08-02"></script>
 <script src="/js/name-tip.js?v=2026-11-03"></script>
@@ -1543,6 +1543,14 @@ function submitBulkDelete() {
 var _activeTab = 'all';
 
 window.onUploadQueueDone = function() {
+    var items = typeof UploadQueue !== 'undefined' ? UploadQueue.getLastQueueTypes() : [];
+    // sosreport 는 대시보드·Files 목록에 나오지 않는다 — 그것만 올렸으면 전용 화면으로 보낸다(2026-12-23)
+    var doneSos = items.filter(function(i) { return i.fileType === 'sosreport' && i.status === 'done'; });
+    if (doneSos.length > 0 && items.every(function(i) { return i.fileType === 'sosreport' || i.status !== 'done'; })) {
+        var surl = doneSos.length === 1 ? '/sosreport/analyze/' + encodeURIComponent(doneSos[0].filename) + '?start=1' : '/sosreport';
+        window.location.href = window.Common && Common.appPath ? Common.appPath(surl) : surl;
+        return;
+    }
     window.location.reload();
 };
 

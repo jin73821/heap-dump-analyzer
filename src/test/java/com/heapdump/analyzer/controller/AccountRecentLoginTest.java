@@ -105,7 +105,8 @@ class AccountRecentLoginTest {
         repo = Mockito.mock(LoginHistoryRepository.class);
         AccountController controller = new AccountController(users, Mockito.mock(MemoHistoryService.class),
                 Mockito.mock(PasswordPolicyConfigService.class), repo,
-                Mockito.mock(com.heapdump.analyzer.service.UserSessionService.class));
+                Mockito.mock(com.heapdump.analyzer.service.UserSessionService.class),
+                new com.heapdump.analyzer.service.CurrentPasswordGuard(), new com.heapdump.analyzer.service.EndedSessionRegistry());
         // 뷰 이름 'account' 가 요청 경로 /account 로 되돌아가는 순환 포워드를 피하려고 렌더는 생략한다(템플릿은 AccountMemoTemplateSmokeTest 소관)
         mvc = MockMvcBuilders.standaloneSetup(controller).setSingleView((model, req, res) -> { }).build();
     }

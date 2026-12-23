@@ -3,6 +3,8 @@ package com.heapdump.analyzer.config;
 import com.heapdump.analyzer.service.ConcurrentLoginGuard;
 import com.heapdump.analyzer.service.TwoFactorConfigService;
 import com.heapdump.analyzer.service.TwoFactorService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Component;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.util.List;
 
@@ -32,6 +35,8 @@ import java.util.List;
  */
 @Component
 public class TwoFactorAuthenticationSuccessHandler implements AuthenticationSuccessHandler {
+
+    private static final Logger logger = LoggerFactory.getLogger(TwoFactorAuthenticationSuccessHandler.class);
 
     public static final String ROLE_PRE_AUTH = "ROLE_PRE_AUTH";
 
@@ -80,7 +85,19 @@ public class TwoFactorAuthenticationSuccessHandler implements AuthenticationSucc
      */
     private void finishOrForceChange(String username, HttpServletRequest request, HttpServletResponse response)
             throws IOException {
-        if (twoFactorService.forcePasswordChangeIfExpired(username, request, response)) {
+        boolean mustChange;
+        try {
+            mustChange = twoFactorService.forcePasswordChangeIfExpired(username, request, response);
+        } catch (RuntimeException e) {
+            // 로그인 필터가 완전 인증을 이미 세션에 저장한 뒤다 — 그대로 두면 새 비밀번호를 정하지 않고 들어간다(보안 조치 S6-016, 함정 135)
+            logger.warn("[PwdPolicy] action=login-check FAILED user={} — 만료 여부를 확인하지 못해 로그인을 취소: {}", username, e.toString());
+            SecurityContextHolder.clearContext();
+            HttpSession session = request.getSession(false);
+            if (session != null) session.invalidate();
+            response.sendRedirect("/login?error=unavailable");
+            return;
+        }
+        if (mustChange) {
             response.sendRedirect("/login/password");   // 동시 로그인 제한은 변경 뒤 승격 때 건다
         } else {
             concurrentLogin.onLoginCompleted(username, request);

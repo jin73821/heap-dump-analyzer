@@ -1,5 +1,9 @@
 package com.heapdump.analyzer.util;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +21,21 @@ import java.util.Map;
 public final class PropertiesLines {
 
     private PropertiesLines() { }
+
+    /**
+     * 파일의 값을 바꿔 쓴다. 읽기부터 쓰기까지 한 번에 하나만 하고(동시 저장이 서로의 변경을 지우지 않게),
+     * 쓰기는 {@link AtomicFiles} 로 통째로 바꾼다 — 디스크가 차도 원본이 잘리지 않는다(보안 조치 S6-003).
+     */
+    public static synchronized void updateFile(Path file, Map<String, String> updates) throws IOException {
+        writeLines(file, replaceValues(Files.readAllLines(file, StandardCharsets.UTF_8), updates));
+    }
+
+    /** {@code Files.write(file, lines)} 와 같은 모양으로, 통째로 바꿔 쓴다. */
+    public static void writeLines(Path file, List<String> lines) throws IOException {
+        String nl = System.lineSeparator();
+        AtomicFiles.write(file, lines.isEmpty() ? new byte[0]
+                : (String.join(nl, lines) + nl).getBytes(StandardCharsets.UTF_8));
+    }
 
     /**
      * {@code lines} 에서 {@code key=} 로 시작하는 줄을 이스케이프한 새 값으로 바꾼 목록을 돌려준다.

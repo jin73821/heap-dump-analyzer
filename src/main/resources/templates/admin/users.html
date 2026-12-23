@@ -1066,6 +1066,31 @@ function showSelfTerminateInfo() {
 
 var showToast = Common.showToast;
 
+/**
+ * 계정 변경 뒤 알림 (보안 조치 S6-004). 변경은 저장됐지만 열린 접속을 끊지 못하면(sessionsTerminated < 0) 3초 토스트 대신
+ * 모달로 알린다 — 새로고침하면 모달이 사라지므로 그때는 표만 다시 읽는다.
+ */
+function accountChanged(d, okMsg, reload) {
+    if (d.sessionsTerminated < 0) {
+        showInfoModal('접속 종료 실패', escHtml(d.sessionWarning
+            || '계정 변경은 저장됐지만 열린 접속을 끊지 못했습니다. 현재 접속 탭에서 직접 종료하세요.'));
+        loadUsers();
+        return;
+    }
+    showToast(okMsg, 'success');
+    if (reload) setTimeout(function() { location.reload(); }, 500);
+    else loadUsers();
+}
+
+/** 설정 탭 저장 결과 — 설정 파일에 쓰지 못했으면(persisted:false) 모달로 알린다(보안 조치 S6-003). */
+function settingSaved(d, okMsg) {
+    if (d && d.persisted === false) {
+        showInfoModal('설정 파일 저장 실패', escHtml(d.warning || '적용됐지만 설정 파일에 저장하지 못했습니다. 재기동하면 이전 값으로 돌아갑니다.'));
+        return;
+    }
+    showToast(okMsg, 'success');
+}
+
 function openCreateModal() {
     document.getElementById('cUsername').value = '';
     document.getElementById('cPassword').value = '';
@@ -1152,7 +1177,7 @@ function submitEdit() {
         method: 'PUT', headers: csrfHeaders(),
         body: JSON.stringify(data)
     }).then(function(r) { return r.json(); }).then(function(d) {
-        if (d.success) { showToast('수정되었습니다.', 'success'); setTimeout(function() { location.reload(); }, 500); }
+        if (d.success) { accountChanged(d, '수정되었습니다.', true); }
         else { showToast(d.message || '수정 실패', 'error'); }
     }).catch(function() { showToast('요청 실패', 'error'); });
     closeModal('editModal');
@@ -1176,7 +1201,7 @@ function submitResetPw() {
         method: 'POST', headers: csrfHeaders(),
         body: JSON.stringify({ password: pw })
     }).then(function(r) { return r.json(); }).then(function(d) {
-        if (d.success) { showToast('비밀번호를 수정했습니다.', 'success'); loadUsers(); }
+        if (d.success) { accountChanged(d, '비밀번호를 수정했습니다.'); }
         else { showToast(d.message || '수정 실패', 'error'); }
     }).catch(function() { showToast('요청 실패', 'error'); });
     closeModal('resetPwModal');
@@ -1195,7 +1220,7 @@ function submitRequirePw() {
     btn.disabled = true;
     fetch('/api/admin/users/' + id + '/require-password-change', { method: 'POST', headers: csrfHeaders() })
     .then(function(r) { return r.json(); }).then(function(d) {
-        if (d.success) { showToast(d.username + ' 계정의 비밀번호를 초기화했습니다. 다음 로그인 때 새 비밀번호를 정합니다.', 'success'); loadUsers(); }
+        if (d.success) { accountChanged(d, d.username + ' 계정의 비밀번호를 초기화했습니다. 다음 로그인 때 새 비밀번호를 정합니다.'); }
         else { showToast(d.message || '초기화 실패', 'error'); }
     }).catch(function() { showToast('요청 실패', 'error'); })
     .then(function() { closeModal('requirePwModal'); });
@@ -1212,7 +1237,7 @@ function submitDelete() {
     var delHeaders = {}; delHeaders[_csrfHeader] = _csrfToken;
     fetch('/api/admin/users/' + id, { method: 'DELETE', headers: delHeaders })
     .then(function(r) { return r.json(); }).then(function(d) {
-        if (d.success) { showToast('삭제되었습니다.', 'success'); setTimeout(function() { location.reload(); }, 500); }
+        if (d.success) { accountChanged(d, '삭제되었습니다.', true); }
         else { showToast(d.message || '삭제 실패', 'error'); }
     }).catch(function() { showToast('요청 실패', 'error'); });
     closeModal('deleteModal');
@@ -1247,7 +1272,7 @@ function submitOtpReset() {
     var id = document.getElementById('orId').value;
     fetch('/api/admin/users/' + id + '/otp-reset', { method: 'POST', headers: csrfHeaders() })
     .then(function(r) { return r.json(); }).then(function(d) {
-        if (d.success) { showToast('OTP 등록 정보가 초기화되었습니다.', 'success'); loadUsers(); }
+        if (d.success) { accountChanged(d, 'OTP 등록 정보가 초기화되었습니다.'); }
         else { showToast(d.message || 'OTP 초기화 실패', 'error'); }
     }).catch(function() { showToast('요청 실패', 'error'); });
     closeModal('otpResetModal');
@@ -1969,14 +1994,14 @@ function renderActive(d) {
         // 본인 행에는 .row-check 를 두지 않는다 — 전체 선택은 disabled 여부를 보지 않고 모든 .row-check 를 켠다
         var check = it.isCurrent ? '' :
             '<input type="checkbox" class="row-check" onchange="onAsRowCheck()" aria-label="세션 선택"'
-            + ' value="' + escHtml(it.sessionId) + '" data-user="' + escHtml(it.username) + '" data-ip="' + escHtml(it.ip || '-') + '"'
-            + (_asSelected[it.sessionId] ? ' checked' : '') + '>';
+            + ' value="' + escHtml(it.handle) + '" data-user="' + escHtml(it.username) + '" data-ip="' + escHtml(it.ip || '-') + '"'
+            + (_asSelected[it.handle] ? ' checked' : '') + '>';
 
         var actBtn;
         if (it.isCurrent) {
             actBtn = '<button class="ubtn" onclick="showSelfTerminateInfo()">강제 종료</button>';
         } else {
-            actBtn = '<button class="ubtn danger" data-sid="' + escHtml(it.sessionId) + '" data-user="' + escHtml(it.username) + '"'
+            actBtn = '<button class="ubtn danger" data-sid="' + escHtml(it.handle) + '" data-user="' + escHtml(it.username) + '"'
                    + ' onclick="openTerminateModal(this.dataset.sid, this.dataset.user)">강제 종료</button>';
         }
 
@@ -2031,7 +2056,7 @@ function openBulkTerminateModal() {
 function submitBulkTerminate() {
     closeModal('bulkTermModal');
     Common.fetchJSON('/api/admin/active-sessions/terminate', {
-        method: 'POST', body: JSON.stringify({ sessionIds: _asBulkIds })
+        method: 'POST', body: JSON.stringify({ handles: _asBulkIds })
     }).then(function(d) {
         var parts = [d.terminated + '개 세션을 종료했습니다.'];
         if (d.alreadyGone) parts.push('이미 종료됨 ' + d.alreadyGone + '개');
@@ -2139,7 +2164,7 @@ function doChangeTfaMode() {
             TFA_MODE = d.twoFactorMode || target;
             setTfaRadio(TFA_MODE);
             updateTfaVisibility();
-            toast('2차인증 모드 변경: ' + TFA_MODE_LABELS[TFA_MODE], 'success');
+            settingSaved(d, '2차인증 모드 변경: ' + TFA_MODE_LABELS[TFA_MODE]);
         })
         .catch(function(e) { setTfaRadio(TFA_MODE); toast('2차인증 모드 변경 실패: ' + e.message, 'error'); });
 }
@@ -2147,7 +2172,7 @@ function saveAdminPolicy(policy) {
     Common.fetchJSON('/api/settings/two-factor/admin-policy?policy=' + encodeURIComponent(policy), {method:'POST'})
         .then(function(d) {
             TFA_ADMIN_POLICY = d.adminPolicy || policy;
-            toast('관리자 OTP 정책: ' + (ADMIN_POLICY_LABELS[TFA_ADMIN_POLICY] || TFA_ADMIN_POLICY), 'success');
+            settingSaved(d, '관리자 OTP 정책: ' + (ADMIN_POLICY_LABELS[TFA_ADMIN_POLICY] || TFA_ADMIN_POLICY));
         })
         .catch(function(e) {
             var sel = document.getElementById('tfaAdminPolicy');
@@ -2179,10 +2204,10 @@ function saveSsoConfig() {
                         TFA_MODE = m.twoFactorMode || 'sso';
                         setTfaRadio(TFA_MODE);
                         updateTfaVisibility();
-                        toast('SSO 설정 저장 및 연동 활성화 완료', 'success');
+                        settingSaved(m, 'SSO 설정 저장 및 연동 활성화 완료');
                     });
             }
-            toast('SSO 설정 저장 완료', 'success');
+            settingSaved(d, 'SSO 설정 저장 완료');
         })
         .catch(function(e) { toast('SSO 설정 저장 실패: ' + e.message, 'error'); });
 }
@@ -2222,7 +2247,7 @@ function savePwPolicy() {
             daysEl.value = PW_DAYS;
             exemptEl.checked = PW_EXEMPT;
             renderPwPolicyStatus();
-            toast(d.message || '비밀번호 만료 정책이 저장되었습니다.', 'success');
+            settingSaved(d, d.message || '비밀번호 만료 정책이 저장되었습니다.');
         })
         .catch(function(e) {
             daysEl.value = PW_DAYS; exemptEl.checked = PW_EXEMPT;
@@ -2269,7 +2294,7 @@ function saveLockPolicy() {
             LOCK_EXEMPT = !!d.adminExempt;
             onEl.checked = LOCK_ON; nEl.value = LOCK_N; exEl.checked = LOCK_EXEMPT;
             renderLockPolicyStatus();
-            toast(d.message || '계정 잠금 정책이 저장되었습니다.', 'success');
+            settingSaved(d, d.message || '계정 잠금 정책이 저장되었습니다.');
         })
         .catch(function(e) {
             onEl.checked = LOCK_ON; nEl.value = LOCK_N; exEl.checked = LOCK_EXEMPT;
@@ -2300,7 +2325,7 @@ function saveConcurrentLogin() {
             CONC_ON = !!d.enabled;
             onEl.checked = CONC_ON;
             renderConcurrentLoginStatus();
-            toast(d.message || '동시 로그인 제한 설정이 저장되었습니다.', 'success');
+            settingSaved(d, d.message || '동시 로그인 제한 설정이 저장되었습니다.');
         })
         .catch(function(e) {
             onEl.checked = CONC_ON;
@@ -2345,7 +2370,7 @@ function saveProxyIp() {
             var cur = document.getElementById('proxyIpCurrent');
             if (cur && d.currentIp) cur.textContent = d.currentIp;
             renderProxyIpStatus();
-            toast(d.message || '클라이언트 IP 설정이 저장되었습니다.', 'success');
+            settingSaved(d, d.message || '클라이언트 IP 설정이 저장되었습니다.');
         })
         .catch(function(e) {
             onEl.checked = PROXY_ON; addrEl.value = PROXY_ADDR;

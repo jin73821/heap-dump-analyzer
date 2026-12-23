@@ -56,6 +56,8 @@
             '.scan-analyzed{color:#059669;font-size:12px;font-weight:600}' +
             '.badge-core{font-size:10px;padding:2px 6px;border-radius:4px;background:#FEF3C7;color:#92400E;font-weight:700;flex-shrink:0}' +
             '.badge-gclog{font-size:10px;padding:2px 6px;border-radius:4px;background:#DCFCE7;color:#166534;font-weight:700;flex-shrink:0}' +
+            '.badge-sos{font-size:10px;padding:2px 6px;border-radius:4px;background:#EDE9FE;color:#5B21B6;font-weight:700;flex-shrink:0}' +
+            '.badge-noread{font-size:10px;padding:2px 6px;border-radius:4px;background:#FEE2E2;color:#991B1B;font-weight:600;flex-shrink:0}' +
             '.badge-active{font-size:10px;padding:2px 6px;border-radius:4px;background:#FEE2E2;color:#991B1B;font-weight:700;flex-shrink:0}' +
             '.exec-info{font-size:12px;color:#6B7280;font-family:monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}' +
             '.exec-warn{font-size:12px;color:#D97706;flex-shrink:0}' +
@@ -202,9 +204,10 @@
     var TARGET_DEFS = [
         { key: 'heap',  label: '힙 덤프',  flag: 'scanheap',  path: 'dumppath',     flagDefault: true },
         { key: 'core',  label: '코어 파일', flag: 'scancore',  path: 'coredumppath', flagDefault: false },
-        { key: 'gclog', label: 'GC 로그',  flag: 'scangclog', path: 'gclogpath',    flagDefault: false }
+        { key: 'gclog', label: 'GC 로그',  flag: 'scangclog', path: 'gclogpath',    flagDefault: false },
+        { key: 'sosreport', label: 'sosreport', flag: 'scansosreport', path: 'sosreportpath', flagDefault: false }
     ];
-    var TARGET_LABEL = { heap: '힙 덤프', core: '코어 파일', gclog: 'GC 로그' };
+    var TARGET_LABEL = { heap: '힙 덤프', core: '코어 파일', gclog: 'GC 로그', sosreport: 'sosreport' };
 
     function splitPaths(raw) {
         var seen = {}, out = [];
@@ -524,10 +527,14 @@
         function renderRow(f) {
             var isCore = f.fileType === 'core';
             var isGc = f.fileType === 'gclog';
+            var isSos = f.fileType === 'sosreport';
             var html = '<div class="scan-file" data-row-path="' + esc(f.path) + '">';
             html += '<span style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;overflow:hidden">'
                   + (isCore ? '<span class="badge-core">CORE</span>' : '')
                   + (isGc ? '<span class="badge-gclog">GC LOG</span>' : '')
+                  + (isSos ? '<span class="badge-sos">SOS</span>' : '')
+                  // sosreport 는 보통 root 0600 — 수집 계정이 못 읽으면 전송이 권한 오류로 끝난다. 누르기 전에 알린다.
+                  + (isSos && f.readable === false && !f.transferred ? '<span class="badge-noread" title="SSH 계정이 이 파일을 읽을 수 없습니다(sosreport 는 보통 root 전용 0600). 원격 서버에서 읽기 권한을 준 뒤 전송하세요.">읽기 권한 없음</span>' : '')
                   // 기록 중(회전 전 최신 파일) — 자동 전송은 건너뛰고 수동 전송만 허용. 잘린 채 올 수 있음을 알린다.
                   + (isGc && f.active ? '<span class="badge-active" title="JVM 이 아직 쓰고 있는 파일입니다. 지금 전송하면 마지막 이벤트가 잘릴 수 있습니다.">기록 중</span>' : '')
                   + '<span style="font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(f.filename) + '</span>'
@@ -774,6 +781,7 @@
             if (!f || !f.localFilename) return;
             var isCore = f.fileType === 'core';
             var isGc = f.fileType === 'gclog';
+            var isSos = f.fileType === 'sosreport';
             var note = '';
             if (isGc && f.active) {
                 note = '전송 시점에 JVM 이 기록 중이던 파일입니다. 마지막 이벤트가 잘려 있을 수 있습니다.';
@@ -789,7 +797,7 @@
             }
             global.AnalyzeConfirm.open({
                 filename: f.localFilename,
-                kind: isCore ? 'core' : isGc ? 'gclog' : 'heap',
+                kind: isCore ? 'core' : isGc ? 'gclog' : isSos ? 'sosreport' : 'heap',
                 size: f.formattedSize,
                 source: serverName,
                 note: note
