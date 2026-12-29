@@ -6,7 +6,9 @@
 
 HotSpot 계열 JVM 의 `jstack` · `kill -3` · `jcmd Thread.print` 출력을 분석한다. 서버 stdout 로그에 섞인 덤프와 `.gz` 도 받는다. IBM J9 javacore 와 `jcmd Thread.dump_to_file` 은 **미지원**이며 "스레드 덤프 아님" 과 구분해 `UNSUPPORTED_FORMAT` 으로 안내한다.
 
-흐름: 업로드(`/thread-dump` · 대시보드·Files 큐) → `threaddump.directory=/opt/threaddumps/dumpfiles` → `thread_dump_analysis` 등록 → 분석(`ThreadDumpEngine`, 자체 실행기 1스레드 + `GET /api/thread-dump/{fn}/status` 폴링) → 요약 컬럼 + `thread_dump_result_detail.result_json`(≤4MB) → 결과 화면·PDF·AI.
+흐름: 업로드(`/thread-dump` · 대시보드·Files 큐) → `threaddump.directory=/opt/genspark/webapp_dump/data/threaddumps/dumpfiles` → `thread_dump_analysis` 등록 → 분석(`ThreadDumpEngine`, 자체 실행기 1스레드 + `GET /api/thread-dump/{fn}/status` 폴링) → 요약 컬럼 + `thread_dump_result_detail.result_json`(≤4MB) → 결과 화면·PDF·AI.
+
+- **목록 화면 소개 모달(2026-12-24):** 계정별 첫 방문에 4장짜리 소개가 뜨고 상단바 `?` 로 다시 연다. 공용 모듈이다 — 장 내용은 `fragments/page-intro.html`, 규약은 `FRONTEND.md` '화면 소개 모달'. 스레드 덤프 화면의 동작·용어를 바꾸면 소개 글도 함께 본다.
 
 - **범주 id 는 전 계층에서 `threaddump`** — Files `data-file-type`, 업로드 큐 모드·유형, 분류 값, `AnalyzeConfirm` kind, `AnalysisHistoryItem.fileType`. 표시명 "스레드 덤프"(Files 탭은 `Thread Dump`), 순번 접두 `T`, 배지 `THREAD`(하늘색 `#E0F2FE`/`#075985`).
 - **통합 범위는 최소다:** Files 탭·업로드 자동 분류·분류 모달 + 전용 메뉴(`#gbNavThreadDump`)와 화면. 대시보드 Recent Files·탐지 카드, 현황판 도메인, 서버 스캔 원격 수집, 힙 덤프 매칭에는 **넣지 않았다**. 대시보드에서 스레드 덤프만 올리면 `onUploadQueueDone` 이 `/thread-dump?file=` 로 보낸다(목록에 안 나오는 파일이 사라져 보이지 않게).
@@ -17,7 +19,7 @@ HotSpot 계열 JVM 의 `jstack` · `kill -3` · `jcmd Thread.print` 출력을 �
   - 브라우저는 앞 64KB 와 **뒤 64KB** 를 읽는다(`kill -3` 덤프는 로그 끝에 붙는다). GC 이름 규칙에 맞는 파일과 `.gz` 는 읽지 않는다.
   - ⚠ GC 줄과 덤프가 함께 든 stdout 은 `threaddump` 로 분류된다(2.6.2 까지는 `gclog`). 마커가 더 특정적이어서다.
   - 앞뒤 64KB 에 덤프가 없는 큰 로그는 자동 판별되지 않는다 → Files `Thread Dump` 탭(모드 강제)·`/thread-dump` 업로드·분류 모달로 넣는다. **서버는 전용 업로드와 분류 편입 때 파일 전체를 스트리밍 스캔**한다(`ThreadDumpFormatDetector.scan`, 첫 양성에서 종료).
-- **업로드는 `tmp/<uuid>.part` 에 받아 판별한 뒤에만 `dumpfiles/` 로 옮긴다**(`storeUpload`). 전송 중인 부분 파일이 목록에 보이거나 거부된 파일의 유령 기록이 남지 않는다. 덮어쓰지 않는다(같은 이름 409 `DUPLICATE_NAME`).
+- **업로드는 `tmp/<uuid>.part` 에 받아 판별한 뒤에만 `dumpfiles/` 로 옮긴다**(`storeUpload`). 전송 중인 부분 파일이 목록에 보이거나 거부된 파일의 유령 기록이 남지 않는다. 덮어쓰지 않는다(같은 이름 409 `DUPLICATE_NAME` + `suggestedName` — 함정 145).
 - **분류 = 저장소 이동**(`HeapFileApiController.classifyFile`): "대상 저장소가 편입(형식 검사 → 이동 → 등록)하고 원 저장소는 기록만 정리" 로 통일했다. 형식 검사가 이동보다 먼저라 거부되면 파일은 제자리에 있다. gclog ↔ threaddump 는 힙 저장소를 거치지 않는다(`adoptFile` + 상대의 `forgetMovedFile`). 저장소가 넷이라 요청 body 의 `from`(현재 유형)으로 출처를 정하고, 없으면 "정확히 한 저장소" 일 때만 옮긴다(아니면 409). 서비스끼리 주입하지 않는다(기동 순환 — `GC_LOG.md`). `ThreadDumpAnalyzerService` 는 컨트롤러에 **선택 주입 필드**다(3-인자 생성자를 쓰는 테스트 보존).
 - **파서·분석기**(`parser/threaddump/*`, 스프링 의존 없음): `ThreadDumpEngine.LineReader`(상한 있는 줄 리더·정리) → `ThreadDumpParser`(줄 상태 기계) → `ThreadDumpAnalyzer`(규칙) → `ThreadDumpResultCodec`.
   - 스냅샷 경계: `Full thread dump … VM (` 줄 ~ `JNI global ref…` 트레일러(+ JVM 데드락 섹션, `kill -3` 의 `Heap` 섹션). 헤더 없는 조각은 스레드가 3개 이상일 때만 스냅샷으로 받는다. 스레드 구간에서 문법 밖 줄이 30줄 이어지면 `INTERRUPTED_BY_LOG` 로 닫고 그 줄들을 잡음으로 되돌린다. `max-snapshots` 를 넘으면 **마지막 N개**를 남긴다.

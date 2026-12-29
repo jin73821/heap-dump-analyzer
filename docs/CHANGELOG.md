@@ -1,5 +1,215 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2026-12-29] Prompt Security 동작 모드(Detect · Protect)를 application.properties 전용으로 변경
+
+**요청:** "Detect, Protect 모드는 properties 파일을 통해서 설정하도록 하세요. 웹페이지에서는 현재 모드가 무엇인지만 표시하세요."
+
+**버전:** 2.8.1 유지 · **12-29 14:43 운영 반영**(미커밋) · `mvn test` 2044건(새 3건, skip 5) — **2038 통과 · 1 실패**. 실패는 이번 변경과 무관한 `ProcessTreeTimeoutTest.destroyTreeKillsChildren`(12-24 기록과 같은 시험)이고 단독 2회는 모두 통과
+
+- **설정:** `prompt-security.mode=PROTECT|DETECT`. 기동할 때 한 번 읽으므로 바꾼 뒤 재빌드·재기동해야 적용된다. 모르는 값이면 DETECT 로 동작하고 기동 로그에 WARN 을 남긴다.
+- **화면:** `/settings/llm` Prompt Security 탭의 모드 선택과 Protect 전환 확인창을 없애고 현재 모드만 표시한다. 사용 토글·APP-ID 등 나머지 설정은 그대로다.
+- **저장 경로:** 모드를 `settings.json` 에 저장하거나 읽지 않고, 다른 설정을 저장할 때 `application.properties` 의 모드 줄을 덮어쓰지 않는다(함정 150). 저장·시험 API 는 본문에 `mode` 가 있으면 400 이다.
+- **주의:** 예전에 화면에서 Protect 로 바꿔 둔 설치는 새 JAR 의 properties 값(기본 DETECT)으로 동작한다. 값이 다르면 기동 로그에 WARN 이 남는다.
+- **대상 파일:** `PromptSecurityService` · `PsMode` · `PromptSecurityAdminController` · `HeapDumpConfig` · `application.properties`(주석) · `llm-settings.html` · `prompt-security-admin.js` · `llm-guard-admin.css` · 테스트 6종 · `LLM_RAG.md` · `ARCHITECTURE.md` · `TEST_INVENTORY.md` · `CLAUDE.md`
+- **확인:** 헤드리스 Chrome + 실제 템플릿 조각 + 가짜 API 로 두 모드의 표시와 저장 본문을 확인했다. 운영 화면에 로그인해서 확인하지는 않았다.
+
+## [2026-12-25] LLM · RAG 설정 — 저장하지 않은 변경 이탈 경고 · 하단 고정 저장 바
+
+**요청:** "LLM설정에서 변경 사항이 있고 저장버튼을 안누른상태에서 다른 페이지로 이동시 경고창을 표시하세요. RAG 설정 페이지도 동일하게 적용하세요. LLM설정의 Save config, Test Connection 영역을 하단 고정바로 표시하세요. RAG도 동일적용"
+
+**버전:** 2.8.1 유지 · **12-25 17:39 운영 반영**(미커밋) · `mvn test` 2041건(새 5건, skip 5) — **2034 통과 · 2 오류**. 오류는 이번 변경과 무관한 `UploadSameNameTest` 동시 업로드 시험(`threadDumpRace`·`sosReportRace`, 12-24 기록과 같은 증상)
+
+- **이탈 경고:** 배너·상단바 링크와 로그아웃을 누르면 저장하지 않은 항목과 저장 버튼 이름을 적은 확인 창이 뜬다(이 페이지에 남기 / 저장하지 않고 이동). 새로고침·탭 닫기·주소 입력은 브라우저 기본 경고가 뜬다. 값을 원래대로 되돌리거나 저장하면 뜨지 않는다. 자동 로그아웃 이동은 막지 않는다.
+- **경고 대상:** LLM 은 Save Config · Save Key · Save Rate Limit · Save Prompt 와 민감정보 탐지 · Prompt Security 탭의 설정 저장, RAG 는 Save All. 누르는 즉시 저장되는 토글은 대상이 아니다.
+- **하단 고정 바:** LLM(Test Connection · Save Config), RAG(Reload · Test Connection · Save All). 왼쪽에 저장하지 않은 항목이 표시되고, 연결 시험 결과는 버튼 위에 뜨며 닫을 수 있다. 설정 탭에서만 보인다. 일반 사용자(읽기 전용) 화면에서는 누를 수 없던 이 버튼들을 없앴다.
+- **함께 고친 것:** API Key·비밀번호·Token 칸에 브라우저가 저장된 비밀번호를 자동으로 채우지 않게 했다(`autocomplete="new-password"`).
+- **대상 파일:** `settings-dirty.js`·`save-bar.css`(신규) · `llm-settings.html` · `rag-settings.html` · `llm-guard-admin.js` · `prompt-security-admin.js` · `banner.html`(DB 띠 높이 변수) · `SettingsSaveBarTest`(신규 5건) · `FRONTEND.md`(함정 149) · `TEST_INVENTORY.md` · `CLAUDE.md`
+- **확인:** 헤드리스 Chrome + 실제 템플릿 + 가짜 API 로 경고·저장 뒤 해제·탭 전환·폭 6종(1920~360px)을 확인했다. 운영 화면에 로그인해서 확인하지는 않았다.
+
+## [2026-12-25] LLM 설정 — Claude · GPT · Genspark 모델 목록 갱신
+
+**요청:** "LLM 설정에서 Claude, GPT, Genspark의 Model 설정시 현재 구버전이 많이 존재합니다. 각 Provider에서 제공하는 모델들로 업데이트 하세요."
+
+**버전:** 2.8.1 유지 · **12-25 17:20 운영 반영**(미커밋) · `mvn test` 2036건(새 5건, skip 5) — **2029 통과 · 2 오류**. 오류는 이번 변경과 무관한 `UploadSameNameTest` 동시 업로드 시험(`threadDumpRace`·`sosReportRace`, 12-24 기록과 같은 증상)
+
+- **Claude 15종:** Opus 5.6 · Sonnet 5.6 · Haiku 5.5 · Fable 5.2 와 지원 중인 이전 버전. 뺀 것: Sonnet 4.5(2026-11-30 종료) · Opus 4.5(2027-01-22 종료 예정).
+- **GPT 15종:** GPT-6.3 Astra · 6.2 Sol · 6.1 Terra · 6 Luna 와 지원 중인 이전 버전. 뺀 것: GPT-4 Turbo(종료) · GPT-4o · 4o Mini(2027-01-14 종료 예정).
+- **Genspark 23종:** 도움말에 있는 Claude·GPT 계열. 뺀 것: GPT-5·5.1·5.2·5.4·Codex 계열, Claude 4.5·4.6 계열, Kimi K2P5 · MiniMax M2P5/M2P7(도움말에 없음).
+- **화면:** '최신 모델'/'이전 버전' 묶음, '직접 입력…' 추가. 저장된 모델이 목록에서 빠졌어도 그대로 표시한다(종전엔 첫 항목이 선택된 채 저장하면 모델이 말없이 바뀌었다).
+- **새 모델에 맞춘 호출 수정(함정 148):** Claude 의 thinking 블록 뒤 본문 읽기 · GPT 는 `max_completion_tokens` · 추론 모델 판정을 GPT-6·Claude 5 세대까지 확대(최소 출력 8,000) · 본문 없는 응답은 `EMPTY_RESPONSE`.
+- **저장된 설정은 바꾸지 않았다** — 운영 모델은 `claude-sonnet-4-6` 그대로다.
+- **대상 파일:** `LlmModelCatalog`(신규) · `LlmConfigService` · `HeapSystemApiController` · `llm-settings.html` · `analyze.js` · `analyze.html`(캐시 버전) · `LlmModelCatalogTest`(신규 5건) · `LLM_RAG.md` · `ARCHITECTURE.md` · `TEST_INVENTORY.md` · `CLAUDE.md`
+- **확인하지 않은 것:** 새 모델로 실제 API 를 호출하지 않았다(가짜 서버로 요청 본문·응답 처리만 시험). Genspark 의 실제 `/models` 목록은 키가 없어 대조하지 못했다.
+
+## [2026-12-24] 휴대폰에서 GC 로그 · 스레드 덤프 · sosreport 상단바 제목 잘림 수정
+
+**요청:** "네, 세 화면의 단계 점을 숨기고 운영에 반영하세요."
+
+**버전:** 2.8.1 유지 · **11:14 운영 반영**(미커밋) · `mvn test` 2031건 중 2025 통과 · 1 실패(skip 5) — `ProcessTreeTimeoutTest.destroyTreeKillsChildren` 이 전체 실행에서 한 번 실패, 단독 4회는 모두 통과. 이번 변경과 무관한 코드
+
+- 폭 480px 이하에서 세 목록 화면의 상단바 단계 점(파일·분석·결과)을 숨긴다. 390px 에서 "s…" 로 잘리던 제목이 온전히 보인다. 360px 이하는 아직 끝이 잘린다(sosreport 73/103px). 코어 덤프와 481px 이상은 그대로다.
+- **대상 파일:** `page-intro.css`(`.pi-tight`) · `gc-log`·`thread-dump`·`sosreport` 의 `index.html` · 네 화면의 CSS 캐시 버전 · `PageIntroModalTest` · `FRONTEND.md`
+
+## [2026-12-24] 화면 소개 모달 모바일 최적화 · "화면 소개" 버튼 재디자인
+
+**요청:** "소개 모달 표시에 대한 모바일 최적화를 진행하세요. 소개 모달 표시 버튼 디자인도 재디자인하여 반영하세요."
+
+**버전:** 2.8.1 유지 · **10:46 운영 반영**(미커밋) · `mvn test` 2031건 전부 통과(skip 5) — 건수 변화 없음(기존 시험에 검사 추가)
+
+- **모달(폭 640px 이하):** 화면 아래에 붙는 시트. 종전엔 그림을 0.62배·0.52배로 통째로 줄여 그림 속 글자가 6~7px 였다 — 줄이지 않고 폭에 맞게 다시 배치해 최소 9.5px 이상(대부분 11.5px). 버튼 32→44px, 닫기 28→44px, 점 20→28×44px. 네 장 높이를 같게 해 넘겨도 버튼 자리가 움직이지 않는다. 좌우로 밀어 넘기기, 뒤 화면 스크롤 막기.
+- **가로로 든 휴대폰(높이 480px 이하):** 그림과 글을 나란히 둔다.
+- **버튼:** `?` 원 → 책 아이콘 + "화면 소개"(상단바 버튼과 같은 모서리). 900px 이하는 아이콘만 남기되 누르는 영역은 44px. 폭 340px 이하에서는 아이콘과 겹치는 상단바 단계 점을 숨긴다.
+- 데스크톱·태블릿의 모달 크기와 배치는 그대로다(600×454).
+- **대상 파일:** `page-intro.css` · `page-intro.js` · `fragments/page-intro.html` · 네 목록 화면의 캐시 버전 · `PageIntroModalTest` · `FRONTEND.md`
+
+**확인:** 실제 템플릿을 렌더해 헤드리스 Chrome 으로 휴대폰 9개 크기(320×568 ~ 640×900, 가로 667×375 ~ 915×412) × 네 화면 × 4장을 재고 터치로 밀기·체크·닫기·다시 열기를 시험했다. 넘침 없음. 스레드 덤프 1장의 예시 코드 한두 줄은 좁은 폭에서 끝이 `…` 로 줄어든다(의도). 실제 휴대폰으로는 확인하지 않았다.
+
+## [2026-12-24] 보안 조치 S8-001 · S8-002 — 명령줄 비밀번호 외부 전송 · 입력 점검 CPU 점유
+
+**요청:** "S8-001, S8-002의 1,2번 진행하세요."
+
+**버전:** 2.8.1 유지 · **12-24 09:23 운영 반영**(미커밋) · `mvn test` 2031건(새 49건, skip 5) — **2025 통과 · 1 오류**. 오류는 이번 변경과 무관한 `UploadSameNameTest` 동시 업로드 시험(`threadDumpRace`·`sosReportRace`)으로, 단독으로 2번 돌려도 같은 "임시 디렉토리를 만들 수 없습니다" 가 났다(아래 코어 소개 모달 항목에 이미 기록)
+
+- **S8-001:** sosreport·코어 덤프 AI 분석 프롬프트가 프로세스 명령줄·gdb 인자·소견 상세·근거 줄의 비밀값을 `****` 로 가린다. 새 공용 유틸 `util/CommandLineSecrets` — `-D…password=`·`--token 값`·`mysql -p…`·`sshpass -p`·`user:pass@host`·`sqlplus user/pass@`·Bearer/Basic·잘 알려진 키 모양. 화면·PDF·저장된 결과는 그대로다.
+- **S8-002 ①:** 카드·계좌 판정기의 `BuiltinDetectors.dropContained` 를 전부 비교에서 시작 위치 순 비교로 바꿨다. 탐지 결과는 같다(무작위 5만 건 대조 시험).
+- **S8-002 ②:** 메시지와 첨부를 합쳐 20만 자를 넘으면 점검·저장·LLM 호출 전에 `INPUT_TOO_LONG` 으로 거부한다. `POST /api/ai-chat/sessions/{id}/messages`(assistant 포함)·`/api/llm/insight/save` 도 같은 상한으로 400.
+- **사용자에게 달라지는 점:** 20만 자에 가까운 텍스트 파일을 첨부하면 종전엔 20만 자에서 잘려 전송됐고, 이제 질문과 합쳐 상한을 넘으면 거부된다.
+- **실측:** 카드번호 198,900자 점검 0.77초(종전 680KB 25초), 680KB 는 바로 거부.
+- **대상 파일:** `CommandLineSecrets`(신규) · `SosReportPromptBuilder` · `CoreDumpAnalyzerService` · `BuiltinDetectors` · `InputVerdict` · `LlmGuardService` · `AiChatController` · `HeapAiApiController` · 시험 `CommandLineSecretsTest`·`LlmGuardInputCostTest`(신규)·`SosAliasAndPromptTest`·`AiChatGuardFlowTest`·`AiInsightKeyGuardTest` · `CLAUDE.md` · `LLM_RAG.md`(함정 146·147) · `TEST_INVENTORY.md` · S8 문서·진행표
+- **운영 확인:** 기동 16.8초, 오류 없음, 규칙 12건 적재, `/login` 200, 비로그인 `insight/save` 401. 로그인이 필요한 채팅·AI 분석 화면은 직접 열어 보지 않았다.
+
+## [2026-12-24] 보안 조사 S8 (AI/LLM 기능) 완료 — 코드 변경 없음
+
+**요청:** "S8 조사 진행하세요."
+
+- **결과:** 상 0 · 중 2 · 하 9 · 정보 4. 결과 문서는 나머지 항목 조치 뒤 공개한다.
+  - **S8-001(중)** sosreport·코어 덤프 AI 분석이 프로세스 명령줄의 비밀번호를 그대로 외부 LLM 에 보낸다.
+  - **S8-002(중)** 유효한 카드번호를 나열한 입력 680KB 한 건이 입력 점검에서 CPU 를 25초 쓴다.
+- **양호:** AI 결과 화면은 모두 이스케이프한다. 모델의 도구 호출은 없다. 채팅은 RAG 검색에서 제외된다.
+- **방법:** 코드 추적 + 스크래치 JVM·가짜 LLM(127.0.0.1) 재현 + 독립 AI 교차 검토 1회. 운영 앱·외부 LLM 에는 요청하지 않았다. 운영 DB 는 읽기 전용으로 건수·id 만 조회했다.
+- **대상 파일:** `docs/security/SECURITY_REVIEW_PLAN.md`(진행표) · `docs/CHANGELOG.md`
+- S8-001·002 는 같은 날 조치해 운영에 반영했다(위 항목).
+
+## [2026-12-24] 화면 소개 모달을 GC 로그 · 스레드 덤프 · sosreport 화면에도 — 공용 모듈로 정리
+
+**요청:** "GC로그, 스레드 덤프, sosreport 페이지도 소개 모달을 구현하세요."
+
+**버전:** 2.8.1 유지 · `mvn test` 1982건(새 16건 — 아래 코어 항목의 6건을 대체, skip 5) 중 **1980 통과 · 2 실패**. 실패는 아래 코어 항목에 적은 `UploadSameNameTest` 경합 시험(`sosReportRace`·`threadDumpRace`)으로 이번 변경과 무관하다.
+
+- **세 화면 추가:** `/gc-log` · `/thread-dump` · `/sosreport` 목록 화면에 코어 덤프와 같은 단계 넘김형 4장 소개. 계정별 첫 방문 자동 표시 · '더 이상 보지 않기' 계정 저장 · 상단바 제목 옆 `?` 로 다시 열기 · 열기/닫기/장 넘김 애니메이션. 숨김은 **화면별로 따로** 저장된다.
+  - GC 로그: GC 로그란(힙 톱니 그래프가 그려짐) → 올리기·서버에서 가져오기·회전본 이어 붙이기 → 일시정지·Full GC·힙 추이·심각도 → 힙 덤프 자동 연결.
+  - 스레드 덤프: 스레드 덤프란 → 여러 스냅샷 이어 붙이기 → 교착·락 경합 → 종합 진단.
+  - sosreport: sosreport 란 → 압축본 그대로 올리기·서버에서 가져오기 → 분석 단계(끝나면 푼 파일 삭제) → 결과 네 탭.
+- **공용으로 정리:** 코어 화면 전용이던 것을 네 화면이 함께 쓰게 옮겼다 — `fragments/page-intro.html`(껍데기 + 화면별 장 조각) · `page-intro.css`(접두 `ci-` → `pi-`, 열기·닫기 keyframes 포함) · `page-intro.js`(화면 키는 모달 `data-intro-page`). `core-dump-intro.js` 는 없앴다.
+- **저장:** `users` 에 `gclog_intro_hidden_at` · `threaddump_intro_hidden_at` · `sosreport_intro_hidden_at` 추가(`core_intro_hidden_at` 은 그대로 — 이미 저장된 값 유지). `UserService.IntroPage`(화면 키 ↔ 열) · `saveIntroHidden` · `isIntroHidden` · `shouldShowIntro`. API 는 `POST /api/account/intro {page, hidden}` 로 바뀌었다(모르는 화면 키 400, 종전 `/api/account/core-intro` 삭제 — 같은 날 넣고 커밋 전이라 쓰는 곳이 없다).
+- **대상 파일:** `User` · `UserService` · `AccountController` · `CoreDumpViewController` · `GcLogViewController` · `ThreadDumpViewController` · `SosReportViewController` · `fragments/page-intro.html`(신규) · `core-dump/index.html` · `gc-log/index.html` · `thread-dump/index.html` · `sosreport/index.html` · `page-intro.css`(신규) · `core-dump-index.css`(소개 블록 이동) · `page-intro.js`(신규) · `PageIntroModalTest`(신규, `CoreIntroModalTest` 대체) · `FRONTEND.md` · `GC_LOG.md` · `THREAD_DUMP.md` · `SOSREPORT.md` · `TEST_INVENTORY.md` · `CLAUDE.md`(테스트 건수).
+
+**확인:** 네 화면의 실제 템플릿을 렌더해 헤드리스 Chrome 으로 열어(저장 응답은 대역) 화면마다 자동 표시·열기/닫기 연출·장 넘김 방향·4장 배치(넘침·잘림 없음, 높이 같음)·포커스 복귀·Tab 가두기·체크 없이 닫으면 요청 없음·체크 후 닫으면 `{page, hidden:true}` + CSRF·숨긴 계정은 자동 표시 안 함·저장 실패 알림·움직임 줄이기, 좁은 폭(600·500·390px) 4장씩 — 149건 통과(첫 장 배치 4건은 5초 주기가 다시 시작된 순간에 재서 따로 다시 쟀다). 그림은 화면별로 스크린샷을 눈으로 확인. 01:08 운영 반영 — 기동 오류 없음, 비로그인 `POST /api/account/intro` 401. 로그인이 필요해 운영 화면을 직접 열어 보지는 않았다.
+
+## [2026-12-24] 코어 덤프 화면 소개 모달 — 계정별 첫 방문 표시 · 더 이상 보지 않기 · 도움말 버튼
+
+**요청:** "코어파일에 설명/소개 모달을 표시하는 기능을 추가 … 각 계정마다 최초로 코어파일 페이지 접근시 표시하며, 더이상 보지않기 체크하고 확인버튼을 누르면 다시는 표시되지 않습니다. 다시보고 싶다면 topbar-title 우측의 도움말 버튼 … 모달 표시와 닫음에 애니메이션 … 그림과 애니메이션 설명을 적절히 섞어서" → 시안 3종(단계 넘김형·한 장 흐름도형·좌우 분할 미리 보기형) 중 **"단계 넘김형으로 구현하세요."**
+
+**버전:** 2.8.1 유지 · `mvn test` 1972건(새 6건, skip 5) 중 **1971 통과 · 1 실패** — 실패는 이번 변경과 무관한 `UploadSameNameTest` 의 동시 업로드 경합 시험(`threadDumpRace`·`sosReportRace`)으로, 단독으로 3번 돌려 3번 모두 1~2건이 "임시 디렉토리를 만들 수 없습니다" 로 실패했다(아래 '남은 것').
+
+- **모달:** 4장(코어 덤프란 → 코어와 실행 파일을 함께 올립니다 → 분석은 자동으로 진행됩니다 → 결과에서 크래시 지점을 봅니다). 장마다 그림이 5초 주기로 되풀이 재생되고, 장 전환은 좌우로 밀린다. 이전/다음·점·←/→ 키로 넘기고 확인은 마지막 장에 있다. 열기·닫기는 이 화면 모달의 기존 연출(`.cf-modal`)을 쓴다. 움직임 줄이기 설정에서는 정지 그림.
+- **계정별 저장:** `users.core_intro_hidden_at`(새 열, `ddl-auto=update` 가 만든다. null = 띄움). 브라우저가 아니라 계정에 남아 다른 기기·재로그인에서도 유지된다. `POST /api/account/core-intro {hidden}`(본인 계정만, `[Account] action=core-intro hidden=… by=` 로그).
+- **요청과 다르게 한 점:** '더 이상 보지 않기' 는 확인 버튼뿐 아니라 **×·Esc·바깥 클릭으로 닫아도** 체크 상태대로 저장한다. 확인이 마지막 장에만 있어, 첫 장에서 체크하고 바로 닫은 사람에게 다음에 또 뜨는 것을 막으려는 것이다. 체크를 풀고 닫으면 다시 뜨게 되돌린다.
+- **도움말 버튼:** 상단바 제목 바로 오른쪽 `?`. 숨긴 계정도 이 버튼으로 연다(체크는 저장된 상태로 보인다).
+- **대상 파일:** `User` · `UserService`(`saveCoreIntroHidden`·`isCoreIntroHidden`) · `AccountController` · `CoreDumpViewController`(모델 `coreIntroShow`) · `core-dump/index.html` · `core-dump-index.css`(`ci-`) · `core-dump-intro.js`(신규) · `CoreIntroModalTest`(신규) · `FRONTEND.md` · `TEST_INVENTORY.md` · `CLAUDE.md`(테스트 건수).
+
+**확인:** 실제 템플릿을 렌더한 화면을 헤드리스 Chrome 으로 열어(저장 응답은 대역) 첫 방문 자동 표시·장 넘김 방향·4장 배치(넘침 없음, 높이 같음)·닫기 연출·포커스 복귀·Tab 가두기·체크 없이 닫으면 요청 없음·체크 후 닫으면 `hidden:true` + CSRF 헤더·숨긴 계정은 자동 표시 안 함·저장 실패 알림·움직임 줄이기 27건, 좁은 폭(600·500·390px) 12건 통과. 00:53 운영 반영 — 새 열이 생겼고 00:54 에 admin 계정의 숨김 저장이 로그에 남았다. 비로그인 호출은 401.
+
+**남은 것:** `UploadSameNameTest` 경합 시험이 불안정하다 — 두 스레드가 처음으로 같은 `tmp/` 를 만들 때 한쪽의 디렉토리 생성이 실패로 처리되는 것으로 보인다(원인 미확인). 저장소에 `tmp/` 가 이미 있는 운영에서는 드러나지 않겠지만 따로 볼 필요가 있다.
+
+## [2026-12-24] 지운 힙 덤프와 같은 이름으로 올릴 때 — 기존 분석을 지울지, 이름을 바꿀지 선택
+
+**요청:** "분석을 지울지, 이름을 YYYYMMDDHHMMSS로 바꿔서 올릴지 선택하도록 안내를 하세요."
+
+**버전:** 2.8.1 유지 · `mvn test` **1966건 통과**(새 5건, skip 5).
+
+- **문제:** 힙 덤프는 파일을 지워도 분석 결과를 보존한다. 그 이름으로 새 파일을 올리면 옛 결과가 새 파일의 결과처럼 보였다.
+- **화면:** 대시보드·Files 업로드가 전송 전에 [건너뛰기] / [기존 분석 지우고 업로드] / [이름 바꿔 업로드] 를 파일마다 묻고, 이전 분석 시각과 바뀔 이름을 보여 준다. 기본 선택은 이름 바꾸기다.
+- **권한:** 기존 분석 삭제는 관리자에게만 보이고 서버도 막는다(USER 403) — 지운 파일의 기록 영구 삭제를 관리자 전용으로 한 S2-001 과 같은 기준. 일반 사용자는 이름을 바꿔 올린다.
+- **삭제 범위:** 분석 이력·상세·AI 해석·결과 폴더. AI 채팅 기록은 남긴다. 파일을 다 받은 뒤 저장 직전에 지우고, 지우지 못하면 업로드하지 않는다. 이전 파일을 분석 중이면 지우기를 제안하지 않는다.
+- **함께 막은 경로:** 원격 전송은 이름을 바꿔 받는다. GC 로그·스레드 덤프를 힙 덤프로 분류할 때 같은 이름의 결과가 남아 있으면 409 로 막는다.
+- **대상 파일:** `HeapDumpAnalyzerService` · `FileManagementService` · `RemoteDumpService` · `HeapFileApiController` · `UploadNameController` · `DuplicateNameException` · `AnalysisHistoryEntity` · `upload-name.js` · `upload-queue.js` · 템플릿 6종(캐시 키) · `UploadSameNameTest` · `RemoteDumpTransferNameGuardTest` · 문서(`CLAUDE.md`·`BACKEND_NOTES.md`·`FRONTEND.md`·`AUTH_SECURITY.md`·`TEST_INVENTORY.md`)
+
+**확인:** 헤드리스 Chrome 에서 관리자 삭제·관리자 이름 변경·일반 사용자(삭제 버튼 없음)·건너뛰기·409 뒤 삭제 5건과 기존 30건(저장 응답은 대역). 운영에서 실제 분석을 지워 보지는 않았다.
+
+## [2026-12-23] v2.8.1 — 같은 이름 업로드: 이름 바꾸기 확인 창·동시 업로드 덮어쓰기 차단 · Files 이름 클릭으로 결과 보기
+
+**요청:** "GC 로그·스레드 덤프·sosreport의 권장조치 4건과, 힙덤프 권장 조치 2, 3 진행하세요. … 중복된 이름이 검출될경우 이름에 YYYYMMDDHHSS를 붙여서 구분 … 모달에 이름을 변경해서 업로드할 것인지 물어봐야 합니다." · "배포시 2.8.0 -> 2.8.1로 변경" · "Files에서 이름 클릭시 결과보기로 이동되도록 기능을 추가하세요."
+
+**버전:** 2.8.0 → 2.8.1 · `mvn test` **1961건 통과**(skip 5).
+
+**고친 문제**
+- **GC 로그:** 같은 이름을 동시에 올리면 뒤 파일이 앞 파일을 덮어쓰거나, 뒤 요청의 형식 거부가 앞 사람의 파일을 지웠다. `tmp/` 에 받아 판별한 뒤 옮기고, 실패 정리는 자기가 넣은 파일만 지운다.
+- **스레드 덤프·sosreport·코어·원격 전송·분류 이동:** `Files.move` 의 동시 덮어쓰기를 하드링크 이동(`StoreFiles.moveNoReplace`)으로 막았다.
+- **힙 덤프:** `X.hprof` 가 있을 때 올린 `X.hprof.gz` 가 저장된 뒤 중복본으로 지워지던 것을 양방향 검사로 막았다. 저장 중 끊기면 반쪽 파일이 목록에 남고 재업로드를 막던 것도 `tmp/` 에 다 받은 뒤 옮겨 없앴다.
+
+**새 동작**
+- **업로드:** 모든 업로드 화면이 전송 전에 같은 이름을 확인하고, 있으면 `이름_yyyyMMddHHmmss.확장자` 로 바꿔 올릴지 묻는다. 확인 뒤에 같은 이름이 생겨 409 가 오면 한 번 더 묻는다. 힙 덤프의 '업로드 차단' 모달은 이 창으로 바뀌었다.
+- **원격 전송:** 묻지 않고 같은 규칙의 이름으로 저장한다. 종전 `_yyyyMMddHHmm` 에서 초까지 넣고, `a.hprof_….gz` 가 아니라 `a_….hprof.gz` 가 된다.
+- **시각 형식:** 요청의 `YYYYMMDDHHSS` 는 분이 빠진 표기로 보고 분을 넣은 14자리로 했다. 형식은 `UniqueNames.TS` 한 곳에 있다.
+- **Files:** 분석이 끝난 파일은 이름을 누르면 결과 화면으로 간다(결과 보기 버튼과 같은 주소). 잘린 이름의 전체 보기·복사는 마우스를 올려 뜨는 말풍선에서 한다. 미분석·오류 파일의 이름은 종전과 같다.
+
+**하지 않은 것:** 힙 덤프를 지운 뒤 같은 이름의 새 파일을 올리면 옛 분석 결과가 붙어 보이는 문제(점검 1번)는 이번 요청에 없어 그대로다(12-24 에 조치 — 위 항목).
+
+- **서버:** `util/UniqueNames`·`util/StoreFiles`·`util/DuplicateNameException`·`controller/UploadNameController`(신규) · `HeapDumpConfig` · `FileManagementService` · `GcLogAnalyzerService`·`ThreadDumpAnalyzerService`·`SosReportAnalyzerService`·`CoreDumpAnalyzerService`·`RemoteDumpService` · 업로드 컨트롤러 5종
+- **화면:** `upload-name.js`(신규) · `upload-queue.js` · `gc-log-index.js` · `thread-dump-index.js` · `sosreport-index.js` · `core-dump-index.js` · `name-tip.js` · `files.html`·`index.html`·각 목록 `index.html` · 버전 표기 3곳
+- **테스트:** `StoreFilesTest`·`UploadSameNameTest`(신규) · `FilesTemplateSmokeTest` 외 기존 4종 갱신
+- **문서:** `CLAUDE.md` · `BACKEND_NOTES.md`(함정 145) · `FRONTEND.md` · `GC_LOG.md` · `THREAD_DUMP.md` · `SOSREPORT.md` · `ARCHITECTURE.md` · `TEST_INVENTORY.md`
+
+**확인:** 헤드리스 Chrome 에서 실제 템플릿·JS 와 실제 이름 확인 컨트롤러로 화면 6곳의 이름 변경·거절·409 뒤 재전송 18건, Files 이름 클릭 5종과 말풍선 동작 7건을 봤다(업로드 저장 응답은 대역). 로그인한 운영 화면에서의 업로드는 확인하지 않았다.
+
+## [2026-12-23] Chroma 상태 점검 스크립트 `status_chroma.sh`
+
+**요청:** "chroma 상태 체크 스크립트를 제작하세요"
+
+**버전:** 2.8.0 유지 · 앱 변경 없음(재빌드·재기동 불필요).
+
+- **점검 항목:** systemd 유닛(실행·자동 기동·비정상 재시작·메모리 상한 대비) · 두 서비스 응답 · 컬렉션 존재와 건수 · 임베딩 차원 일치 · 실제 질의 임베딩→벡터 검색 · 데이터 디스크 사용률.
+- **종료 코드:** 0 정상 / 1 경고 / 2 실패 / 3 사용법 오류. `-q` 는 문제 항목과 결과 줄만 출력한다.
+- **대상 파일:** `bin/chroma/status_chroma.sh`(신규) · `bin/chroma/env.sh`(`STATUS_*` 등 설정 추가) — `bin/` 은 저장소에 올라가지 않는다 · `LLM_RAG.md`
+
+**확인:** 운영 스택에서 정상 판정(0.3초). 환경변수만 바꿔 응답 없음·컬렉션 없음·차원 불일치·유닛 없음·정지된 유닛·임계값 초과가 각각 맞는 종료 코드로 끝나는 것과 cron 환경·일반 계정·`sh` 실행을 봤다(처음엔 `sh` 로 실행하면 문법 오류가 나서 고쳤다). 실제 서비스를 내려 보지는 않았다.
+
+## [2026-12-23] 디렉토리 구조 개편 — `/opt` 의 데이터·도구를 저장소 안으로 이동
+
+**요청:** "디렉토리 구조를 개편하겠습니다." (이동표 8건)
+
+**버전:** 2.8.0 유지 · `mvn test` **1948건 통과**(skip 5) · 23:20:59 중단 → 23:21:26 기동 완료.
+
+| 이전 | 이후 (`/opt/genspark/webapp_dump/`) |
+|---|---|
+| `/opt/heapdumps` · `/opt/coredumps` · `/opt/gclogs` · `/opt/threaddumps` · `/opt/sosreports` | `data/` 아래 같은 이름 |
+| `/opt/mat` · `/opt/chroma` | `bin/mat` · `bin/chroma` |
+| `/opt/xsos/xsos` | `bin/xsos`(파일) |
+
+- **앱:** `application.properties` 7개 키와 `HeapDumpConfig`·`RagIndexRunner`·`UserService` 의 코드 기본값, 화면·안내 문구(`rag-settings.html`·`ChromaSearchService`)를 새 경로로 바꿨다.
+- **Chroma:** systemd 유닛 2개, `venv/bin` 의 절대경로를 새 경로로. `env.sh`·`run-index.sh`·`embedder.py` 는 자기 위치 기준으로 경로를 구하게 바꿨다.
+- **`.gitignore`:** `/data`·`/bin` 추가(이동 전에 먼저 적용). 저장소가 public 이고 `git_push.sh` 가 `git add .` 를 한다(함정 144).
+- **k8s 패키지(`heapApp_k8s`):** 호스트 원본을 읽는 기본 경로(`common.sh`·`migrate-data.sh`·`verify-image.sh`)와 문서의 호스트 경로만 바꿨다. 컨테이너 안 경로(`/opt/mat`·`/opt/chroma`)는 그대로다. 이미지 빌드·검증은 다시 돌리지 않았다.
+- **옛 경로:** 심볼릭 링크를 남기지 않았다. 과거에 저장된 `mat.log`·코어 분석 결과의 "라이브러리 번들" 표시에는 옛 경로 문구가 남는다(표시 전용).
+- **문서:** `CLAUDE.md` · `BACKEND_NOTES.md`(함정 144) · `ARCHITECTURE.md` · `DEPLOYMENT.md` · `GC_LOG.md` · `THREAD_DUMP.md` · `SOSREPORT.md` · `LLM_RAG.md` · `README-DEPLOY.md` · `rag-data/eval/BASELINE.md`
+
+**확인:** 이동 전후 파일 수·바이트 일치(Chroma 는 고친 스크립트만큼만 차이), 기동 로그의 경로 전부 새 경로·옛 경로 0건, `settings.json` 로드, 새 위치의 MAT 로 덤프 사본 분석 성공, xsos 격리 실행, 색인 956청크 유지, `evaluate.py --k 10` 42건 중 39건(기준선 0.929 와 같음). 로그인한 화면에서의 업로드·분석은 확인하지 않았다.
+
+## [2026-12-23] Files 페이지 sosreport 탭·분류
+
+**요청:** "sosreport를 업로드 하였습니다. Files 페이지에서 sosreport 탭을 추가하고 분류되도록 구현하세요."
+
+**버전:** 2.8.0 유지 · `mvn test` **1948건 통과**(새 7건, skip 5).
+
+- **탭·목록:** Files 에 `sosreport` 탭(Thread Dump 와 Others 사이), 배지 `SOS`, 순번 `S-n`. `/opt/sosreports/dumpfiles` 에 직접 둔 파일도 화면을 열 때 등록되어 보인다.
+- **행 동작:** 분석 시작·결과 보기·다운로드·삭제·일괄 다운로드·일괄 삭제가 sosreport 화면·API 로 간다.
+- **파일 분류:** 분류 모달에 `sosreport` 추가. 내용이 sosreport 인 파일만 저장소로 옮긴다. 반대 방향(sosreport → 다른 유형)은 두지 않았다.
+- **업로드:** `sosreport` 탭에서 올리면 이름과 상관없이 sosreport 로 보낸다. Files 에서 올린 뒤에는 전용 화면으로 옮기지 않고 목록을 새로 고친다. 모든 확장자 허용이 꺼진 환경의 파일 선택 목록에 `.xz`·`.bz2`·`.tar`·`.txz`·`.tgz` 를 넣었다.
+- **대상 파일:** `HeapDumpViewController` · `HeapFileApiController` · `SosReportAnalyzerService`(`adoptFile`) · `files.html` · `index.html`(주석·캐시 버전) · `upload-queue.js` · 테스트 `FileClassifySosReportEndpointTest`(신규 5) · `SosReportAnalyzerServiceTest`(+1) · `FilesTemplateSmokeTest`(+1) · `ThreadDumpUploadContractTest`·`AnalyzeConfirmTemplateSmokeTest`(갱신) · `SOSREPORT.md` · `TEST_INVENTORY.md` · `CLAUDE.md`
+
+**확인:** 실제 템플릿을 렌더해 스텁 서버 + 헤드리스 Chrome 으로 탭 건수·필터·새로고침 뒤 탭 유지·단건/일괄 삭제 요청 경로·분류 요청·390px 폭을 봤다. 로그인한 운영 화면은 확인하지 않았다.
+
 ## [2026-12-23] xsos 설치 준비 — 격리 실행(bubblewrap) 필수화
 
 **요청:** "/opt/xsos/xsos에 두세요." (xsos 입수 방법에 대한 답)

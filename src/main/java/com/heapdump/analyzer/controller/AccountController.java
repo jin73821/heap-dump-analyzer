@@ -285,6 +285,31 @@ public class AccountController {
         return ResponseEntity.ok(res);
     }
 
+    /**
+     * 화면 소개 모달 '더 이상 보지 않기' 저장·해제 (본인 계정). page = core | gclog | threaddump | sosreport, 그 밖은 400.
+     * 화면: /js/page-intro.js
+     */
+    @PostMapping("/api/account/intro")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> saveIntroHidden(@RequestBody Map<String, Object> body,
+                                                               Principal principal) {
+        Object rawPage = body.get("page");
+        UserService.IntroPage page = UserService.IntroPage.ofKey(rawPage instanceof String ? (String) rawPage : null).orElse(null);
+        Map<String, Object> res = new HashMap<>();
+        if (page == null) {
+            res.put("success", false);
+            res.put("error", "알 수 없는 화면입니다.");
+            return ResponseEntity.badRequest().body(res);
+        }
+        boolean hidden = Boolean.TRUE.equals(body.get("hidden")) || "true".equals(String.valueOf(body.get("hidden")));
+        userService.saveIntroHidden(principal.getName(), page, hidden);
+        logger.info("[Account] action=intro page={} hidden={} by={}", page.key(), hidden, AuthUtil.who(principal));
+        res.put("success", true);
+        res.put("page", page.key());
+        res.put("hidden", hidden);
+        return ResponseEntity.ok(res);
+    }
+
     /** My Account 레이아웃 저장 (본인 계정). stack | split 외의 값은 400. */
     @PostMapping("/api/account/layout")
     @ResponseBody

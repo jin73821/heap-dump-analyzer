@@ -1,5 +1,10 @@
 package com.heapdump.analyzer.controller;
 
+import java.nio.file.FileAlreadyExistsException;
+import java.util.UUID;
+import java.time.LocalDateTime;
+import com.heapdump.analyzer.util.UniqueNames;
+import com.heapdump.analyzer.util.StoreFiles;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.GcLogResult;
 import com.heapdump.analyzer.model.entity.AnalysisHistoryEntity;
@@ -96,21 +101,24 @@ public class GcLogApiController {
         File dir = service.dumpFilesDir();
         dir.mkdirs();
         File dest = new File(dir, safe);
-        if (dest.exists()) {
-            logger.warn("[GcLog] action=upload-rejected file={} reason=DUPLICATE_NAME by={}", safe, who(principal));
-            return ResponseEntity.status(409).body(err("DUPLICATE_NAME", "같은 이름의 GC 로그가 이미 있습니다: " + safe));
-        }
+        if (dest.exists()) return duplicateName(safe, dir, principal);
         // 등록까지 끝나지 않으면 finally 가 파일을 지운다(보안 조치 S3-002) — 종전엔 catch (IOException) 만 있어
         // OutOfMemoryError 같은 Error·런타임 예외 뒤에 파일이 DB 등록 없이 남고, 같은 이름 재업로드가 409 로 막혔다.
-        boolean registered = false;
+        // 지우는 것은 <b>이 요청이 넣은 파일</b>뿐이다(placed) — 종전엔 저장소에 바로 써서, 같은 이름을 동시에 올리면 서로 덮어쓰고
+        // 뒤 요청의 형식 거부가 앞 사람의 파일을 지웠다. 지금은 tmp/ 에 받아 형식을 본 뒤, 같은 이름이 없을 때만 옮긴다.
+        boolean placed = false, registered = false;
+        File tmp = new File(service.tmpDir(), UUID.randomUUID() + ".part");
         try {
-            file.transferTo(dest);
-            GcLogFormat fmt = service.sniffFormat(dest);
+            tmp.getParentFile().mkdirs();
+            file.transferTo(tmp);
+            GcLogFormat fmt = service.sniffFormat(tmp);
             if (fmt == GcLogFormat.UNKNOWN) {
                 logger.info("[GcLog] action=upload-rejected file={} reason=NOT_GC_LOG by={}", safe, who(principal));
                 return ResponseEntity.badRequest().body(err("NOT_GC_LOG",
                         "GC 로그 형식을 인식하지 못했습니다. JDK 9+ 통합 로깅(-Xlog:gc*) 또는 JDK 8 이하 -XX:+PrintGCDetails 출력만 지원합니다."));
             }
+            StoreFiles.moveNoReplace(tmp.toPath(), dest.toPath());
+            placed = true;
             GcLogAnalysisEntity e = service.registerUploaded(safe, dest.length(), who(principal), serverName, instanceName);
             registered = true;
             logger.info("[GcLog] action=upload file={} size={} format={} by={}", safe, dest.length(), fmt, who(principal));
@@ -123,14 +131,24 @@ public class GcLogApiController {
             ok.put("analysisName", e.getAnalysisName());
             ok.put("analysisDate", e.getAnalysisDate() == null ? null : e.getAnalysisDate().toString());
             return ResponseEntity.ok(ok);
+        } catch (FileAlreadyExistsException e) {
+            return duplicateName(safe, dir, principal);
         } catch (IOException e) {
             logger.error("[GcLog] 업로드 I/O 실패 file={} by={} — {}", safe, who(principal), e.getMessage());
             return ResponseEntity.internalServerError().body(err("IO_ERROR", "파일 저장 중 오류: " + e.getMessage()));
         } finally {
-            if (!registered && dest.exists() && !dest.delete()) {
+            if (tmp.exists() && !tmp.delete()) logger.warn("[GcLog] 임시 파일 삭제 실패: {}", tmp);
+            if (placed && !registered && dest.exists() && !dest.delete()) {
                 logger.warn("[GcLog] 등록되지 않은 업로드 파일 삭제 실패: {}", dest);
             }
         }
+    }
+
+    private ResponseEntity<Map<String, Object>> duplicateName(String safe, File dir, Principal principal) {
+        logger.warn("[GcLog] action=upload-rejected file={} reason=DUPLICATE_NAME by={}", safe, who(principal));
+        Map<String, Object> body = err("DUPLICATE_NAME", "같은 이름의 GC 로그가 이미 있습니다: " + safe);
+        body.put("suggestedName", UniqueNames.timestamped(safe, LocalDateTime.now(), UniqueNames.inDir(dir)));
+        return ResponseEntity.status(409).body(body);
     }
 
     // ── 분석 ────────────────────────────────────────────────────

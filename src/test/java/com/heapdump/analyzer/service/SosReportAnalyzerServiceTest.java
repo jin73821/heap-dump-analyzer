@@ -446,4 +446,36 @@ class SosReportAnalyzerServiceTest {
         assertEquals("NO_RESULT", res.get("errorCode"));
         Mockito.verifyNoInteractions(llm);
     }
+
+    @Test
+    @DisplayName("분류 편입 — 확인된 sosreport 만 옮겨 등록하고, 거부되면 원래 자리에 그대로 둔다. 파일 없이 남은 옛 기록은 이어받지 않는다")
+    void adoptFile() throws Exception {
+        Path src = Files.createDirectories(root.resolve("heap"));
+        SosReportAnalysisEntity old = new SosReportAnalysisEntity();
+        old.setFilename(NAME);
+        old.setStatus(SosReportAnalysisEntity.STATUS_SUCCESS);
+        old.setFileDeleted(true);
+        old.setHostname("old-host");
+        repo.save(old);
+        Path good = Files.write(src.resolve(NAME), archive(OOM_LOG));
+        SosReportAnalysisEntity e = service.adoptFile(good.toFile(), "tester", "web-01");
+        assertFalse(Files.exists(good), "원본이 남았다");
+        assertTrue(service.fileOf(NAME).isFile());
+        assertEquals(SosReportAnalysisEntity.STATUS_NOT_ANALYZED, e.getStatus());
+        assertEquals("web-01", e.getSourceServer());
+        assertNull(e.getHostname(), "옛 파일의 결과가 새 파일에 붙었다");
+        assertFalse(e.isFileDeleted());
+
+        Path dup = Files.write(src.resolve(NAME), archive(null));
+        assertThrows(IllegalStateException.class, () -> service.adoptFile(dup.toFile(), "tester", null));
+        assertTrue(Files.exists(dup));
+
+        Path bad = Files.writeString(src.resolve("notes.tar.xz"), "not an archive");
+        assertThrows(IllegalArgumentException.class, () -> service.adoptFile(bad.toFile(), "tester", null));
+        assertTrue(Files.exists(bad) && !rows.containsKey("notes.tar.xz"));
+
+        Path big = Files.write(src.resolve("big.tar.xz"), new byte[4 * 1024 * 1024 + 1]);
+        assertThrows(IllegalArgumentException.class, () -> service.adoptFile(big.toFile(), "tester", null));
+        assertTrue(Files.exists(big));
+    }
 }

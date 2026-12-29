@@ -141,7 +141,7 @@ class SosReportEndpointTest {
         mvc.perform(get("/api/sosreport/" + NAME + "/file").param("path", "b").principal(KIM))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("BUSY"));
 
-        Mockito.when(service.readFile(NAME, "c", 0)).thenThrow(new IllegalStateException("secret internal detail /opt/sosreports/x"));
+        Mockito.when(service.readFile(NAME, "c", 0)).thenThrow(new IllegalStateException("secret internal detail /opt/genspark/webapp_dump/data/sosreports/x"));
         mvc.perform(get("/api/sosreport/" + NAME + "/file").param("path", "c").principal(KIM))
                 .andExpect(status().isInternalServerError()).andExpect(jsonPath("$.code").value("INTERNAL"))
                 .andExpect(content().string(org.hamcrest.Matchers.not(containsString("secret internal detail"))));

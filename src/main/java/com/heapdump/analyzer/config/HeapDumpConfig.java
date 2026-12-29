@@ -14,8 +14,8 @@ import java.nio.file.*;
  * Heap Dump Analyzer 설정
  *
  * application.properties 또는 환경 변수로 재정의 가능:
- *   heapdump.directory=/opt/heapdumps
- *   mat.cli.path=/opt/mat/ParseHeapDump.sh
+ *   heapdump.directory=/opt/genspark/webapp_dump/data/heapdumps
+ *   mat.cli.path=/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh
  *   mat.keep.unreachable.objects=true
  */
 @Configuration
@@ -24,11 +24,11 @@ public class HeapDumpConfig {
     private static final Logger logger = LoggerFactory.getLogger(HeapDumpConfig.class);
 
     /** 힙 덤프 파일 저장 디렉토리 */
-    @Value("${heapdump.directory:/opt/heapdumps}")
+    @Value("${heapdump.directory:/opt/genspark/webapp_dump/data/heapdumps}")
     private String heapDumpDirectory;
 
     /** MAT CLI 스크립트 경로 */
-    @Value("${mat.cli.path:/opt/mat/ParseHeapDump.sh}")
+    @Value("${mat.cli.path:/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh}")
     private String matCliPath;
 
     /**
@@ -214,6 +214,7 @@ public class HeapDumpConfig {
     // ── Prompt Security (사내 PS 연동, 2026-12-21) — 함정 40: 5곳 동기화 ──
     @Value("${prompt-security.enabled:false}")
     private boolean promptSecurityEnabled;
+    /** properties 전용 — 3-hook 에 넣지 않는다(함정 150). */
     @Value("${prompt-security.mode:DETECT}")
     private String promptSecurityMode;
     @Value("${prompt-security.protect-url:http://apnortheast.prompt.security:8000/api/protect}")
@@ -387,7 +388,7 @@ public class HeapDumpConfig {
     private boolean concurrentLoginLimit;
 
     // ── 코어 덤프 설정 ──────────────────────────────────────────
-    @Value("${coredump.directory:/opt/coredumps}")
+    @Value("${coredump.directory:/opt/genspark/webapp_dump/data/coredumps}")
     private String coreDumpDirectory;
 
     @Value("${gdb.cli.path:gdb}")
@@ -406,7 +407,7 @@ public class HeapDumpConfig {
     public static final String DEFAULT_CORE_SOURCE_ROOTS = "/usr/src,/usr/include,/usr/local/src,/usr/local/include";
 
     // ── sosreport 설정 (2026-12-23) — @Value 전용: 런타임 변경 없음(threaddump.* 와 같은 정책, 5-place 미적용) ──
-    @Value("${sosreport.directory:/opt/sosreports}")
+    @Value("${sosreport.directory:/opt/genspark/webapp_dump/data/sosreports}")
     private String sosReportDirectory;
 
     /** 업로드 상한(압축본 바이트). 기본 2GB. */
@@ -439,7 +440,7 @@ public class HeapDumpConfig {
     @Value("${sosreport.xsos.enabled:true}")
     private boolean sosReportXsosEnabled;
 
-    @Value("${sosreport.xsos.path:/opt/xsos/xsos}")
+    @Value("${sosreport.xsos.path:/opt/genspark/webapp_dump/bin/xsos}")
     private String sosReportXsosPath;
     /** xsos 격리 실행 도구(bubblewrap). 없으면 xsos 를 돌리지 않는다 — xsos 가 sosreport 안의 파일을 실행하기 때문(함정 143). */
     @Value("${sosreport.xsos.bwrap-path:/usr/bin/bwrap}")
@@ -463,7 +464,7 @@ public class HeapDumpConfig {
     private int sosReportSearchTimeoutSeconds;
 
     // ── 스레드 덤프 설정 (2026-11-26) — @Value 전용: 런타임 변경 없음(gclog.* 와 같은 정책, 5-place 미적용) ──
-    @Value("${threaddump.directory:/opt/threaddumps}")
+    @Value("${threaddump.directory:/opt/genspark/webapp_dump/data/threaddumps}")
     private String threadDumpDirectory;
 
     /** 업로드·분석 상한(바이트, gz 는 해제 후 기준). 기본 1GB. */
@@ -490,7 +491,7 @@ public class HeapDumpConfig {
     private int threadDumpMatchToleranceMin;
 
     // ── GC 로그 설정 (2026-09-14) — @Value 전용: 런타임 변경 없음(coredump.directory 와 같은 정책, 5-place 미적용) ──
-    @Value("${gclog.directory:/opt/gclogs}")
+    @Value("${gclog.directory:/opt/genspark/webapp_dump/data/gclogs}")
     private String gcLogDirectory;
 
     /** 분석 상한(바이트, gz 는 해제 후 기준). 기본 2GB. */
@@ -909,6 +910,7 @@ public class HeapDumpConfig {
     // ── GC 로그 getters ───────────────────────────────────────────
     public String  getGcLogDirectory()             { return gcLogDirectory; }
     public String  getGcLogDumpFilesDirectory()    { return gcLogDirectory + File.separator + "dumpfiles"; }
+    public String  getGcLogTmpDirectory()          { return gcLogDirectory + File.separator + "tmp"; }
     public long    getGcLogMaxFileBytes()          { return gcLogMaxFileBytes; }
     public int     getGcLogMaxLineChars()          { return gcLogMaxLineChars; }
     public int     getGcLogAnalysisTimeoutMinutes(){ return gcLogAnalysisTimeoutMinutes; }

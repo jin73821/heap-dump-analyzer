@@ -119,6 +119,17 @@ class AiInsightKeyGuardTest {
         return r;
     }
 
+    @Test
+    @DisplayName("수동 저장 — 중첩된 값까지 합쳐 상한을 넘으면 400, 저장하지 않는다(S8-002)")
+    void manualSaveRejectsTooLong() throws Exception {
+        String half = "a".repeat(LlmGuardService.MAX_INPUT_CHARS / 2 + 1);
+        postJson("/api/llm/insight/save", saveBody("app.hprof",
+                "{\"severity\":\"low\",\"summary\":\"" + half + "\",\"recommendations\":[\"" + half + "\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INPUT_TOO_LONG"));
+        Mockito.verify(aiInsight, Mockito.never()).saveAiInsight(anyString(), anyMap());
+    }
+
     // ── 수동 저장 ──────────────────────────────────────────────
 
     @Test

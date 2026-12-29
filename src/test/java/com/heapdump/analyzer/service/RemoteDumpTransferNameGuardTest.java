@@ -49,6 +49,7 @@ class RemoteDumpTransferNameGuardTest {
     private File dir;
     private DumpTransferLogRepository transferRepo;
     private GcLogAnalysisRepository gcRepo;
+    private AnalysisHistoryRepository historyRepo;
     private RemoteDumpService svc;
 
     @BeforeEach
@@ -56,8 +57,8 @@ class RemoteDumpTransferNameGuardTest {
         dir = tmp.toFile();
         transferRepo = Mockito.mock(DumpTransferLogRepository.class);
         gcRepo = Mockito.mock(GcLogAnalysisRepository.class);
-        svc = new RemoteDumpService(Mockito.mock(TargetServerRepository.class), transferRepo,
-                Mockito.mock(AnalysisHistoryRepository.class), Mockito.mock(HeapDumpConfig.class));
+        historyRepo = Mockito.mock(AnalysisHistoryRepository.class);
+        svc = new RemoteDumpService(Mockito.mock(TargetServerRepository.class), transferRepo, historyRepo, Mockito.mock(HeapDumpConfig.class));
         ReflectionTestUtils.setField(svc, "gcLogAnalysisRepository", gcRepo);
     }
 
@@ -72,7 +73,7 @@ class RemoteDumpTransferNameGuardTest {
     void gcLogRecordNameIsTaken() {
         Mockito.when(gcRepo.existsByFilename("gc.log")).thenReturn(true);
         String name = svc.reserveLocalName(dir, "gc.log", svc.nameTaken("gclog", dir), T);
-        assertEquals("gc_202609141530.log", name, "옛 기록 이름을 쓰면 registerTransferred 가 옛 결과를 이어 쓴다");
+        assertEquals("gc_20260914153045.log", name, "옛 기록 이름을 쓰면 registerTransferred 가 옛 결과를 이어 쓴다");
 
         Mockito.when(gcRepo.existsByFilename("gc.log.1")).thenReturn(false);
         assertEquals("gc.log.1", svc.reserveLocalName(dir, "gc.log.1", svc.nameTaken("gclog", dir), T), "기록이 없는 이름은 그대로");
@@ -82,11 +83,24 @@ class RemoteDumpTransferNameGuardTest {
     @DisplayName("heap: X.hprof ↔ X.hprof.gz 짝이 있으면 회피명 — 둘이 함께 있으면 기동 시 .gz 가 지워진다 / core 는 파일 존재만")
     void heapGzSiblingIsTaken() throws Exception {
         touch("app.hprof.gz", "old");
-        assertEquals("app_202609141530.hprof", svc.reserveLocalName(dir, "app.hprof", svc.nameTaken("heap", dir), T));
+        assertEquals("app_20260914153045.hprof", svc.reserveLocalName(dir, "app.hprof", svc.nameTaken("heap", dir), T));
         touch("web.hprof", "old");
-        assertEquals("web.hprof_202609141530.gz", svc.reserveLocalName(dir, "web.hprof.gz", svc.nameTaken("heap", dir), T));
+        assertEquals("web_20260914153045.hprof.gz", svc.reserveLocalName(dir, "web.hprof.gz", svc.nameTaken("heap", dir), T));
         assertFalse(svc.nameTaken("core", dir).test("app.hprof"), "코어 저장소는 .gz 짝 규칙과 무관");
         assertFalse(svc.nameTaken("gclog", dir).test("gc.log"), "기록 없음");
+    }
+
+    @Test
+    @DisplayName("heap: 파일을 지워도 분석 결과가 남은 이름은 회피명 — 옛 결과가 새 파일에 붙지 않게. 업로드만 된 기록은 그대로")
+    void heapPreservedAnalysisIsTaken() {
+        for (String[] c : new String[][]{{"old.hprof", "SUCCESS"}, {"new.hprof", "NOT_ANALYZED"}}) {
+            com.heapdump.analyzer.model.entity.AnalysisHistoryEntity e = new com.heapdump.analyzer.model.entity.AnalysisHistoryEntity();
+            e.setStatus(c[1]);
+            Mockito.when(historyRepo.findByFilename(c[0])).thenReturn(java.util.Optional.of(e));
+        }
+        assertEquals("old_20260914153045.hprof", svc.reserveLocalName(dir, "old.hprof", svc.nameTaken("heap", dir), T));
+        assertEquals("old_20260914153045.hprof.gz", svc.reserveLocalName(dir, "old.hprof.gz", svc.nameTaken("heap", dir), T));
+        assertEquals("new.hprof", svc.reserveLocalName(dir, "new.hprof", svc.nameTaken("heap", dir), T));
     }
 
     // ── ② 동시 전송 ─────────────────────────────────────────────

@@ -1,5 +1,7 @@
 package com.heapdump.analyzer.controller;
 
+import java.time.LocalDateTime;
+import com.heapdump.analyzer.util.UniqueNames;
 import com.heapdump.analyzer.model.entity.SosReportAnalysisEntity;
 import com.heapdump.analyzer.parser.sosreport.SosException;
 import com.heapdump.analyzer.service.LlmRateLimitService;
@@ -120,7 +122,11 @@ public class SosReportApiController {
             return ResponseEntity.ok(ok);
         } catch (SosReportAnalyzerService.UploadRejectedException ex) {
             logger.warn("[SosReport] action=upload-rejected file={} reason={} size={} by={}", AuthUtil.logSafe(name), ex.code(), file.getSize(), who);
-            return ResponseEntity.status(ex.httpStatus()).body(err(ex.code(), ex.getMessage()));
+            Map<String, Object> body = err(ex.code(), ex.getMessage());
+            if ("DUPLICATE_NAME".equals(ex.code())) {
+                body.put("suggestedName", UniqueNames.timestamped(service.validateFilename(name), LocalDateTime.now(), UniqueNames.inDir(service.dumpFilesDir())));
+            }
+            return ResponseEntity.status(ex.httpStatus()).body(body);
         } catch (IOException ex) {
             logger.error("[SosReport] action=upload-failed file={} reason=IO_ERROR by={} — {}", AuthUtil.logSafe(name), who, ex.getMessage(), ex);
             return ResponseEntity.internalServerError().body(err("IO_ERROR", "파일 저장 중 오류: " + ex.getMessage()));

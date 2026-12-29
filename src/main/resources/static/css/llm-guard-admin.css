@@ -146,10 +146,8 @@
 /* ── Prompt Security 탭 (2026-12-21) ─────────────────────────── */
 .lg-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .lg-stat-sub { margin-top: 2px; font-size: 11px; color: #6B7280; }
-.ps-block { align-items: flex-start; gap: 24px; }
-.ps-radios { flex: 0 1 520px; }
-.ps-radios label { align-items: flex-start; line-height: 1.5; }
-.ps-radios input { margin-top: 3px; }
+/* 동작 모드 — 표시만 한다(properties 전용, 2026-12-29) */
+.ps-mode { flex: none; font-size: 14px; color: #111827; }
 .ps-form { margin-top: 14px; max-width: 760px; }
 .ps-form .lg-form-row input[type=password],
 .ps-form .lg-form-row input[type=number] { width: 100%; box-sizing: border-box; padding: 7px 10px;
@@ -164,9 +162,9 @@
 /* 사용 OFF — 하위 항목 잠금. 입력 자체는 JS 가 disabled 로 막고 여기서는 흐리게만 한다 */
 .lg-switch .tog:disabled + .tog-track { opacity: .5; cursor: not-allowed; }
 .ps-locked .setting-label, .ps-locked .setting-desc, .ps-locked .lg-label, .ps-locked .lg-form-row > label,
-.ps-locked .ps-nums > div > label, .ps-locked .lg-checks label, .ps-locked .ps-radios label,
+.ps-locked .ps-nums > div > label, .ps-locked .lg-checks label,
 .ps-locked .lg-form-row .lg-muted { color: #9CA3AF; }
-.ps-locked .lg-checks label, .ps-locked .ps-radios label { cursor: not-allowed; }
+.ps-locked .lg-checks label { cursor: not-allowed; }
 .ps-locked .lg-form-row input:disabled { background: #F3F4F6; color: #9CA3AF; cursor: not-allowed; }
 #psSave:disabled { opacity: .5; cursor: not-allowed; }
 .lg-modal.ps-notice { width: 440px; }
@@ -182,6 +180,5 @@
 }
 @media (max-width: 768px) {
     .lg-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .ps-block { flex-direction: column; gap: 8px; }
     .ps-nums { grid-template-columns: 1fr; }
 }

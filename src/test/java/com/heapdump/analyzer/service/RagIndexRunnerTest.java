@@ -19,8 +19,8 @@ class RagIndexRunnerTest {
     @Test
     @DisplayName("명령은 인자 배열로 조립된다 (셸 문자열이 아니다)")
     void buildsArgArray() {
-        List<String> cmd = RagIndexRunner.buildCommand("/opt/chroma/app/run-index.sh", "csv,user_docs", false);
-        assertArrayEquals(new String[]{"bash", "/opt/chroma/app/run-index.sh", "--sources", "csv,user_docs"},
+        List<String> cmd = RagIndexRunner.buildCommand("/opt/genspark/webapp_dump/bin/chroma/app/run-index.sh", "csv,user_docs", false);
+        assertArrayEquals(new String[]{"bash", "/opt/genspark/webapp_dump/bin/chroma/app/run-index.sh", "--sources", "csv,user_docs"},
                 cmd.toArray(new String[0]));
     }
 

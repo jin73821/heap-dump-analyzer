@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.StoreFiles;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.ThreadDumpResult;
 import com.heapdump.analyzer.model.entity.ThreadDumpAnalysisEntity;
@@ -221,7 +222,7 @@ public class ThreadDumpAnalyzerService {
             File dir = dumpFilesDir();
             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
             try {
-                Files.move(tmp.toPath(), target.toPath());      // 덮어쓰지 않는다 — 동시에 같은 이름이 올라오면 뒤쪽이 진다
+                StoreFiles.moveNoReplace(tmp.toPath(), target.toPath());      // 동시에 같은 이름이 올라오면 뒤쪽이 진다
             } catch (FileAlreadyExistsException e) {
                 throw new UploadRejectedException("DUPLICATE_NAME", 409, "같은 이름의 스레드 덤프가 이미 있습니다: " + safe);
             }
@@ -281,7 +282,7 @@ public class ThreadDumpAnalyzerService {
             for (int n = 1; n <= (newName ? EXPORT_NAME_MAX_SUFFIX : 1); n++) {
                 String name = validateFilename(exportName(src.baseName(), n));
                 try {
-                    Files.move(tmp.toPath(), fileOf(name).toPath());   // REPLACE 없음 — 있으면 FileAlreadyExistsException
+                    StoreFiles.moveNoReplace(tmp.toPath(), fileOf(name).toPath());   // 있으면 FileAlreadyExistsException
                     chosen = name;
                     break;
                 } catch (FileAlreadyExistsException ex) {
@@ -350,7 +351,11 @@ public class ThreadDumpAnalyzerService {
         }
         File dir = dumpFilesDir();
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
-        Files.move(source.toPath(), target.toPath());
+        try {
+            StoreFiles.moveNoReplace(source.toPath(), target.toPath());
+        } catch (FileAlreadyExistsException ex) {   // 확인과 이동 사이에 같은 이름이 들어왔다
+            throw new IllegalStateException("스레드 덤프 저장소에 같은 이름의 파일이 이미 있습니다: " + safe, ex);
+        }
 
         Optional<ThreadDumpAnalysisEntity> previous = repository.findByFilename(safe);
         ThreadDumpAnalysisEntity e = previous.orElseGet(ThreadDumpAnalysisEntity::new);
@@ -381,7 +386,11 @@ public class ThreadDumpAnalyzerService {
         File target = new File(targetDir, safe);
         if (target.exists()) throw new IllegalStateException("대상 저장소에 같은 이름의 파일이 이미 있습니다: " + safe);
         if (!targetDir.isDirectory() && !targetDir.mkdirs()) throw new IOException("대상 디렉토리를 만들 수 없습니다: " + targetDir);
-        Files.move(source.toPath(), target.toPath());
+        try {
+            StoreFiles.moveNoReplace(source.toPath(), target.toPath());
+        } catch (FileAlreadyExistsException ex) {
+            throw new IllegalStateException("대상 저장소에 같은 이름의 파일이 이미 있습니다: " + safe, ex);
+        }
         forgetMovedFile(safe, who);
         logger.info("[ThreadDump] action=release file={} to={} by={}", safe, targetDir, who);
     }

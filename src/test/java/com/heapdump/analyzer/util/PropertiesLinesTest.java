@@ -32,7 +32,7 @@ class PropertiesLinesTest {
     private static final List<String> FILE = List.of(
             "# 주석은 그대로",
             "llm.api.url=http://old",
-            "mat.cli.path=/opt/mat/ParseHeapDump.sh",
+            "mat.cli.path=/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh",
             "rag.elasticsearch.index=old-index",
             "");
 
@@ -46,7 +46,7 @@ class PropertiesLinesTest {
 
         assertEquals(FILE.size(), out.size(), "줄 수가 늘면 안 된다");
         Properties p = load(out);
-        assertEquals("/opt/mat/ParseHeapDump.sh", p.getProperty("mat.cli.path"));
+        assertEquals("/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh", p.getProperty("mat.cli.path"));
         assertEquals(evil, p.getProperty("llm.api.url"));
         assertFalse(p.containsKey("other"));
     }
@@ -57,7 +57,7 @@ class PropertiesLinesTest {
         Map<String, String> u = Map.of("llm.api.url", "C:\\path\\");
         Properties p = load(PropertiesLines.replaceValues(FILE, u));
         assertEquals("C:\\path\\", p.getProperty("llm.api.url"));
-        assertEquals("/opt/mat/ParseHeapDump.sh", p.getProperty("mat.cli.path"));
+        assertEquals("/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh", p.getProperty("mat.cli.path"));
     }
 
     @Test
@@ -75,7 +75,7 @@ class PropertiesLinesTest {
         List<String> out = PropertiesLines.replaceValues(FILE, u);
         assertEquals("# 주석은 그대로", out.get(0));
         assertEquals("llm.api.url=https://api.example.com/v1?x=1&y=2", out.get(1));
-        assertEquals("mat.cli.path=/opt/mat/ParseHeapDump.sh", out.get(2));
+        assertEquals("mat.cli.path=/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh", out.get(2));
         assertEquals("rag.elasticsearch.index=", out.get(3));
     }
 

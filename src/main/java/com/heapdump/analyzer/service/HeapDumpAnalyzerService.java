@@ -2591,7 +2591,25 @@ public class HeapDumpAnalyzerService {
     // ── 파일 관리 ────────────────────────────────────────────────
 
     public String uploadFile(MultipartFile file) throws IOException {
-        return fileMgmt.uploadFile(file, allowAllExtensions);
+        return uploadFile(file, null);
+    }
+
+    /**
+     * @param purgeAnalysis 같은 이름으로 남은 옛 분석 결과를 지우는 동작 — 사용자가 고른 경우만 넘긴다(null 이면 거부).
+     *                      트랜잭션이 걸리도록 호출자가 이 빈의 {@link #deleteHistoryRecordOnly} 를 넘긴다
+     */
+    public String uploadFile(MultipartFile file, java.util.function.Consumer<String> purgeAnalysis) throws IOException {
+        return fileMgmt.uploadFile(file, allowAllExtensions, this::hasPreservedAnalysis, purgeAnalysis);
+    }
+
+    /**
+     * 이 이름으로 분석한 결과가 남아 있는가. 힙 덤프는 파일을 지워도 결과를 보존하므로, 파일이 없는데 참이면
+     * 같은 이름의 새 파일에 옛 결과가 붙는다. 업로드만 하고 분석하지 않은 기록은 붙을 결과가 없어 세지 않는다.
+     */
+    public boolean hasPreservedAnalysis(String filename) {
+        String name = com.heapdump.analyzer.util.FileTypeRules.listingName(new File(filename).getName());
+        return isInProgress(name) || resultDetailRepository.existsByFilename(name)
+                || analysisHistoryRepository.findByFilename(name).filter(AnalysisHistoryEntity::hasAnalysis).isPresent();
     }
 
     // ── 업로드 중복 검사 ─────────────────────────────────────────

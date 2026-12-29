@@ -7,6 +7,7 @@ import com.heapdump.analyzer.model.HeapDumpFile;
 import com.heapdump.analyzer.service.AccountLockPolicyConfigService;
 import com.heapdump.analyzer.service.HeapDumpAnalyzerService;
 import com.heapdump.analyzer.service.LlmConfigService;
+import com.heapdump.analyzer.service.LlmModelCatalog;
 import com.heapdump.analyzer.service.LlmRateLimitService;
 import com.heapdump.analyzer.service.PasswordPolicyConfigService;
 import com.heapdump.analyzer.service.TwoFactorConfigService;
@@ -32,7 +33,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -960,15 +960,7 @@ public class HeapSystemApiController {
         llm.put("maxInputTokens", llmConfig.getLlmMaxInputTokens());
         llm.put("maxOutputTokens", llmConfig.getLlmMaxOutputTokens());
         llm.put("availableProviders", Arrays.asList("claude", "gpt", "genspark", "custom"));
-        Map<String, List<String>> providerModels = new LinkedHashMap<>();
-        providerModels.put("claude", Arrays.asList(
-                "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5",
-                "claude-sonnet-5", "claude-sonnet-4-6", "claude-sonnet-4-5",
-                "claude-haiku-4-5"));
-        providerModels.put("gpt", Arrays.asList("gpt-4o", "gpt-4o-mini", "gpt-4-turbo"));
-        providerModels.put("genspark", LlmConfigService.GENSPARK_MODELS);
-        providerModels.put("custom", Collections.emptyList());
-        llm.put("providerModels", providerModels);
+        llm.put("providerModels", LlmModelCatalog.byProvider());
         llm.put("chatSystemPrompt", llmConfig.getLlmChatSystemPrompt());
         llm.put("chatRestoreIncludeHistory", llmConfig.isLlmChatRestoreIncludeHistory());
         llm.put("sslVerify", llmConfig.isLlmSslVerify());

@@ -105,11 +105,13 @@
             document.getElementById('lgOutputInstr').checked = !!d.outputInstructionEnabled;
             document.getElementById('lgSettingsState').textContent = '이력 보관 ' + d.retentionDays + '일';
             document.getElementById('lgReplacedNote').hidden = !d.replacedByPromptSecurity;
+            SettingsDirty.mark('guard');
         }).catch(function (e) { failed('설정 조회', e); toast('탐지 설정을 불러오지 못했습니다: ' + errMsg(e), 'error'); });
     }
 
     function saveSettings(btn) {
         btn.disabled = true;
+        var sent = SettingsDirty.snapshot('guard');
         Common.fetchJSON(API + '/settings', {
             method: 'POST',
             body: JSON.stringify({
@@ -119,6 +121,7 @@
             })
         }).then(function (d) {
             if (d.success !== true) throw new Error(d.error || '저장 실패');
+            SettingsDirty.mark('guard', sent);
             toast(d.persisted ? '탐지 설정을 저장했습니다.' : (d.warning || '적용됐지만 저장에 실패했습니다.'),
                 d.persisted ? 'success' : 'error');
         }).catch(function (e) {
@@ -509,6 +512,10 @@
 
     // ── 연결 ─────────────────────────────────────────────────
     function bind() {
+        // 저장하지 않은 변경 추적 — 불러온 뒤에야 기준이 생긴다(탭을 열지 않으면 변경 없음)
+        SettingsDirty.watch({ id: 'guard', label: '민감정보 탐지 설정', button: '설정 저장', read: function () {
+            return [$('lgInputCheck').checked, $('lgOutputMask').checked, $('lgOutputInstr').checked];
+        } });
         bindTabs();
         $('lgSaveSettings').addEventListener('click', function () { saveSettings(this); });
         $('lgAddRule').addEventListener('click', function () { openModal(null, this); });

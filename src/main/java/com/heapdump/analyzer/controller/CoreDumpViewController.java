@@ -7,9 +7,11 @@ import com.heapdump.analyzer.model.entity.CoreDumpAnalysisEntity;
 import com.heapdump.analyzer.service.CoreDumpAnalyzerService;
 import com.heapdump.analyzer.service.CoreDumpPdfReportService;
 import com.heapdump.analyzer.service.CoreFileListBuilder;
+import com.heapdump.analyzer.service.UserService;
 import com.heapdump.analyzer.util.HttpHeaderValues;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
+import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
 
@@ -35,12 +38,20 @@ public class CoreDumpViewController {
         this.pdfReportService = pdfReportService;
     }
 
+    /** 소개 모달 표시 여부를 읽는 데만 쓴다. 생성자에 넣지 않은 것은 이 컨트롤러를 직접 만드는 시험들 때문이다. */
+    private UserService userService;
+
+    @Autowired(required = false)
+    void setUserService(UserService userService) {
+        this.userService = userService;
+    }
+
     /**
      * 코어 파일 목록 — 서버 파일과 분석 이력을 한 표로 합친 행(2026-11-26 개편).
      * 실행 파일 크기는 dumpfiles/ 에서 직접 잰다(연결된 실행 파일은 목록에서 빠져 크기를 따로 알 수 없다).
      */
     @GetMapping
-    public String indexPage(Model model) {
+    public String indexPage(Model model, Principal principal) {
         List<CoreDumpAnalysisEntity> history = analyzerService.getHistory();
         java.io.File dir = analyzerService.dumpFilesDir();
         List<CoreFileRow> rows = CoreFileListBuilder.build(analyzerService.listExistingDumpFiles(), history,
@@ -50,6 +61,8 @@ public class CoreDumpViewController {
                 });
         model.addAttribute("coreFiles", rows);
         model.addAttribute("coreRepeatGroups", CoreFileListBuilder.repeatGroups(rows));
+        model.addAttribute("pageIntroShow", userService != null && principal != null
+                && userService.shouldShowIntro(principal.getName(), UserService.IntroPage.CORE));
         return "core-dump/index";
     }
 

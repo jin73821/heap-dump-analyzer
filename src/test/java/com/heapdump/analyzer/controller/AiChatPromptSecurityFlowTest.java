@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import org.springframework.test.util.ReflectionTestUtils;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.entity.AiChatMessage;
 import com.heapdump.analyzer.model.entity.AiChatSession;
@@ -83,7 +84,7 @@ class AiChatPromptSecurityFlowTest {
         ps = new PromptSecurityService(new HeapDumpConfig(), Mockito.mock(LlmGuardLogService.class));
         PromptSecurityService.Settings s = new PromptSecurityService.Settings();
         s.enabled = true;
-        s.mode = PsMode.PROTECT;
+        ReflectionTestUtils.setField(ps, "mode", PsMode.PROTECT);   // properties 전용이라 설정 묶음에 없다
         s.protectUrl = fake.protectUrl();
         s.fileUrl = fake.fileUrl();
         s.appId = "test-app-id-0001";

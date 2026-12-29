@@ -7,8 +7,9 @@
     <meta name="_csrf_header" th:content="${_csrf.headerName}">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="stylesheet" href="/css/common.css?v=2026-09-20">
+    <link rel="stylesheet" href="/css/save-bar.css?v=2026-12-25">
     <!-- 민감정보 탐지 관리 탭 전용 — 관리자에게만 내려간다(일반 사용자 HTML 에는 마크업·스크립트·스타일 모두 없다) -->
-    <link th:if="${isAdmin}" rel="stylesheet" href="/css/llm-guard-admin.css?v=2026-12-22">
+    <link th:if="${isAdmin}" rel="stylesheet" href="/css/llm-guard-admin.css?v=2026-12-29">
     <title>AI / LLM Settings — Heap Dump Analyzer</title>
     <style>
         body { overflow-x: hidden; }  /* LLM Settings 페이지 전용 */
@@ -16,6 +17,7 @@
         /* ── Layout ──────────────────────────────────────── */
         /* max-width 는 배너 여백(240+20)을 포함한다 — 콘텐츠 폭 1060px.
            General(1280)·Accounts(1400) 사이 값. 탐지 이력 표(최소 720px)가 가로 스크롤 없이 들어간다(2026-11-26, 종전 1080). */
+        :root { --save-bar-max: 1320px; }  /* 하단 저장 바 안쪽 폭 = .container max-width */
         .container { max-width: 1320px; margin: 0 auto; padding: 68px 20px 40px;
                      padding-left: calc(var(--banner-w, 220px) + 20px);
                      transition: padding-left .25s cubic-bezier(.4,0,.2,1); }
@@ -209,7 +211,7 @@
                     기본 URL: <code style="background:#DBEAFE;padding:1px 4px;border-radius:3px">https://www.genspark.ai/api/llm_proxy/v1</code><br>
                     엔드포인트: <code style="background:#DBEAFE;padding:1px 4px;border-radius:3px">/chat/completions</code> 자동 추가됨.<br>
                     API 키: Genspark API Key (gsk-... 형식).<br>
-                    GPT-5 (추론 모델): 최대 출력 토큰을 8,000 이상으로 설정하세요.
+                    목록에 없는 모델(Gemini·Kimi·MiniMax 등)은 Model 에서 <strong>직접 입력</strong>을 고르고 모델 ID 를 넣으세요.
                 </div>
                 <div id="customHint" style="display:none;padding:7px 10px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:6px;font-size:11px;color:#166534;line-height:1.5">
                     <strong>Custom (OpenAI 호환)</strong> — 사내 폐쇄망 LLM 게이트웨이 등 OpenAI Chat Completions 호환 엔드포인트.<br>
@@ -224,10 +226,10 @@
         <!-- Model -->
         <div class="s-row">
             <span class="s-key">Model</span>
-            <div style="display:flex;gap:6px;align-items:center">
-                <select id="llmModelSelect" style="padding:5px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;min-width:200px">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <select id="llmModelSelect" onchange="onModelChange()" aria-label="Model" style="padding:5px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;min-width:200px">
                 </select>
-                <input type="text" id="llmModelInput" placeholder="Model ID" style="display:none;padding:5px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;min-width:200px">
+                <input type="text" id="llmModelInput" aria-label="Model ID" placeholder="Model ID" style="display:none;padding:5px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;min-width:200px">
             </div>
         </div>
         <!-- SSL Verify -->
@@ -249,7 +251,7 @@
         <div class="s-row" style="border-bottom:none;flex-wrap:wrap">
             <span class="s-key">API Key</span>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;flex:1 1 240px;min-width:0;max-width:100%">
-                <input type="password" id="llmApiKeyInput" placeholder="API Key"
+                <input type="password" id="llmApiKeyInput" placeholder="API Key" autocomplete="new-password"
                        style="flex:1 1 220px;min-width:0;max-width:380px;padding:6px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;font-family:'JetBrains Mono','SF Mono',monospace;box-sizing:border-box">
                 <button onclick="saveLlmApiKey()" class="btn-primary">Save Key</button>
                 <span id="llmKeyStatus" style="font-size:11px;color:#9CA3AF;word-break:break-all"></span>
@@ -410,14 +412,23 @@
         </div>
     </div>
 
-    <!-- Save & Test -->
-    <div class="card">
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <button onclick="saveLlmConfig()" class="btn-primary btn-act">Save Config</button>
-            <button onclick="testLlmConnection(this)" class="btn-secondary btn-act">Test Connection</button>
+    <!-- Save & Test — 화면 하단 고정(관리자 전용). 이 패널 안에 있어야 다른 탭에서 함께 숨는다 -->
+    <th:block th:if="${isAdmin}">
+    <div class="save-bar-space" aria-hidden="true"></div>
+    <div class="save-bar"><div class="save-bar-in">
+        <div class="save-bar-result" hidden>
+            <div id="llmTestResult" role="status" style="font-size:13.5px;line-height:1.5"></div>
+            <button type="button" class="save-bar-x" aria-label="시험 결과 닫기">&times;</button>
         </div>
-        <div id="llmTestResult" style="margin-top:10px;font-size:13.5px;line-height:1.5;display:none"></div>
-    </div>
+        <div class="save-bar-row">
+            <span class="save-bar-state" role="status"></span>
+            <div class="save-bar-btns">
+                <button onclick="testLlmConnection(this)" class="btn-secondary btn-act">Test Connection</button>
+                <button onclick="saveLlmConfig()" class="btn-primary btn-act">Save Config</button>
+            </div>
+        </div>
+    </div></div>
+    </th:block>
 
     </div><!-- /panel-config -->
 
@@ -503,17 +514,14 @@
                 </div>
                 <label class="lg-switch"><input type="checkbox" class="tog" id="psEnabled" disabled><span class="tog-track"></span></label>
             </div>
-            <div id="psFields">
-            <div class="setting-row ps-block">
+            <div class="setting-row">
                 <div>
                     <div class="setting-label">동작 모드</div>
-                    <div class="setting-desc">운영 초기에는 Detect 로 검사 결과만 쌓고, 정책을 확인한 뒤 Protect 로 바꿉니다.</div>
+                    <div class="setting-desc" id="psModeDesc"></div>
                 </div>
-                <div class="lg-radios ps-radios">
-                    <label><input type="radio" name="psMode" value="PROTECT"> <span><b>Protect</b> — 차단·가림을 적용합니다. 채팅 응답은 끝까지 모아 검사한 뒤 한 번에 보여 줍니다.</span></label>
-                    <label><input type="radio" name="psMode" value="DETECT"> <span><b>Detect</b> — 검사하고 기록만 합니다. 응답 지연이 없습니다.</span></label>
-                </div>
+                <b class="ps-mode" id="psModeText">-</b>
             </div>
+            <div id="psFields">
             <div class="ps-form">
                 <div class="lg-form-row">
                     <label for="psProtectUrl">검사 API URL</label>
@@ -680,6 +688,7 @@
 </div>
 
 <!-- ── JavaScript ─────────────────────────────────────────── -->
+<script src="/js/settings-dirty.js?v=2026-12-25"></script>
 <script>
 // ── Toast ──────────────────────────────────────────────
 var toast = Common.toast;
@@ -699,48 +708,90 @@ function selectOption(id, val) {
     }
 }
 
+// ── 저장하지 않은 변경 추적 (settings-dirty.js) ────────
+// 저장 버튼마다 한 단위다. 누르는 즉시 저장되는 토글(AI 사용·대화 복원·파일 첨부)은 넣지 않는다.
+function llmFieldValue(id) { return document.getElementById(id).value.trim(); }
+/** 저장될 모델 — '직접 입력' 이면 입력칸, 아니면 목록에서 고른 값 */
+function selectedLlmModel() {
+    var direct = document.getElementById('llmModelInput');
+    return direct.style.display === 'none' ? document.getElementById('llmModelSelect').value : direct.value.trim();
+}
+SettingsDirty.watch({ id: 'config', label: 'Provider·Model·Token 설정', button: 'Save Config', read: function() {
+    return ['llmProviderSelect', 'llmApiUrlInput', 'llmMaxInputTokens', 'llmMaxOutputTokens'].map(llmFieldValue)
+        .concat(selectedLlmModel(), document.getElementById('llmSslVerify').checked);
+} });
+SettingsDirty.watch({ id: 'key', label: 'API Key', button: 'Save Key', read: function() { return llmFieldValue('llmApiKeyInput'); } });
+SettingsDirty.watch({ id: 'rate', label: 'Rate Limit', button: 'Save Rate Limit', read: function() {
+    return ['rlPerSecond', 'rlPerMinute', 'rlPerDay', 'rlConcurrent'].map(llmFieldValue)
+        .concat(document.getElementById('togRateLimit').checked);
+} });
+SettingsDirty.watch({ id: 'prompt', label: 'Chat System Prompt', button: 'Save Prompt', read: function() { return llmFieldValue('llmChatPromptInput'); } });
+var LLM_UNITS = ['config', 'key', 'rate', 'prompt'];
+
 // ── Provider / Model data ─────────────────────────────
+// 서버의 LlmModelCatalog 와 순서까지 같아야 한다(LlmModelCatalogTest). old:true = '이전 버전' 묶음
 var _providerModels = {
     'claude': [
-        {value:'claude-opus-4-8',   label:'Claude Opus 4.8'},
-        {value:'claude-opus-4-7',   label:'Claude Opus 4.7'},
-        {value:'claude-opus-4-6',   label:'Claude Opus 4.6'},
-        {value:'claude-opus-4-5',   label:'Claude Opus 4.5'},
-        {value:'claude-sonnet-5',   label:'Claude Sonnet 5'},
-        {value:'claude-sonnet-4-6', label:'Claude Sonnet 4.6'},
-        {value:'claude-sonnet-4-5', label:'Claude Sonnet 4.5'},
-        {value:'claude-haiku-4-5',  label:'Claude Haiku 4.5'}
+        {value:'claude-opus-5-6', label:'Claude Opus 5.6'},
+        {value:'claude-sonnet-5-6', label:'Claude Sonnet 5.6'},
+        {value:'claude-haiku-5-5', label:'Claude Haiku 5.5'},
+        {value:'claude-fable-5-2', label:'Claude Fable 5.2'},
+        {value:'claude-opus-5-5', label:'Claude Opus 5.5', old:true},
+        {value:'claude-opus-5', label:'Claude Opus 5', old:true},
+        {value:'claude-opus-4-8', label:'Claude Opus 4.8', old:true},
+        {value:'claude-opus-4-7', label:'Claude Opus 4.7', old:true},
+        {value:'claude-opus-4-6', label:'Claude Opus 4.6', old:true},
+        {value:'claude-sonnet-5-5', label:'Claude Sonnet 5.5', old:true},
+        {value:'claude-sonnet-5', label:'Claude Sonnet 5', old:true},
+        {value:'claude-sonnet-4-6', label:'Claude Sonnet 4.6', old:true},
+        {value:'claude-haiku-4-5', label:'Claude Haiku 4.5', old:true},
+        {value:'claude-fable-5-1', label:'Claude Fable 5.1', old:true},
+        {value:'claude-fable-5', label:'Claude Fable 5', old:true}
     ],
     'gpt': [
-        {value:'gpt-4o', label:'GPT-4o'},
-        {value:'gpt-4o-mini', label:'GPT-4o Mini'},
-        {value:'gpt-4-turbo', label:'GPT-4 Turbo'}
+        {value:'gpt-6.3-astra', label:'GPT-6.3 Astra'},
+        {value:'gpt-6.2-sol', label:'GPT-6.2 Sol'},
+        {value:'gpt-6.1-terra', label:'GPT-6.1 Terra'},
+        {value:'gpt-6-luna', label:'GPT-6 Luna'},
+        {value:'gpt-6.2-astra', label:'GPT-6.2 Astra', old:true},
+        {value:'gpt-6-astra', label:'GPT-6 Astra', old:true},
+        {value:'gpt-6.1-sol', label:'GPT-6.1 Sol', old:true},
+        {value:'gpt-6-sol', label:'GPT-6 Sol', old:true},
+        {value:'gpt-5.6-sol', label:'GPT-5.6 Sol', old:true},
+        {value:'gpt-5.6-terra', label:'GPT-5.6 Terra', old:true},
+        {value:'gpt-5.6-luna', label:'GPT-5.6 Luna', old:true},
+        {value:'gpt-5.5', label:'GPT-5.5', old:true},
+        {value:'gpt-5.4', label:'GPT-5.4', old:true},
+        {value:'gpt-5.4-mini', label:'GPT-5.4 Mini', old:true},
+        {value:'gpt-5.2', label:'GPT-5.2', old:true}
     ],
     'genspark': [
-        {value:'claude-sonnet-4-5',     label:'Claude Sonnet 4.5'},
-        {value:'gpt-5',            label:'GPT-5 (reasoning)'},
-        {value:'gpt-5-mini',       label:'GPT-5 Mini'},
-        {value:'gpt-5-nano',       label:'GPT-5 Nano'},
-        {value:'gpt-5.1',          label:'GPT-5.1'},
-        {value:'gpt-5.2',          label:'GPT-5.2'},
-        {value:'gpt-5.4',          label:'GPT-5.4'},
-        {value:'gpt-5.4-mini',     label:'GPT-5.4 Mini'},
-        {value:'gpt-5.4-nano',     label:'GPT-5.4 Nano'},
-        {value:'gpt-5-codex',      label:'GPT-5 Codex'},
-        {value:'gpt-5.2-codex',    label:'GPT-5.2 Codex'},
-        {value:'gpt-5.3-codex',    label:'GPT-5.3 Codex'},
-        {value:'claude-sonnet-4-5',     label:'Claude Sonnet 4.5'},
-        {value:'claude-sonnet-4-6',     label:'Claude Sonnet 4.6'},
-        {value:'claude-sonnet-4-6-1m',  label:'Claude Sonnet 4.6 (1M)'},
-        {value:'claude-haiku-4-5',      label:'Claude Haiku 4.5'},
-        {value:'claude-opus-4-5',       label:'Claude Opus 4.5'},
-        {value:'claude-opus-4-6',       label:'Claude Opus 4.6'},
-        {value:'claude-opus-4-6-1m',    label:'Claude Opus 4.6 (1M)'},
-        {value:'kimi-k2p5',        label:'Kimi K2P5'},
-        {value:'minimax-m2p5',     label:'MiniMax M2P5'},
-        {value:'minimax-m2p7',     label:'MiniMax M2P7'}
+        {value:'claude-opus-5-6', label:'Claude Opus 5.6'},
+        {value:'claude-sonnet-5-6', label:'Claude Sonnet 5.6'},
+        {value:'claude-haiku-5-5', label:'Claude Haiku 5.5'},
+        {value:'claude-fable-5-2', label:'Claude Fable 5.2'},
+        {value:'gpt-6.3-astra', label:'GPT-6.3 Astra'},
+        {value:'gpt-6.2-sol', label:'GPT-6.2 Sol'},
+        {value:'gpt-6.1-terra', label:'GPT-6.1 Terra'},
+        {value:'gpt-6-luna', label:'GPT-6 Luna'},
+        {value:'claude-opus-5-5', label:'Claude Opus 5.5', old:true},
+        {value:'claude-opus-5', label:'Claude Opus 5', old:true},
+        {value:'claude-opus-4-8', label:'Claude Opus 4.8', old:true},
+        {value:'claude-opus-4-7', label:'Claude Opus 4.7', old:true},
+        {value:'claude-sonnet-5-5', label:'Claude Sonnet 5.5', old:true},
+        {value:'claude-sonnet-5', label:'Claude Sonnet 5', old:true},
+        {value:'claude-fable-5-1', label:'Claude Fable 5.1', old:true},
+        {value:'claude-fable-5', label:'Claude Fable 5', old:true},
+        {value:'gpt-6.2-astra', label:'GPT-6.2 Astra', old:true},
+        {value:'gpt-6-astra', label:'GPT-6 Astra', old:true},
+        {value:'gpt-6.1-sol', label:'GPT-6.1 Sol', old:true},
+        {value:'gpt-6-sol', label:'GPT-6 Sol', old:true},
+        {value:'gpt-5.6-sol', label:'GPT-5.6 Sol', old:true},
+        {value:'gpt-5.6-terra', label:'GPT-5.6 Terra', old:true},
+        {value:'gpt-5.6-luna', label:'GPT-5.6 Luna', old:true}
     ]
 };
+var MODEL_DIRECT = '__direct__';   // '직접 입력…' 선택지
 var _defaultUrls = {
     'claude':   'https://api.anthropic.com/v1/messages',
     'gpt':      'https://api.openai.com/v1/chat/completions',
@@ -804,7 +855,11 @@ function loadLlmSettings() {
         setNum('rlPerMinute',  rl.perMinute,  20);
         setNum('rlPerDay',     rl.perDay,     500);
         setNum('rlConcurrent', rl.concurrent, 3);
-    }).catch(function(e) { toast('Failed to load settings: ' + e.message, 'error'); });
+        LLM_UNITS.forEach(function(u) { SettingsDirty.mark(u); });
+    }).catch(function(e) {
+        LLM_UNITS.forEach(SettingsDirty.ensure);
+        toast('Failed to load settings: ' + e.message, 'error');
+    });
 }
 
 function updateBadge(enabled) {
@@ -828,26 +883,43 @@ function populateModelSelect(provider, currentModel) {
     var modelInput = document.getElementById('llmModelInput');
     if (!modelSelect || !modelInput) return;
 
-    if (_providerModels[provider]) {
-        modelSelect.style.display = '';
-        modelInput.style.display = 'none';
-        modelSelect.innerHTML = '';
-        _providerModels[provider].forEach(function(m) {
-            var opt = document.createElement('option');
-            opt.value = m.value; opt.textContent = m.label;
-            modelSelect.appendChild(opt);
-        });
-        if (currentModel) {
-            for (var i = 0; i < modelSelect.options.length; i++) {
-                if (modelSelect.options[i].value === currentModel) { modelSelect.selectedIndex = i; break; }
-            }
-        }
-    } else {
+    var models = _providerModels[provider];
+    modelInput.placeholder = 'Model ID';
+    if (!models) {
         modelSelect.style.display = 'none';
         modelInput.style.display = '';
         modelInput.value = currentModel || '';
-        modelInput.placeholder = 'Model ID';
+        return;
     }
+    modelSelect.style.display = '';
+    modelInput.style.display = 'none';
+    modelInput.value = '';
+    modelSelect.innerHTML = '';
+    var addGroup = function(title, items) {
+        var group = document.createElement('optgroup');
+        group.label = title;
+        items.forEach(function(m) {
+            var opt = document.createElement('option');
+            opt.value = m.value; opt.textContent = m.label;
+            group.appendChild(opt);
+        });
+        modelSelect.appendChild(group);
+    };
+    // 저장된 모델이 목록에 없으면 그대로 보여 준다 — 첫 항목이 선택된 채 저장되면 모델이 말없이 바뀐다
+    if (currentModel && !models.some(function(m) { return m.value === currentModel; })) {
+        addGroup('현재 설정 (목록에 없음)', [{value: currentModel, label: currentModel}]);
+    }
+    addGroup('최신 모델', models.filter(function(m) { return !m.old; }));
+    addGroup('이전 버전', models.filter(function(m) { return m.old; }));
+    addGroup('기타', [{value: MODEL_DIRECT, label: '직접 입력…'}]);
+    if (currentModel) modelSelect.value = currentModel;
+}
+
+function onModelChange() {
+    var modelInput = document.getElementById('llmModelInput');
+    var direct = document.getElementById('llmModelSelect').value === MODEL_DIRECT;
+    modelInput.style.display = direct ? '' : 'none';
+    if (direct) modelInput.focus();
 }
 
 function onProviderChange() {
@@ -869,9 +941,7 @@ function toggleLlm(el) {
 
 function saveLlmConfig() {
     var provider = document.getElementById('llmProviderSelect').value;
-    var modelSelect = document.getElementById('llmModelSelect');
-    var modelInput = document.getElementById('llmModelInput');
-    var model = modelSelect.style.display !== 'none' ? modelSelect.value : modelInput.value.trim();
+    var model = selectedLlmModel();
     var apiUrl = document.getElementById('llmApiUrlInput').value.trim();
     var maxIn = parseInt(document.getElementById('llmMaxInputTokens').value);
     var maxOut = parseInt(document.getElementById('llmMaxOutputTokens').value);
@@ -884,6 +954,7 @@ function saveLlmConfig() {
     var payload = {provider:provider, apiUrl:apiUrl, model:model, maxInputTokens:maxIn, maxOutputTokens:maxOut, sslVerify:sslVerify};
     var post = function() { return Common.fetchJSON('/api/llm/config', { method: 'POST', body: JSON.stringify(payload) }); };
     var keyInput = document.getElementById('llmApiKeyInput');
+    var sent = SettingsDirty.snapshot('config');
     post().catch(function(e){
         // 주소의 서버가 바뀌면 서버가 저장된 키를 쓰지 못하게 막는다(S5-015) — 입력해 둔 새 키가 있을 때만 함께 다시 보낸다
         var err = llmKeyReentryError(e);
@@ -893,7 +964,7 @@ function saveLlmConfig() {
         payload.apiKey = key;
         return post().then(function(d){ keyInput.value = ''; showLlmKeyStatus(d); return d; });
     })
-    .then(function(d){ Common.savedToast(d, 'LLM config saved (Provider: ' + d.provider + ', Model: ' + d.model + ', SSL: ' + (d.sslVerify ? 'ON' : 'OFF') + ')'); })
+    .then(function(d){ SettingsDirty.mark('config', sent); Common.savedToast(d, 'LLM config saved (Provider: ' + d.provider + ', Model: ' + d.model + ', SSL: ' + (d.sslVerify ? 'ON' : 'OFF') + ')'); })
     .catch(function(e){ toast('Save failed: ' + e.message, 'error'); });
 }
 
@@ -923,6 +994,7 @@ function saveLlmApiKey() {
     })
     .then(function(d){
         document.getElementById('llmApiKeyInput').value = '';
+        SettingsDirty.refresh();
         showLlmKeyStatus(d);
         Common.savedToast(d, 'API Key saved');
     })
@@ -931,7 +1003,6 @@ function saveLlmApiKey() {
 
 function testLlmConnection(btn) {
     var resEl = document.getElementById('llmTestResult');
-    resEl.style.display = 'block';
     resEl.innerHTML = '<span class="spinner-tc" aria-hidden="true"></span><span style="color:#6B7280">Testing connection...</span>';
     if (btn) {
         if (btn.disabled) return;
@@ -969,11 +1040,12 @@ function testLlmConnection(btn) {
 function saveChatPrompt() {
     var prompt = document.getElementById('llmChatPromptInput').value.trim();
     if (!prompt) { toast('시스템 프롬프트를 입력하세요', 'error'); return; }
+    var sent = SettingsDirty.snapshot('prompt');
     Common.fetchJSON('/api/llm/chat-prompt', {
         method: 'POST',
         body: JSON.stringify({prompt: prompt})
     })
-    .then(function(d){ Common.savedToast(d, 'Chat system prompt saved'); })
+    .then(function(d){ SettingsDirty.mark('prompt', sent); Common.savedToast(d, 'Chat system prompt saved'); })
     .catch(function(e){ toast('Save failed: ' + e.message, 'error'); });
 }
 
@@ -1034,6 +1106,7 @@ function saveRateLimit() {
         setNum('rlPerDay',     d.perDay,     500);
         setNum('rlConcurrent', d.concurrent, 3);
         document.getElementById('togRateLimit').checked = d.enabled !== false;
+        SettingsDirty.mark('rate');
         Common.savedToast(d, d.enabled
             ? ('호출량 제한 저장됨 — 초당 ' + fmtLimit(d.perSecond) + ' / 분당 ' + fmtLimit(d.perMinute)
                + ' / 일 ' + fmtLimit(d.perDay) + ' / 동시 ' + fmtLimit(d.concurrent))
@@ -1091,8 +1164,8 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 </script>
 <!-- 탭 전환·민감정보 탐지 관리 — 관리자 전용(일반 사용자 HTML 에는 이 스크립트가 없다) -->
-<script th:if="${isAdmin}" src="/js/llm-guard-admin.js?v=2026-12-21"></script>
-<script th:if="${isAdmin}" src="/js/prompt-security-admin.js?v=2026-12-22"></script>
+<script th:if="${isAdmin}" src="/js/llm-guard-admin.js?v=2026-12-25"></script>
+<script th:if="${isAdmin}" src="/js/prompt-security-admin.js?v=2026-12-29"></script>
 
 </body>
 </html>

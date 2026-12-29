@@ -155,16 +155,16 @@ class XsosRunnerTest {
     @Test
     @DisplayName("격리 명령 — 네임스페이스 분리·권한 버리기·읽기 전용 바인드, 호스트 경로는 /usr 와 스크립트·해제본뿐")
     void sandboxCommandShape() {
-        List<String> c = XsosRunner.sandboxCommand("/usr/bin/bwrap", "/opt/xsos/xsos", "/opt/sosreports/tmp/sos-1", List.of("-x", "-a"));
+        List<String> c = XsosRunner.sandboxCommand("/usr/bin/bwrap", "/opt/genspark/webapp_dump/bin/xsos", "/opt/genspark/webapp_dump/data/sosreports/tmp/sos-1", List.of("-x", "-a"));
         String j = String.join(" ", c);
         assertTrue(j.startsWith("/usr/bin/bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL "), j);
-        assertTrue(j.contains("--ro-bind /opt/xsos/xsos /xsos") && j.contains("--ro-bind /opt/sosreports/tmp/sos-1 /sos"), j);
+        assertTrue(j.contains("--ro-bind /opt/genspark/webapp_dump/bin/xsos /xsos") && j.contains("--ro-bind /opt/genspark/webapp_dump/data/sosreports/tmp/sos-1 /sos"), j);
         assertTrue(j.contains("--uid 65534 --gid 65534"), j);
         assertTrue(j.endsWith("/usr/bin/bash /xsos -x -a -- /sos"), j);
         assertFalse(j.contains("--bind ") || j.contains("--dev-bind") || j.contains("--share-net"), "쓰기 바인드·네트워크 공유가 들어갔다: " + j);
         // 호스트에서 들여오는 경로는 넷뿐이다
         List<String> hostPaths = new java.util.ArrayList<>();
         for (int i = 0; i < c.size(); i++) if (c.get(i).startsWith("--ro-bind")) hostPaths.add(c.get(i + 1));
-        assertEquals(List.of("/usr", "/etc/alternatives", "/opt/xsos/xsos", "/opt/sosreports/tmp/sos-1"), hostPaths);
+        assertEquals(List.of("/usr", "/etc/alternatives", "/opt/genspark/webapp_dump/bin/xsos", "/opt/genspark/webapp_dump/data/sosreports/tmp/sos-1"), hostPaths);
     }
 }

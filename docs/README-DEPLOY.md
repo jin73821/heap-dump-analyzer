@@ -11,7 +11,7 @@ Spring Boot 2.7.18 기반 Heap Dump 분석 도구를 사내 환경에 설치하�
 | OS | Linux (RHEL/CentOS 8+ 권장) |
 | Java | OpenJDK 11 |
 | DB | MariaDB 10.3+ (또는 호환 MySQL 5.7+) |
-| Eclipse MAT CLI | `/opt/mat/ParseHeapDump.sh` (또는 임의 경로 → `application.properties` 수정) |
+| Eclipse MAT CLI | `/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh` (또는 임의 경로 → `application.properties` 수정) |
 | 디스크 | 힙덤프 보관용 (덤프 1개당 최소 2배 여유 공간 필요) |
 | 포트 | 18080 (운영) 또는 8080 (기본) |
 
@@ -271,8 +271,8 @@ rag.chunking.max-total-chars=8000
 
 ```properties
 # 힙 덤프 디렉토리 / MAT CLI
-heapdump.directory=/opt/heapdumps
-mat.cli.path=/opt/mat/ParseHeapDump.sh
+heapdump.directory=/opt/genspark/webapp_dump/data/heapdumps
+mat.cli.path=/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh
 mat.keep.unreachable.objects=true
 mat.timeout.minutes=30
 sse.emitter.timeout.minutes=35                     # mat.timeout.minutes 보다 커야 함
@@ -366,9 +366,9 @@ gunzip < heapdb_20260426.sql.gz | mysql -u heap_user -p HEAPDB
 
 ```bash
 # 힙덤프 작업 디렉토리
-sudo mkdir -p /opt/heapdumps/{dumpfiles,data,tmp}
-sudo chown -R <앱실행계정>:<그룹> /opt/heapdumps
-sudo chmod -R 750 /opt/heapdumps
+sudo mkdir -p /opt/genspark/webapp_dump/data/heapdumps/{dumpfiles,data,tmp}
+sudo chown -R <앱실행계정>:<그룹> /opt/genspark/webapp_dump/data/heapdumps
+sudo chmod -R 750 /opt/genspark/webapp_dump/data/heapdumps
 
 # 로그 디렉토리
 sudo mkdir -p /opt/genspark/webapp_dump/logs
@@ -384,15 +384,16 @@ sudo chown <앱실행계정>:<그룹> /opt/genspark/webapp_dump/logs
 cd /opt
 sudo wget https://download.eclipse.org/mat/1.14.0/rcp/MemoryAnalyzer-1.14.0.20230315-linux.gtk.x86_64.zip
 sudo unzip MemoryAnalyzer-*.zip -d /opt/
-sudo mv /opt/mat /opt/mat
-sudo chmod +x /opt/mat/ParseHeapDump.sh
+sudo mkdir -p /opt/genspark/webapp_dump/bin
+sudo mv /opt/mat /opt/genspark/webapp_dump/bin/mat
+sudo chmod +x /opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh
 
 # 동작 확인
-/opt/mat/ParseHeapDump.sh
+/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh
 # → 사용법(usage)이 출력되면 OK
 ```
 
-MAT 힙 메모리 조정 (`/opt/mat/MemoryAnalyzer.ini`):
+MAT 힙 메모리 조정 (`/opt/genspark/webapp_dump/bin/mat/MemoryAnalyzer.ini`):
 ```
 -Xms2g
 -Xmx8g
@@ -501,8 +502,8 @@ sleep 18 && grep -E "Started HeapAnalyzerApplication|FAILED|Exception in thread"
 - [ ] `rag-data/rag-knowledge-20260430.csv`, `rag-data/README.md` (RAG 사용 시)
 - [ ] DB: HEAPDB 생성 + heap_user 계정 + DDL/DML 권한 부여 완료
 - [ ] DB 기동 검증: `SHOW TABLES;` 11개 모두 자동 생성 (`SPRING_SESSION*` 포함)
-- [ ] Eclipse MAT CLI 설치 (`/opt/mat/ParseHeapDump.sh`) + `MemoryAnalyzer.ini` 힙 조정
-- [ ] 디렉토리 권한 (`/opt/heapdumps/{dumpfiles,data,tmp}`, `/opt/genspark/webapp_dump/logs`)
+- [ ] Eclipse MAT CLI 설치 (`/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh`) + `MemoryAnalyzer.ini` 힙 조정
+- [ ] 디렉토리 권한 (`/opt/genspark/webapp_dump/data/heapdumps/{dumpfiles,data,tmp}`, `/opt/genspark/webapp_dump/logs`)
 - [ ] 방화벽 (앱 포트 18080, DB 포트 3306, SSH 22 if 원격 수집)
 - [ ] **기본 admin 비밀번호 변경** (`/admin/users`)
 - [ ] (선택) SSH/SCP 원격 수집용 `sscuser` 계정 + SSH 키 교환

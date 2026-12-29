@@ -111,6 +111,51 @@ class FilesTemplateSmokeTest {
         return i;
     }
 
+    private static AnalysisHistoryItem sos(String fn, String status, boolean deleted) {
+        AnalysisHistoryItem i = gc(fn, null, null);
+        i.setFileType("sosreport");
+        i.setStatus(status);
+        i.setFileDeleted(deleted);
+        return i;
+    }
+
+    /** 표의 한 행(tr) 마크업만 잘라 낸다. */
+    private static String row(String html, String fn) {
+        int at = html.indexOf("data-name=\"" + fn + "\"");
+        assertTrue(at > 0, fn + " 행이 없다");
+        return html.substring(html.lastIndexOf("<tr", at), html.indexOf("</tr>", at));
+    }
+
+    @Test
+    @DisplayName("sosreport 탭 — 행 배지·버튼이 전용 화면·API 로 가고, 건수·필터·순번·일괄 작업이 힙과 섞이지 않는다")
+    void sosReportRowsAndTab() {
+        Map<String, Object> m = emptyModel();
+        m.put("analysisHistory", List.of(sos("sosreport-new.tar.xz", "NOT_ANALYZED", false), sos("sosreport-run.tar.xz", "ANALYZING", false),
+                sos("sosreport-ok.tar.xz", "SUCCESS", false), sos("sosreport-gone.tar.xz", "NOT_ANALYZED", true)));
+        String h = render("files", m);
+
+        String fresh = row(h, "sosreport-new.tar.xz");
+        assertTrue(fresh.contains("data-file-type=\"sosreport\"") && fresh.contains("class=\"sosreport-badge\">SOS</span>"), "배지");
+        assertTrue(fresh.contains("href=\"/sosreport/analyze/sosreport-new.tar.xz?start=1\"") && fresh.contains("data-kind=\"sosreport\""), "분석 시작");
+        assertTrue(fresh.contains("'sosreport');return false;") && fresh.contains("confirmSosReportDelete("), "다운로드·삭제");
+        assertFalse(fresh.contains("openClassifyModal("), "sosreport 는 다른 유형으로 내보내지 않는다");
+        assertFalse(fresh.contains("href=\"/analyze/") || fresh.contains("confirmDelete("), "힙 경로 버튼이 섞였다");
+        assertTrue(row(h, "sosreport-run.tar.xz").contains("분석 진행 확인"));
+        assertTrue(row(h, "sosreport-ok.tar.xz").contains("href=\"/sosreport/analyze/sosreport-ok.tar.xz\""));
+        String gone = row(h, "sosreport-gone.tar.xz");
+        assertTrue(gone.contains("기록 영구 삭제") && !gone.contains("title=\"Download\"") && !gone.contains("?start=1\""), "삭제된 파일은 기록 삭제만");
+
+        int td = h.indexOf("data-tab=\"threaddump\""), so = h.indexOf("data-tab=\"sosreport\""), ot = h.indexOf("data-tab=\"others\"");
+        assertTrue(td > 0 && td < so && so < ot, "탭 순서 Thread Dump → sosreport → Others");
+        assertTrue(h.contains("else if (t === 'sosreport') sos++;") && h.contains("heap + core + gc + td + others + sos"), "건수");
+        assertEquals(2, h.split("sosreport: 'sosreport'", -1).length - 1, "탭 클릭·저장된 탭 복원의 업로드 모드");
+        assertEquals(2, h.split("_activeTab === 'threaddump' \\|\\| _activeTab === 'sosreport'\\)", -1).length - 1, "AI 열 숨김 두 곳");
+        assertTrue(h.contains("if (t === 'sosreport') return 'S';") && h.contains("O: [], S: [] }"), "순번 접두 S");
+        assertTrue(h.contains("'/api/sosreport/download/' + encodeURIComponent(filename)") && h.contains(": fileType === 'sosreport' ? 'sosreport'"), "다운로드 경로");
+        assertTrue(h.contains("isSosRow(c) ? '/api/sosreport/'") && h.contains("!isTdRow(c) && !isSosRow(c)"), "일괄 삭제가 힙 API 로 새지 않는다");
+        assertTrue(h.contains("<option value=\"sosreport\">sosreport</option>") && h.contains("id=\"classifySosIn\""), "분류 옵션·안내");
+    }
+
     @Test
     @DisplayName("★ GC 로그 묶음은 Files 목록에서도 서랍으로 보인다 — 구성 파일은 사라지지 않는다")
     void gcLogGroupRendersAsDrawer() {
@@ -209,6 +254,39 @@ class FilesTemplateSmokeTest {
     }
 
     @Test
+    @DisplayName("파일명: 분석이 끝난 파일은 이름이 결과 보기 링크 — 주소가 결과 보기 버튼과 같고, 끝나지 않은 파일은 링크가 아니다")
+    void nameLinksToResult() {
+        Map<String, String> paths = new java.util.LinkedHashMap<>();
+        paths.put("heapdump", "/analyze/result/");
+        paths.put("coredump", "/core-dump/analyze/");
+        paths.put("gclog", "/gc-log/analyze/");
+        paths.put("threaddump", "/thread-dump/analyze/");
+        paths.put("sosreport", "/sosreport/analyze/");
+        paths.put("others", "/analyze/result/");
+        for (Map.Entry<String, String> p : paths.entrySet()) {
+            for (String status : List.of("SUCCESS", "ERROR", "ANALYZING", "NOT_ANALYZED")) {
+                AnalysisHistoryItem it = gc("a b#1.x", null, null);
+                it.setFileType(p.getKey());
+                it.setStatus(status);
+                Map<String, Object> m = emptyModel();
+                m.put("analysisHistory", List.of(it));
+                String h = render("files", m);
+                String where = p.getKey() + "/" + status, href = "href=\"" + p.getValue() + "a%20b%231.x\"";
+                java.util.regex.Matcher a = java.util.regex.Pattern.compile("<a class=\"fname fname-link\" ([^>]*)>a b#1.x</a>").matcher(h);
+                if ("SUCCESS".equals(status)) {
+                    assertTrue(a.find(), where + " 이름이 링크가 아니다");
+                    assertEquals(href, a.group(1).trim(), where);
+                    assertTrue(java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(href) + "\\s+class=\"fb v\"").matcher(h).find(),
+                            where + " 결과 보기 버튼과 주소가 다르다");
+                } else {
+                    assertFalse(a.find(), where + " 결과가 없는데 이름이 링크다");
+                    assertTrue(h.contains(">a b#1.x</span>"), where + " 이름이 보이지 않는다");
+                }
+            }
+        }
+    }
+
+    @Test
     @DisplayName("이름 툴팁: 사내 HTTP 에서도 복사되고, 팝오버는 표에 잘리지 않는다")
     void nameTipContracts() throws Exception {
         String js = new String(FilesTemplateSmokeTest.class.getResourceAsStream("/static/js/name-tip.js").readAllBytes(),
@@ -218,6 +296,8 @@ class FilesTemplateSmokeTest {
         assertTrue(js.contains("navigator.clipboard && navigator.clipboard.writeText"), "clipboard API 존재 확인이 없다");
         // 표가 overflow 컨테이너 안이라 body 직속이어야 잘리지 않는다
         assertTrue(js.contains("document.body.appendChild(el)"), "팝오버가 표 안에 있으면 잘린다");
+        // 이름이 결과 보기 링크면 클릭을 가로채지 않는다 — 대신 떠 있는 팝오버에서 복사한다
+        assertTrue(js.contains("if (!node || isLink(node) || !isTruncated(node)) return;"), "잘린 이름을 눌러도 결과로 이동하지 않는다");
         // 잘리지 않은 이름에는 뜨지 않아야 한다
         assertTrue(js.contains("isTruncated(node)"), "잘린 이름만 고르는 판정이 없다");
         assertTrue(js.contains("el.classList.toggle('pinned', on)"), "고정 상태가 없다");
@@ -260,7 +340,7 @@ class FilesTemplateSmokeTest {
         assertTrue(pre > 0 && pre < head, "첫 페인트 전(<head>)에 AI 열 숨김 표시를 붙여야 한다");
         String preScript = h.substring(h.lastIndexOf("<script>", pre), pre);
         assertTrue(preScript.contains("localStorage.getItem('filesActiveTab')")
-                && preScript.contains("t === 'others' || t === 'gclog' || t === 'threaddump'"),
+                && preScript.contains("t === 'others' || t === 'gclog' || t === 'threaddump' || t === 'sosreport'"),
                 "숨김 판정이 탭 클릭·initRows 의 hide-ai-col 조건과 같아야 한다");
         assertTrue(h.contains("html.files-hide-ai .ftable th.col-ai,") && h.contains("html.files-hide-ai .ftable td.col-ai { display: none; }"),
                 "html.files-hide-ai 가 AI 열을 숨기는 규칙 부재");

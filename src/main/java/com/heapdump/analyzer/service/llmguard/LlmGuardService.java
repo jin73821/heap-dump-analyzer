@@ -45,6 +45,13 @@ public class LlmGuardService {
 
     private static final Logger logger = LoggerFactory.getLogger(LlmGuardService.class);
 
+    /**
+     * 한 번에 점검하는 글의 상한(메시지 + 첨부 파일명 + 텍스트 첨부 합계, S8-002·함정 146). 넘으면 점검하지 않고 거부한다 —
+     * 앞부분만 보고 통과시키면 뒤쪽에 민감정보를 숨길 수 있다.
+     */
+    public static final int MAX_INPUT_CHARS = 200_000;
+    static final String MSG_TOO_LONG = "입력이 너무 깁니다. 메시지와 첨부 내용을 합쳐 20만 자 이하로 줄여서 보내 주세요.";
+
     /** 출력 금지 지시문의 표지 — 중복 부착 방지에도 쓴다. */
     static final String INSTRUCTION_MARK = "[개인정보 보호 지침]";
     static final String OUTPUT_INSTRUCTION = "\n\n" + INSTRUCTION_MARK
@@ -199,6 +206,7 @@ public class LlmGuardService {
                     imagesSkipped = true;
                     continue;
                 }
+                if (exceedsInputLimit(segments)) break;   // 이미 거부할 입력 — 남은 첨부를 풀지 않는다
                 Object data = att.get("data");
                 String decoded = data instanceof String
                         ? com.heapdump.analyzer.service.LlmConfigService.decodeAttachmentText((String) data) : null;
@@ -229,6 +237,10 @@ public class LlmGuardService {
 
     private InputVerdict evaluate(String user, List<String> segments, boolean imagesSkipped, String ackToken) {
         if (segments.isEmpty()) return InputVerdict.allow();
+        if (exceedsInputLimit(segments)) {
+            logger.info("[LlmGuard] action=input-too-long user={} segments={} limit={}", user, segments.size(), MAX_INPUT_CHARS);
+            return InputVerdict.tooLong();
+        }
         List<CompiledRule> snap = rules.get();
         Map<CompiledRule, InputVerdict.Finding> found = new LinkedHashMap<>();
         for (String seg : segments) {
@@ -275,6 +287,40 @@ public class LlmGuardService {
         }
         recordInput(user, act, findings);
         return v;
+    }
+
+    /**
+     * 문자열(맵·목록이면 안의 글자를 모두 더해)이 {@link #MAX_INPUT_CHARS} 를 넘는가. 클라이언트가 보낸 값을 저장하면서
+     * 가리는 API({@code insight/save}·{@code saveMessage})가 가리기 <b>전에</b> 부른다.
+     */
+    public static boolean exceedsInputLimit(Object value) {
+        return countChars(value, 0) > MAX_INPUT_CHARS;
+    }
+
+    /** 상한을 넘으면 더 세지 않는다. */
+    private static long countChars(Object v, long sum) {
+        if (v instanceof CharSequence) return sum + ((CharSequence) v).length();
+        if (v instanceof Map) {
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) v).entrySet()) {
+                sum = countChars(e.getValue(), countChars(e.getKey(), sum));
+                if (sum > MAX_INPUT_CHARS) return sum;
+            }
+        } else if (v instanceof List) {
+            for (Object o : (List<?>) v) {
+                sum = countChars(o, sum);
+                if (sum > MAX_INPUT_CHARS) return sum;
+            }
+        }
+        return sum;
+    }
+
+    /** 상한을 넘은 저장 요청의 응답 본문 — {@code {success:false, errorCode, error}}. */
+    public static Map<String, Object> tooLongError() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("success", false);
+        m.put("errorCode", InputVerdict.CODE_TOO_LONG);
+        m.put("error", MSG_TOO_LONG);
+        return m;
     }
 
     private void recordInput(String user, String action, List<InputVerdict.Finding> findings) {

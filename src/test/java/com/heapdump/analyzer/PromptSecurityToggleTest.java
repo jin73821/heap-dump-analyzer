@@ -55,7 +55,6 @@ class PromptSecurityToggleTest {
         int ret = on.indexOf("return;", miss);
         int post = on.indexOf("post(payload(false), noticeOn");
         assertTrue(miss > 0 && ret > miss && post > ret, "빠진 값이 있으면 저장 앞에서 끝나야 한다");
-        assertTrue(on.indexOf("confirmProtect(") < post, "Protect 전환 확인을 건너뛰면 안 된다");
         String need = between(js, "function missingFields()", "function noticeMissing(");
         for (String id : new String[]{"psProtectUrl", "psFileUrl", "psAppId",
                 "psConnectTimeout", "psReadTimeout", "psFileMaxWait"}) {
@@ -64,6 +63,17 @@ class PromptSecurityToggleTest {
         assertFalse(need.contains("psFilePolicy"), "파일 정책 이름은 선택 항목이다");
         assertTrue(js.contains("$('psEnabled').addEventListener('change', toggleEnabled)"));
         assertTrue(res("/templates/llm-settings.html").contains("id=\"psNoticeModal\""));
+    }
+
+    @Test
+    @DisplayName("동작 모드는 표시만 한다 — 고르는 입력칸이 없고 저장 본문에도 싣지 않는다")
+    void modeIsDisplayOnly() throws IOException {
+        String panel = between(res("/templates/llm-settings.html"), "id=\"panel-ps\"", "id=\"panel-guard-log\"");
+        assertTrue(panel.contains("id=\"psModeText\""));
+        assertFalse(panel.contains("name=\"psMode\""), "모드를 고르는 입력칸이 남아 있다");
+        String js = res("/static/js/prompt-security-admin.js");
+        assertFalse(between(js, "function payload(forTest)", "function load()").contains("mode"), "서버가 400 으로 거부한다");
+        assertTrue(between(js, "function fill(d)", "function syncControls()").contains("$('psModeText').textContent"));
     }
 
     @Test

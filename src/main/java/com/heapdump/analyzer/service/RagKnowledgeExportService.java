@@ -23,7 +23,7 @@ import java.util.Map;
  * 화면에 뜨는 안내 문구와 RAG 답변의 용어가 일치하는 것도 같은 이유로 중요하다 —
  * 사용자가 같은 문제를 두 이름으로 보면 안 된다.
  *
- * <p>출력 스키마는 파이썬 색인기(`/opt/chroma/app/sources.py`)와 동일하다:
+ * <p>출력 스키마는 파이썬 색인기(`/opt/genspark/webapp_dump/bin/chroma/app/sources.py`)와 동일하다:
  * {@code {id, document, metadata}}. id 는 {@code {source_type}:{origin_id}} 라
  * upsert 가 멱등이다.
  */

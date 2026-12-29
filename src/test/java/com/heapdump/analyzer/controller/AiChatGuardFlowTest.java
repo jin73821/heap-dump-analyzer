@@ -172,6 +172,26 @@ class AiChatGuardFlowTest {
     }
 
     @Test
+    @DisplayName("상한을 넘는 입력은 INPUT_TOO_LONG — 저장·RAG·LLM 호출이 없고 확인 토큰도 주지 않는다(S8-002)")
+    void tooLongIsRejected() throws Exception {
+        JsonNode e = errorPayload(stream(body("가".repeat(LlmGuardService.MAX_INPUT_CHARS + 1), null, false)));
+        assertEquals("INPUT_TOO_LONG", e.get("errorCode").asText());
+        assertTrue(e.get("guard").get("ackToken") == null || e.get("guard").get("ackToken").isNull());
+        assertNothingHappened();
+    }
+
+    @Test
+    @DisplayName("saveMessage role=assistant 도 상한을 넘으면 400 — 가리기 전에 거부한다(S8-002)")
+    void saveMessageAssistantTooLong() throws Exception {
+        mvc.perform(post("/api/ai-chat/sessions/7/messages").principal(alice)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"role\":\"assistant\",\"content\":\"" + "a".repeat(LlmGuardService.MAX_INPUT_CHARS + 1) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INPUT_TOO_LONG"));
+        Mockito.verify(messageRepo, Mockito.never()).save(any());
+    }
+
+    @Test
     @DisplayName("saveMessage role=user 도 점검된다 — 400 + guard, 저장 안 함")
     void saveMessageUserIsChecked() throws Exception {
         mvc.perform(post("/api/ai-chat/sessions/7/messages").principal(alice)

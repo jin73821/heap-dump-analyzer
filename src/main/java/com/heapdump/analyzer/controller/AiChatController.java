@@ -294,6 +294,12 @@ public class AiChatController {
         if (role == null || content == null || content.trim().isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", "role/content 필수"));
         }
+        // 외부 검사·가림보다 앞 — assistant 는 checkText 를 거치지 않는다(S8-002, 함정 146)
+        if (LlmGuardService.exceedsInputLimit(content)) {
+            logger.warn("[AI-Chat] action=save-message result=REJECTED reason=INPUT_TOO_LONG sessionId={} chars={} by={}",
+                    sessionId, content.length(), AuthUtil.who(authentication));
+            return ResponseEntity.badRequest().body(LlmGuardService.tooLongError());
+        }
         // ⚠ 우회 저장 경로 — 화면은 이 API 를 부르지 않지만, ai-chat.html 이 저장된 이력을 다음 턴에 다시 보내므로
         //   여기 저장된 user 메시지는 점검 없이 LLM 으로 간다(이력은 다시 점검하지 않는다). 그래서 같은 판정을 건다.
         // 사내 Prompt Security(활성 시) — user 는 프롬프트, assistant 는 응답으로 본다. 가렸으면 가린 값을 저장한다.

@@ -169,6 +169,8 @@
         .fname-line > .fname { flex: 0 1 auto; min-width: 0; }
         .fname { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .fname-err { color: #DC2626; }
+        .fname-link { color: inherit; text-decoration: none; }
+        .ftable .fname-link:hover { color: #2563EB; text-decoration: underline; }
         .fsize { font-size: 12px; color: #6B7280; white-space: nowrap; }
         .fdate { font-size: 12px; color: #6B7280; white-space: nowrap; }
         .file-actions { display: flex; gap: 3px; align-items: center; }
@@ -243,6 +245,9 @@
         /* 스레드 덤프(2026-11-26) — 기존 배지(노랑·보라·초록·회색)와 겹치지 않는 하늘색 */
         .threaddump-badge { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 4px;
                             background: #E0F2FE; color: #075985; font-weight: 600; vertical-align: middle; }
+        /* sosreport(2026-12-23) — 업로드 목록 배지(upload-queue.js)와 같은 분홍. EXEC 가 보라라 다른 화면의 보라를 쓰지 않는다 */
+        .sosreport-badge { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 4px;
+                           background: #FCE7F3; color: #9D174D; font-weight: 600; vertical-align: middle; }
         .classify-note { display:none; font-size:12px; line-height:1.55; border-radius:8px; padding:9px 12px; margin-bottom:12px; }
         .classify-note.show { display:block; }
         .classify-note.info { background:#F0FDF4; border:1px solid #BBF7D0; color:#166534; }
@@ -558,7 +563,7 @@
        탭 판정은 onTabClick·initRows 의 hide-ai-col 조건과 같아야 한다. */
     (function() {
         var t = localStorage.getItem('filesActiveTab');
-        if (t === 'others' || t === 'gclog' || t === 'threaddump') document.documentElement.classList.add('files-hide-ai');
+        if (t === 'others' || t === 'gclog' || t === 'threaddump' || t === 'sosreport') document.documentElement.classList.add('files-hide-ai');
     })();
     </script>
 </head>
@@ -607,6 +612,9 @@
         </button>
         <button class="type-tab" data-tab="threaddump" onclick="onTabClick(this)">
             Thread Dump <span class="tab-count" id="tabCntTd">0</span>
+        </button>
+        <button class="type-tab" data-tab="sosreport" onclick="onTabClick(this)">
+            sosreport <span class="tab-count" id="tabCntSos">0</span>
         </button>
         <button class="type-tab" data-tab="others" onclick="onTabClick(this)">
             Others <span class="tab-count" id="tabCntOthers">0</span>
@@ -670,9 +678,9 @@
                     </div>
                     <div class="upload-text">
                         <div class="upload-zone-title">파일 업로드</div>
-                        <div class="upload-zone-sub" th:text="${allowAllExtensions} ? 'Drag & drop · All extensions · GC 로그·스레드 덤프 자동 분류 · Max ' + ${maxUploadSizeGb} + ' GB' : 'Drag & drop · .hprof .bin .dump (.gz) · GC 로그 · 스레드 덤프 · Max ' + ${maxUploadSizeGb} + ' GB'">Drag & drop · .hprof .bin .dump (.gz) · GC 로그 · Max 5 GB</div>
+                        <div class="upload-zone-sub" th:text="${allowAllExtensions} ? 'Drag & drop · All extensions · GC 로그·스레드 덤프·sosreport 자동 분류 · Max ' + ${maxUploadSizeGb} + ' GB' : 'Drag & drop · .hprof .bin .dump (.gz) · GC 로그 · 스레드 덤프 · sosreport · Max ' + ${maxUploadSizeGb} + ' GB'">Drag & drop · .hprof .bin .dump (.gz) · GC 로그 · Max 5 GB</div>
                     </div>
-                    <input type="file" id="fileInput" name="file" th:attr="accept=${allowAllExtensions} ? '' : '.hprof,.bin,.dump,.gz,.log,.gclog,.txt,.out,.tdump'" style="display:none" multiple>
+                    <input type="file" id="fileInput" name="file" th:attr="accept=${allowAllExtensions} ? '' : '.hprof,.bin,.dump,.gz,.log,.gclog,.txt,.out,.tdump,.xz,.bz2,.tar,.txz,.tgz'" style="display:none" multiple>
                     <button type="button" class="upload-zone-btn" id="uploadBtn"
                             onclick="document.getElementById('fileInput').click()">Choose files</button>
                 </div>
@@ -730,14 +738,22 @@
                     <td class="td-check" data-label="선택"><input type="checkbox" class="row-check" th:value="${h.filename}"
                                                 th:data-deleted="${h.fileDeleted}" onchange="onRowCheck()"></td>
                     <td class="td-seq col-seq" data-label="#"></td>
-                    <td class="col-fname" data-label="파일명">
+                    <td class="col-fname" data-label="파일명"
+                        th:with="resultPath=${h.status != 'SUCCESS' ? null
+                                 : (h.fileType == 'coredump' ? '/core-dump/analyze/{f}'
+                                 : (h.fileType == 'gclog' ? '/gc-log/analyze/{f}'
+                                 : (h.fileType == 'threaddump' ? '/thread-dump/analyze/{f}'
+                                 : (h.fileType == 'sosreport' ? '/sosreport/analyze/{f}'
+                                 : ((h.fileType == 'heapdump' or h.fileType == 'others' or h.fileType == 'exec') ? '/analyze/result/{f}' : null)))))}">
                         <div class="fname-line">
                         <!-- 이어 붙인 GC 로그·스레드 덤프 묶음의 대표 — ▸ 로 구성 파일을 펼친다(기본 접힘, /gc-log·/thread-dump 목록과 같은 언어) -->
                         <button type="button" class="hi-group-toggle" aria-expanded="false"
                                 th:if="${(h.fileType == 'gclog' or h.fileType == 'threaddump') and h.memberCount != null and h.memberCount > 1}"
                                 th:attr="aria-label='구성 파일 ' + ${h.memberCount} + '개 펼치기'"
                                 onclick="filesToggleGroup(event, this)">&#9656;</button>
-                        <span class="fname" th:classappend="${h.status == 'ERROR'} ? 'fname-err'" th:text="${h.filename}">dump.hprof</span>
+                        <!-- 분석이 끝난 파일은 이름이 곧 '결과 보기' 링크다 — 조건·주소는 작업 열의 결과 보기 버튼(.fb.v)과 같아야 한다 -->
+                        <a th:if="${resultPath != null}" class="fname fname-link" th:href="@{${resultPath}(f=${h.filename})}" th:text="${h.filename}">dump.hprof</a>
+                        <span th:unless="${resultPath != null}" class="fname" th:classappend="${h.status == 'ERROR'} ? 'fname-err'" th:text="${h.filename}">dump.hprof</span>
                         <span th:if="${h.fileType == 'coredump'}" class="core-badge">CORE</span>
                         <span th:if="${h.fileType == 'coredump' and h.hasExec}" class="exec-badge">EXEC</span>
                         <span th:if="${h.fileType == 'core'}" class="core-badge">CORE</span>
@@ -746,6 +762,7 @@
                         <span th:if="${h.fileType == 'others'}" class="others-badge">OTHERS</span>
                         <span th:if="${h.fileType == 'gclog'}" class="gclog-badge">GC LOG</span>
                         <span th:if="${h.fileType == 'threaddump'}" class="threaddump-badge">THREAD</span>
+                        <span th:if="${h.fileType == 'sosreport'}" class="sosreport-badge">SOS</span>
                         <span th:if="${(h.fileType == 'gclog' or h.fileType == 'threaddump') and h.memberCount != null and h.memberCount > 1}"
                               class="gclog-parts-badge" th:text="${h.memberCount} + '개 이어붙임'">5개 이어붙임</span>
                         <span th:if="${(h.fileType == 'gclog' or h.fileType == 'threaddump') and h.partOf != null}" class="gclog-partof-badge"
@@ -912,6 +929,40 @@
                                onclick="confirmThreadDumpDelete(this.dataset.filename);return false;">
                                 <svg viewBox="0 0 12 12"><path d="M2 3h8M5 3V2h2v1M4 3v7h4V3"/></svg>
                             </a>
+                            <!-- ── sosreport 액션 (2026-12-23) — 결과는 /sosreport/analyze, 시작은 확인 모달(kind=sosreport → ?start=1) ── -->
+                            <a th:if="${h.fileType == 'sosreport' and h.status == 'SUCCESS'}"
+                               th:href="@{/sosreport/analyze/{f}(f=${h.filename})}"
+                               class="fb v" title="분석 결과 보기">
+                                <svg viewBox="0 0 12 12"><path d="M1 6s2-4 5-4 5 4 5 4-2 4-5 4-5-4-5-4z"/><circle cx="6" cy="6" r="1.5"/></svg>
+                            </a>
+                            <a th:if="${h.fileType == 'sosreport' and h.status == 'ANALYZING' and !h.fileDeleted}"
+                               th:href="@{/sosreport/analyze/{f}(f=${h.filename})}"
+                               class="fb p" title="분석 진행 확인">
+                                <svg viewBox="0 0 12 12"><circle cx="5" cy="5" r="4"/><path d="M8 8l3 3"/></svg>
+                            </a>
+                            <a th:if="${h.fileType == 'sosreport' and (h.status == 'ERROR' or h.status == 'NOT_ANALYZED') and !h.fileDeleted}"
+                               th:href="@{/sosreport/analyze/{f}(f=${h.filename},start=1)}" class="fb p"
+                               th:title="${h.status == 'ERROR'} ? 'sosreport 다시 분석' : 'sosreport 분석'"
+                               th:data-filename="${h.filename}" data-kind="sosreport"
+                               th:data-size="${h.formattedSize}" th:data-source="${h.serverName}"
+                               onclick="return window.AnalyzeConfirm ? AnalyzeConfirm.fromLink(this) : true;">
+                                <svg viewBox="0 0 12 12"><circle cx="5" cy="5" r="4"/><path d="M8 8l3 3"/></svg>
+                            </a>
+                            <a th:if="${h.fileType == 'sosreport' and !h.fileDeleted}" href="#" class="fb" title="Download"
+                               th:data-filename="${h.filename}" th:data-size="${h.formattedSize}"
+                               onclick="showDownloadModal(this.dataset.filename,this.dataset.size,'','','sosreport');return false;">
+                                <svg viewBox="0 0 12 12"><path d="M6 2v6M3 7l3 3 3-3"/><path d="M2 11h8"/></svg>
+                            </a>
+                            <a th:if="${h.fileType == 'sosreport' and !h.fileDeleted}" href="#" class="fb d" title="Delete"
+                               th:data-filename="${h.filename}"
+                               onclick="confirmSosReportDelete(this.dataset.filename);return false;">
+                                <svg viewBox="0 0 12 12"><path d="M2 3h8M5 3V2h2v1M4 3v7h4V3"/></svg>
+                            </a>
+                            <a th:if="${h.fileType == 'sosreport' and h.fileDeleted and isAdmin}" href="#" class="fb d" title="기록 영구 삭제 (관리자)"
+                               th:data-filename="${h.filename}"
+                               onclick="confirmSosReportDelete(this.dataset.filename);return false;">
+                                <svg viewBox="0 0 12 12"><path d="M2 3h8M5 3V2h2v1M4 3v7h4V3"/></svg>
+                            </a>
                             <!-- ── CoreExec (연결 해제된 실행파일) 액션 ── -->
                             <a th:if="${h.fileType == 'coreexec' and !h.fileDeleted}" href="#" class="fb" title="Download"
                                th:data-filename="${h.filename}" th:data-size="${h.formattedSize}"
@@ -956,8 +1007,8 @@
                                onclick="confirmPurge(this.dataset.filename);return false;">
                                 <svg viewBox="0 0 12 12"><path d="M2 3h8M5 3V2h2v1M4 3v7h4V3"/></svg>
                             </a>
-                            <!-- ── 분류 버튼 ── -->
-                            <a th:if="${!h.fileDeleted}" href="#" class="fb cl" title="파일 분류"
+                            <!-- ── 분류 버튼 — sosreport 는 내용으로 확인된 파일이라 다른 유형으로 내보내지 않는다(서버도 거부) ── -->
+                            <a th:if="${!h.fileDeleted and h.fileType != 'sosreport'}" href="#" class="fb cl" title="파일 분류"
                                th:attr="data-filename=${h.filename},data-current-type=${h.fileType == 'coredump' ? 'core' : (h.fileType == 'coreexec' ? 'exec' : h.fileType)},data-paired-exec=${h.pairedExecFilename != null ? h.pairedExecFilename : ''}"
                                onclick="openClassifyModal(this.dataset.filename, this.dataset.currentType, this.dataset.pairedExec); return false;">
                                 <svg viewBox="0 0 12 12"><path d="M1 3h7M1 6h5M1 9h3"/><path d="M9 5l2 2-2 2"/></svg>
@@ -1112,6 +1163,7 @@
                 <option value="heapdump">덤프파일</option>
                 <option value="gclog">GC로그</option>
                 <option value="threaddump">스레드 덤프</option>
+                <option value="sosreport">sosreport</option>
                 <option value="others">기타</option>
             </select>
         </div>
@@ -1130,6 +1182,11 @@
         </div>
         <div class="classify-note warn" id="classifyTdOut">
             스레드 덤프를 다른 유형으로 바꾸면 파일을 옮기고, 스레드 덤프 분석 결과·AI 분석을 <b>삭제</b>합니다.
+        </div>
+        <!-- sosreport 도 저장소가 다르다(2026-12-23). 들어오는 방향만 있다 -->
+        <div class="classify-note info" id="classifySosIn">
+            파일을 <b>sosreport 저장소</b>로 옮기고 sosreport 분석 대상으로 등록합니다. <code>sos report</code> 가 만든 아카이브(tar.xz · tar.gz · tar.bz2 · tar)가
+            아니면 거부됩니다. 옮긴 뒤에는 다른 유형으로 되돌릴 수 없고, 원래 유형의 기록은 함께 정리됩니다.
         </div>
         <div class="exec-pair-section classify-field" id="execPairSection" style="display:none">
             <label for="execPairSelect">연결할 실행파일 <span class="exec-pair-notice">(선택)</span></label>
@@ -1222,11 +1279,12 @@ var MAX_UPLOAD_GB    = /*[[${maxUploadSizeGb}]]*/ 5;
 var ALLOW_ALL_EXT    = /*[[${allowAllExtensions}]]*/ false;
 /*]]>*/
 </script>
-<script src="/js/upload-queue.js?v=2026-12-23"></script>
+<script src="/js/upload-name.js?v=2026-12-24"></script>
+<script src="/js/upload-queue.js?v=2026-12-24"></script>
 <script src="/js/analyze-confirm.js?v=2026-12-23"></script>
 <script src="/js/table-grid.js?v=2026-09-13"></script>
 <script src="/js/select-mode.js?v=2026-08-02"></script>
-<script src="/js/name-tip.js?v=2026-11-03"></script>
+<script src="/js/name-tip.js?v=2026-12-23"></script>
 <script>
 var _delTarget = '';
 var _delIsCore = false;
@@ -1249,13 +1307,20 @@ function confirmCoreDumpDelete(filename) {
     document.getElementById('deleteModal').classList.add('open');
 }
 var _delIsGc = false;
-/* 자체 저장소를 가진 유형의 삭제 API — GC 로그 기본, 스레드 덤프는 confirmThreadDumpDelete 가 바꾼다 */
+/* 자체 저장소를 가진 유형의 삭제 API — GC 로그 기본, 스레드 덤프·sosreport 는 confirmThreadDumpDelete·confirmSosReportDelete 가 바꾼다 */
 var _delStoreApi = '/api/gc-log/', _delStoreLabel = 'GC 로그';
 function confirmThreadDumpDelete(filename) {
     _delTarget = filename; _delIsCore = false; _delIsGc = true;
     _delStoreApi = '/api/thread-dump/'; _delStoreLabel = '스레드 덤프';
     document.getElementById('delFileName').textContent = filename;
     document.getElementById('delModalNote').textContent = '스레드 덤프 파일과 분석 결과·AI 분석이 함께 삭제됩니다.';
+    document.getElementById('deleteModal').classList.add('open');
+}
+function confirmSosReportDelete(filename) {
+    _delTarget = filename; _delIsCore = false; _delIsGc = true;
+    _delStoreApi = '/api/sosreport/'; _delStoreLabel = 'sosreport';
+    document.getElementById('delFileName').textContent = filename;
+    document.getElementById('delModalNote').textContent = 'sosreport 파일과 분석 결과·AI 분석이 함께 삭제됩니다.';
     document.getElementById('deleteModal').classList.add('open');
 }
 function confirmGcLogDelete(filename) {
@@ -1341,11 +1406,13 @@ var _dlFilename = '';
 var _dlIsCore = false;
 var _dlIsGc = false;
 var _dlIsTd = false;
+var _dlIsSos = false;
 function showDownloadModal(filename, size, origSize, gzSize, isCore) {
     _dlFilename = filename;
-    _dlIsGc = isCore === 'gclog';           // 5번째 인자: true=코어, 'gclog'=GC 로그, 'threaddump'=스레드 덤프
+    _dlIsGc = isCore === 'gclog';           // 5번째 인자: true=코어, 'gclog'=GC 로그, 'threaddump'=스레드 덤프, 'sosreport'=sosreport
     _dlIsTd = isCore === 'threaddump';
-    _dlIsCore = !_dlIsGc && !_dlIsTd && !!isCore;
+    _dlIsSos = isCore === 'sosreport';
+    _dlIsCore = !_dlIsGc && !_dlIsTd && !_dlIsSos && !!isCore;
     document.getElementById('dlModalFilename').textContent = filename;
     var hasGz = origSize && origSize.length > 0 && gzSize && gzSize.length > 0;
     document.getElementById('dlModalSizeRow').style.display = hasGz ? 'none' : 'flex';
@@ -1367,6 +1434,7 @@ function closeDownloadModal() {
 function downloadUrlOf(filename, kind) {
     return kind === 'gclog' ? '/api/gc-log/download/' + encodeURIComponent(filename)
          : kind === 'threaddump' ? '/api/thread-dump/download/' + encodeURIComponent(filename)
+         : kind === 'sosreport' ? '/api/sosreport/download/' + encodeURIComponent(filename)
          : kind === 'core'  ? '/api/core-dump/download/' + encodeURIComponent(filename)
          : '/download/' + encodeURIComponent(filename);
 }
@@ -1377,7 +1445,7 @@ function downloadUrlOf(filename, kind) {
 document.getElementById('btnConfirmDl').onclick = function() {
     if (!_dlFilename) return;
     var filename = _dlFilename;
-    var kind = _dlIsTd ? 'threaddump' : (_dlIsGc ? 'gclog' : (_dlIsCore ? 'core' : 'heap'));
+    var kind = _dlIsSos ? 'sosreport' : _dlIsTd ? 'threaddump' : (_dlIsGc ? 'gclog' : (_dlIsCore ? 'core' : 'heap'));
     closeDownloadModal();
     Common.downloadFile(downloadUrlOf(filename, kind), { fallbackName: filename })
         .catch(function(e) {
@@ -1419,6 +1487,7 @@ function submitBulkDownload() {
         var fileType = tr ? tr.getAttribute('data-file-type') : 'heapdump';
         var kind = fileType === 'gclog' ? 'gclog'
                  : fileType === 'threaddump' ? 'threaddump'
+                 : fileType === 'sosreport' ? 'sosreport'
                  : (fileType === 'coredump' || fileType === 'coreexec') ? 'core' : 'heap';
         return { filename: c.value, url: downloadUrlOf(c.value, kind) };
     });
@@ -1484,10 +1553,11 @@ function submitBulkDelete() {
     // GC 로그는 저장소·API 가 달라 따로 보낸다(파일+분석 결과 삭제). 힙 일괄 삭제 API 로 보내면 '파일 없음' 으로 실패한다
     var isGcRow = function(c) { var tr = c.closest('tr'); return tr && tr.getAttribute('data-file-type') === 'gclog'; };
     var isTdRow = function(c) { var tr = c.closest('tr'); return tr && tr.getAttribute('data-file-type') === 'threaddump'; };
-    // 스레드 덤프도 자체 저장소 — GC 로그와 같은 방식으로 건별 DELETE 한다
-    var gcFiles = sel.filter(function(c) { return isGcRow(c) || isTdRow(c); })
-        .map(function(c) { return { name: c.value, api: isTdRow(c) ? '/api/thread-dump/' : '/api/gc-log/' }; });
-    sel = sel.filter(function(c) { return !isGcRow(c) && !isTdRow(c); });
+    var isSosRow = function(c) { var tr = c.closest('tr'); return tr && tr.getAttribute('data-file-type') === 'sosreport'; };
+    // 스레드 덤프·sosreport 도 자체 저장소 — GC 로그와 같은 방식으로 건별 DELETE 한다
+    var gcFiles = sel.filter(function(c) { return isGcRow(c) || isTdRow(c) || isSosRow(c); })
+        .map(function(c) { return { name: c.value, api: isSosRow(c) ? '/api/sosreport/' : isTdRow(c) ? '/api/thread-dump/' : '/api/gc-log/' }; });
+    sel = sel.filter(function(c) { return !isGcRow(c) && !isTdRow(c) && !isSosRow(c); });
     var liveFiles = sel.filter(function(c) { return c.getAttribute('data-deleted') !== 'true'; }).map(function(c) { return c.value; });
     var deletedFiles = sel.filter(function(c) { return c.getAttribute('data-deleted') === 'true'; }).map(function(c) { return c.value; });
     var btn = document.getElementById('bulkDelConfirmBtn');
@@ -1543,14 +1613,6 @@ function submitBulkDelete() {
 var _activeTab = 'all';
 
 window.onUploadQueueDone = function() {
-    var items = typeof UploadQueue !== 'undefined' ? UploadQueue.getLastQueueTypes() : [];
-    // sosreport 는 대시보드·Files 목록에 나오지 않는다 — 그것만 올렸으면 전용 화면으로 보낸다(2026-12-23)
-    var doneSos = items.filter(function(i) { return i.fileType === 'sosreport' && i.status === 'done'; });
-    if (doneSos.length > 0 && items.every(function(i) { return i.fileType === 'sosreport' || i.status !== 'done'; })) {
-        var surl = doneSos.length === 1 ? '/sosreport/analyze/' + encodeURIComponent(doneSos[0].filename) + '?start=1' : '/sosreport';
-        window.location.href = window.Common && Common.appPath ? Common.appPath(surl) : surl;
-        return;
-    }
     window.location.reload();
 };
 
@@ -1560,14 +1622,14 @@ function onTabClick(btn) {
     document.querySelectorAll('.type-tab').forEach(function(t) { t.classList.remove('active'); });
     btn.classList.add('active');
     revealTypeTab(btn);
-    var modeMap = { all: 'auto', heapdump: 'heapdump', coredump: 'coredump', gclog: 'gclog', threaddump: 'threaddump', others: 'auto' };
+    var modeMap = { all: 'auto', heapdump: 'heapdump', coredump: 'coredump', gclog: 'gclog', threaddump: 'threaddump', sosreport: 'sosreport', others: 'auto' };
     if (typeof UploadQueue !== 'undefined') UploadQueue.setUploadMode(modeMap[_activeTab] || 'auto');
     var fi = document.querySelectorAll('#fileInput, #fileInputBanner');
     fi.forEach(function(el) { el.setAttribute('accept', acceptForTab(_activeTab)); });
     var table = document.getElementById('filesTable');
     if (table) {
-        // AI 인사이트 열은 힙 분석 전용 — Others·GC Log·Thread Dump 탭에서는 숨긴다
-        if (_activeTab === 'others' || _activeTab === 'gclog' || _activeTab === 'threaddump') table.classList.add('hide-ai-col');
+        // AI 인사이트 열은 힙 분석 전용 — Others·GC Log·Thread Dump·sosreport 탭에서는 숨긴다
+        if (_activeTab === 'others' || _activeTab === 'gclog' || _activeTab === 'threaddump' || _activeTab === 'sosreport') table.classList.add('hide-ai-col');
         else table.classList.remove('hide-ai-col');
     }
     applyFilter();
@@ -1602,22 +1664,25 @@ function syncTypeTabsFade() {
 
 /** 탭별 파일 선택 필터 — 코어·GC 로그 탭은 확장자가 제각각(core.1234, gc.log.3)이라 제한하지 않는다. */
 function acceptForTab(tab) {
+    if (tab === 'sosreport') return '.xz,.gz,.bz2,.tar,.txz,.tgz';   // /sosreport 업로드와 같은 목록
     if (tab === 'coredump' || tab === 'gclog' || tab === 'threaddump') return '';   // 이름·확장자가 제각각 — 서버가 내용을 확인한다
-    return ALLOW_ALL_EXT ? '' : '.hprof,.bin,.dump,.gz,.log,.gclog,.txt,.out,.tdump';
+    return ALLOW_ALL_EXT ? '' : '.hprof,.bin,.dump,.gz,.log,.gclog,.txt,.out,.tdump,.xz,.bz2,.tar,.txz,.tgz';
 }
 
 function updateTabCounts(rows) {
-    var heap = 0, core = 0, gc = 0, td = 0, others = 0;
+    var heap = 0, core = 0, gc = 0, td = 0, sos = 0, others = 0;
     rows.forEach(function(r) {
         var t = r.getAttribute('data-file-type') || 'heapdump';
         if (t === 'coredump' || t === 'core' || t === 'coreexec' || t === 'exec') core++;
         else if (t === 'gclog') gc++;
         else if (t === 'threaddump') td++;
+        else if (t === 'sosreport') sos++;
         else if (t === 'others') others++;
         else heap++;
     });
-    document.getElementById('tabCntAll').textContent    = heap + core + gc + td + others;
+    document.getElementById('tabCntAll').textContent    = heap + core + gc + td + others + sos;
     document.getElementById('tabCntTd').textContent     = td;
+    document.getElementById('tabCntSos').textContent    = sos;
     document.getElementById('tabCntHeap').textContent   = heap;
     document.getElementById('tabCntCore').textContent   = core;
     document.getElementById('tabCntGc').textContent     = gc;
@@ -1658,10 +1723,12 @@ function onClassifyTypeChange() {
     var gcIn = document.getElementById('classifyGcIn'), gcOut = document.getElementById('classifyGcOut');
     if (gcIn) gcIn.classList.toggle('show', type === 'gclog' && _classifyCurrentType !== 'gclog');
     // GC 로그 → 스레드 덤프는 힙덤프 저장소를 거치지 않는다 — 그 경우는 아래 스레드 덤프 안내가 대신한다
-    if (gcOut) gcOut.classList.toggle('show', _classifyCurrentType === 'gclog' && type !== 'gclog' && type !== 'threaddump');
+    if (gcOut) gcOut.classList.toggle('show', _classifyCurrentType === 'gclog' && type !== 'gclog' && type !== 'threaddump' && type !== 'sosreport');
     var tdIn = document.getElementById('classifyTdIn'), tdOut = document.getElementById('classifyTdOut');
     if (tdIn) tdIn.classList.toggle('show', type === 'threaddump' && _classifyCurrentType !== 'threaddump');
-    if (tdOut) tdOut.classList.toggle('show', _classifyCurrentType === 'threaddump' && type !== 'threaddump');
+    if (tdOut) tdOut.classList.toggle('show', _classifyCurrentType === 'threaddump' && type !== 'threaddump' && type !== 'sosreport');
+    var sosIn = document.getElementById('classifySosIn');
+    if (sosIn) sosIn.classList.toggle('show', type === 'sosreport');
     document.getElementById('execPairSection').style.display = (type === 'core') ? '' : 'none';
     // 실행파일 연결된 코어파일을 다른 유형으로 변경 시 경고
     var warn = document.getElementById('classifyExecWarn');
@@ -1918,7 +1985,7 @@ function loadOpenGroups() {
     } catch (err) { Common.logIgnored('[Files] 묶음 펼침 상태 읽기', err); }
 }
 
-// 말줄임된 파일명 — 마우스를 올리면 전체 이름, 클릭하면 고정·복사
+// 말줄임된 파일명 — 마우스를 올리면 전체 이름·복사. 클릭은 결과가 있으면 결과 보기로 이동, 없으면 고정
 var _nameTip = window.NameTip ? NameTip.attach({
     root: document.getElementById('fileTableBody'),
     selector: '.fname',
@@ -2023,13 +2090,13 @@ function initRows() {
         document.querySelectorAll('.type-tab').forEach(function(t) { t.classList.remove('active'); });
         savedTabBtn.classList.add('active');
         revealTypeTab(savedTabBtn);
-        var modeMap = { heapdump: 'heapdump', coredump: 'coredump', gclog: 'gclog', threaddump: 'threaddump', others: 'auto' };
+        var modeMap = { heapdump: 'heapdump', coredump: 'coredump', gclog: 'gclog', threaddump: 'threaddump', sosreport: 'sosreport', others: 'auto' };
         if (typeof UploadQueue !== 'undefined') UploadQueue.setUploadMode(modeMap[_activeTab] || 'auto');
         document.querySelectorAll('#fileInput, #fileInputBanner').forEach(function(el) {
             el.setAttribute('accept', acceptForTab(_activeTab));
         });
         var table = document.getElementById('filesTable');
-        if (table && (_activeTab === 'others' || _activeTab === 'gclog' || _activeTab === 'threaddump')) table.classList.add('hide-ai-col');
+        if (table && (_activeTab === 'others' || _activeTab === 'gclog' || _activeTab === 'threaddump' || _activeTab === 'sosreport')) table.classList.add('hide-ai-col');
     }
     // <head> 스크립트가 첫 페인트용으로 붙인 AI 열 숨김 — 위에서 표의 hide-ai-col 로 넘겨받았으니 지운다(같은 프레임이라 화면 변화 없음)
     document.documentElement.classList.remove('files-hide-ai');
@@ -2039,13 +2106,14 @@ function initRows() {
 
 // 순번(#) = 유형 접두 + 카테고리별 "날짜 오름차순 고정 순위"(가장 오래된 파일 = 1).
 // 정렬/필터/페이지/페어링과 무관한 안정적 식별자 → 한 번만(initRows) 계산해 셀에 고정.
-// 카테고리: H=Heapdump, C=Corefile(coredump/core), E=실행파일(exec/coreexec), G=GC 로그, T=스레드 덤프, O=Others.
+// 카테고리: H=Heapdump, C=Corefile(coredump/core), E=실행파일(exec/coreexec), G=GC 로그, T=스레드 덤프, S=sosreport, O=Others.
 //   ⚠ 이 매핑은 탭 필터 로직(applyFilter)과 동기 유지(단 exec/coreexec 는 coredump 탭에 함께 노출).
 function categoryOf(t) {
     t = t || 'heapdump';
     if (t === 'others') return 'O';
     if (t === 'gclog') return 'G';
     if (t === 'threaddump') return 'T';
+    if (t === 'sosreport') return 'S';
     if (t === 'exec' || t === 'coreexec') return 'E';
     if (t === 'coredump' || t === 'core') return 'C';
     return 'H';
@@ -2054,7 +2122,7 @@ function assignStableNumbers() {
     // top-level 행 + 페어링된 exec 서브행(연결 상태)까지 모두 포함 → 연결/연결해제에도 E 순번 유지.
     var all = _grid.allRows.slice();
     Object.keys(_subrowMap).forEach(function(k) { _subrowMap[k].forEach(function(r) { all.push(r); }); });
-    var groups = { H: [], C: [], E: [], G: [], T: [], O: [] };
+    var groups = { H: [], C: [], E: [], G: [], T: [], O: [], S: [] };
     all.forEach(function(row) {
         if (row.getAttribute('data-deleted') === 'true') return;   // 삭제 행은 순번 미부여
         groups[categoryOf(row.getAttribute('data-file-type'))].push(row);

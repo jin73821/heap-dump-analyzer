@@ -1,5 +1,7 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.CommandLineSecrets;
+import com.heapdump.analyzer.util.StoreFiles;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.SerializationFeature;
 import com.heapdump.analyzer.config.HeapDumpConfig;
@@ -329,7 +331,7 @@ public class CoreDumpAnalyzerService {
         Path target = new File(dumpFilesDir(), name).toPath();
         Files.createDirectories(target.getParent());
         try {
-            Files.move(temp.toPath(), target);   // REPLACE_EXISTING 없음 — 있으면 FileAlreadyExistsException
+            StoreFiles.moveNoReplace(temp.toPath(), target);   // 있으면 FileAlreadyExistsException
         } catch (FileAlreadyExistsException e) {
             throw new IllegalStateException("같은 이름의 파일이 이미 있습니다: " + name);
         }
@@ -394,6 +396,20 @@ public class CoreDumpAnalyzerService {
         throw new IllegalStateException("같은 이름의 실행 파일 '" + execFilename + "' 이(가) 이미 있고 내용이 다릅니다"
                 + (users.isEmpty() ? "" : " (다른 코어 덤프가 사용 중)")
                 + ". 파일 이름을 바꿔 올리거나 목록의 실행 파일을 고르세요.");
+    }
+
+    /**
+     * 올리기 <b>전에</b> 보는 실행 파일 이름 충돌 — 내용은 아직 모르므로 크기로 가른다.
+     * 크기가 같으면 같은 파일일 수 있어(REUSE) 충돌로 보지 않고, 실제 판정은 받은 뒤 {@link #planExecPlacement} 가 한다.
+     *
+     * @param coreFilename 연결할 서버의 코어. 새 코어와 함께 올리면 null
+     */
+    public boolean execNameConflicts(String coreFilename, String execFilename, long size) {
+        File target = new File(dumpFilesDir(), execFilename);
+        if (!target.exists()) return false;
+        if (isCoreDumpEntry(execFilename)) return true;
+        if (coreFilename != null && coresUsingExec(execFilename).equals(Set.of(coreFilename))) return false;
+        return target.length() != size;
     }
 
     /** {@link #planExecPlacement} 결과대로 실행 파일을 둔다. REUSE 면 받은 파일을 지운다. */
@@ -1867,7 +1883,7 @@ public class CoreDumpAnalyzerService {
         return llmConfig.callLlmAnalysis(prompt);
     }
 
-    /** CoreDumpAnalysisResult → LLM 프롬프트(순수 JSON 응답 지시 포함). */
+    /** CoreDumpAnalysisResult → LLM 프롬프트(순수 JSON 응답 지시 포함). 명령줄·인자의 비밀값은 가린다(S8-001, 함정 147). */
     public String buildCrashPrompt(CoreDumpAnalysisResult r) {
         StringBuilder sb = new StringBuilder();
         sb.append("당신은 리눅스 코어 덤프(GDB) 분석 전문가입니다. ")
@@ -1876,7 +1892,7 @@ public class CoreDumpAnalyzerService {
         sb.append("== 크래시 개요 ==\n");
         sb.append("시그널: ").append(nz(r.getCrashSignal()))
           .append(r.getSignalDescription() != null ? " (" + r.getSignalDescription() + ")" : "").append('\n');
-        if (r.getCoreProgramName() != null) sb.append("실행 명령: ").append(r.getCoreProgramName()).append('\n');
+        if (r.getCoreProgramName() != null) sb.append("실행 명령: ").append(CommandLineSecrets.mask(r.getCoreProgramName())).append('\n');
         if (r.getExecutableName() != null)  sb.append("실행 파일: ").append(r.getExecutableName()).append('\n');
         if (r.getGdbVersion() != null)      sb.append("GDB 버전: ").append(r.getGdbVersion()).append('\n');
         if (r.isSelfRaisedSignal()) {
@@ -1917,7 +1933,7 @@ public class CoreDumpAnalyzerService {
                 sb.append("Frame #0 심볼 없음 — 주소만 존재(정확한 함수/라인 단정 불가).\n");
             }
             sb.append("함수: ").append(nz(f0.getFunction()));
-            if (f0.getArgs() != null && !f0.getArgs().isBlank()) sb.append(" (").append(f0.getArgs()).append(')');
+            if (f0.getArgs() != null && !f0.getArgs().isBlank()) sb.append(" (").append(CommandLineSecrets.mask(f0.getArgs())).append(')');
             sb.append('\n');
             if (f0.getLocation() != null) sb.append("위치: ").append(f0.getLocation()).append('\n');
             if (f0.getLibrary() != null)  sb.append("라이브러리: ").append(f0.getLibrary()).append('\n');

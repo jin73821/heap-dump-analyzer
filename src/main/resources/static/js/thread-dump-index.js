@@ -116,7 +116,8 @@
         return '업로드 실패 (HTTP ' + status + ')';
     }
 
-    function uploadOne(file, serverName, onProgress) {
+    /** name = 저장할 이름(중복이면 시각을 붙인 이름). */
+    function uploadOne(file, name, serverName, onProgress) {
         return new Promise(function (resolve) {
             var xhr = new XMLHttpRequest();
             xhr.open('POST', '/api/thread-dump/upload');
@@ -125,13 +126,19 @@
             xhr.upload.addEventListener('progress', function (ev) { if (ev.lengthComputable) onProgress(ev.loaded / ev.total); });
             xhr.addEventListener('load', function () {
                 var body = readJsonSafe(xhr.responseText);
-                if (xhr.status >= 200 && xhr.status < 300 && body && body.success) resolve({ ok: true, name: body.filename || file.name });
-                else resolve({ ok: false, name: file.name, msg: httpMsg(xhr.status, body) });
+                if (xhr.status >= 200 && xhr.status < 300 && body && body.success) resolve({ ok: true, name: body.filename || name });
+                else if (xhr.status === 409) {
+                    // 확인과 저장 사이에 같은 이름이 생겼다 — 새 이름을 고르면 이 파일만 다시 보낸다
+                    UploadName.askAfterConflict(name, body).then(function (newName) {
+                        resolve(newName ? uploadOne(file, newName, serverName, onProgress) : { ok: false, name: name, msg: httpMsg(xhr.status, body) });
+                    });
+                }
+                else resolve({ ok: false, name: name, msg: httpMsg(xhr.status, body) });
             });
-            xhr.addEventListener('error', function () { resolve({ ok: false, name: file.name, msg: '네트워크 오류' }); });
-            xhr.addEventListener('abort', function () { resolve({ ok: false, name: file.name, msg: '취소됨' }); });
+            xhr.addEventListener('error', function () { resolve({ ok: false, name: name, msg: '네트워크 오류' }); });
+            xhr.addEventListener('abort', function () { resolve({ ok: false, name: name, msg: '취소됨' }); });
             var fd = new FormData();
-            fd.append('threadDumpFile', file, file.name);
+            fd.append('threadDumpFile', file, name);
             if (serverName) fd.append('serverName', serverName);
             xhr.send(fd);
         });
@@ -142,17 +149,22 @@
         _uploading = true;
         var btn = byId('thdUploadBtn'), label = byId('thdUploadLabel'), fill = byId('thdUploadFill');
         var serverName = (byId('thdServerName').value || '').trim();
-        var files = _files.slice(), results = [];
+        var picked = _files.slice(), files = [], results = [];
         btn.disabled = true;
         var err = byId('thdUploadErr'); if (err) { err.classList.remove('visible'); err.innerHTML = ''; }
         var step = function (i) {
             if (i >= files.length) { finishUpload(results); return; }
             label.textContent = '업로드 중 ' + (i + 1) + '/' + files.length + ' …';
-            uploadOne(files[i], serverName, function (ratio) {
+            uploadOne(files[i].file, files[i].name, serverName, function (ratio) {
                 if (fill) fill.style.width = Math.round(100 * (i + ratio) / files.length) + '%';
             }).then(function (r) { results.push(r); step(i + 1); });
         };
-        step(0);
+        // 같은 이름이 있으면 전송 전에 묻는다 — 건너뛴 파일은 빼고 올린다
+        UploadName.resolve(picked.map(function (f) { return { type: 'threaddump', name: f.name, size: f.size }; })).then(function (names) {
+            picked.forEach(function (f, i) { if (!names[i].skip) files.push({ file: f, name: names[i].name }); });
+            if (!files.length) { _uploading = false; setCta(); return; }
+            step(0);
+        });
     }
 
     function finishUpload(results) {

@@ -1,5 +1,12 @@
 package com.heapdump.analyzer.service;
 
+import java.nio.file.FileAlreadyExistsException;
+import java.util.UUID;
+import java.util.function.Predicate;
+import java.time.LocalDateTime;
+import com.heapdump.analyzer.util.DuplicateNameException;
+import com.heapdump.analyzer.util.StoreFiles;
+import com.heapdump.analyzer.util.UniqueNames;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.HeapAnalysisResult;
 import com.heapdump.analyzer.model.HeapDumpFile;
@@ -40,7 +47,7 @@ import java.util.zip.GZIPOutputStream;
  * 책임:
  *   - 디렉토리 helper: dumpFilesDirectory / tmpDirectory / resultDirectory / resultJsonFile
  *   - 파일명 유틸: isValidHeapDumpFile / stripExtension / getExtension
- *   - 중복 검사: computePartialHash / generateUniqueName / checkDuplicate
+ *   - 중복 검사: computePartialHash / checkDuplicate (바꿀 이름은 util/UniqueNames)
  *   - 조회: listFiles / getFile
  *   - I/O: uploadFile / deleteFile / compressDumpFile / decompressDumpFile / cleanupDuplicateGzFiles
  *
@@ -174,19 +181,6 @@ public class FileManagementService {
         return sb.toString();
     }
 
-    public String generateUniqueName(String filename, File directory) {
-        String base = stripExtension(filename);
-        String ext = getExtension(filename);
-        int counter = 2;
-        String candidate;
-        do {
-            candidate = base + "_" + counter + "." + ext;
-            counter++;
-        } while (new File(directory, candidate).exists()
-                || new File(directory, candidate + ".gz").exists());
-        return candidate;
-    }
-
     public Map<String, String> checkDuplicate(String filename, long fileSize, String partialHash) {
         return checkDuplicate(filename, fileSize, partialHash, false);
     }
@@ -216,7 +210,8 @@ public class FileManagementService {
             }
 
             String existingDisplayName = isGz ? fName.substring(0, fName.length() - 3) : fName;
-            if (existingDisplayName.equals(filename)) {
+            // X 와 X.gz 는 같은 덤프다 — 올리는 쪽이 .gz 여도 목록 이름으로 견준다
+            if (existingDisplayName.equals(com.heapdump.analyzer.util.FileTypeRules.listingName(filename)) || fName.equals(filename)) {
                 nameMatch = true;
             }
 
@@ -238,10 +233,9 @@ public class FileManagementService {
         if (nameMatch) {
             result.put("status", "DUPLICATE_NAME");
             result.put("existingFilename", filename);
-            result.put("suggestedName", generateUniqueName(filename, dir));
-            // suggestedName 은 2026-05-06 정책 변경(동일 이름 차단) 이후 클라이언트가 쓰지 않는다(자동 이름 변경 없음).
+            result.put("suggestedName", UniqueNames.timestamped(filename, LocalDateTime.now(), UniqueNames.inHeapDir(dir)));
             // 운영 로그(사용자 포함)는 HeapFileApiController.checkUploadDuplicate 가 남긴다 — 여기는 상세만.
-            logger.debug("[Upload Check] Name conflict: '{}' (suggestedName={} — unused by client)", filename, result.get("suggestedName"));
+            logger.debug("[Upload Check] Name conflict: '{}' (suggestedName={})", filename, result.get("suggestedName"));
             return result;
         }
 
@@ -305,6 +299,15 @@ public class FileManagementService {
      * @return 저장된 파일명 (path 제거된)
      */
     public String uploadFile(MultipartFile file, boolean allowAllExtensions) throws IOException {
+        return uploadFile(file, allowAllExtensions, n -> false, null);
+    }
+
+    /**
+     * @param preserved     파일은 없는데 분석 결과가 남은 이름인가 — 그대로 저장하면 옛 결과가 새 파일의 것처럼 보인다
+     * @param purgeAnalysis 그 결과를 지우는 동작(사용자가 고른 경우만). null 이면 저장하지 않고 {@link DuplicateNameException}
+     */
+    public String uploadFile(MultipartFile file, boolean allowAllExtensions,
+                             Predicate<String> preserved, java.util.function.Consumer<String> purgeAnalysis) throws IOException {
         if (file.isEmpty()) {
             logger.warn("[Upload] Rejected: empty file");
             throw new IllegalArgumentException("File is empty");
@@ -337,26 +340,65 @@ public class FileManagementService {
         File dumpDir = dumpFilesDirectory();
         Files.createDirectories(dumpDir.toPath());
 
-        if (Files.exists(dumpDir.toPath().resolve(filename))
-                || Files.exists(dumpDir.toPath().resolve(filename + ".gz"))) {
-            logger.warn("[Upload] Rejected: same filename already exists '{}' (dumpfiles{}) — not renamed, not overwritten",
-                    filename, Files.exists(dumpDir.toPath().resolve(filename)) ? "" : ", as .gz");
-            throw new IllegalArgumentException(
-                    "동일한 이름의 파일이 이미 존재합니다: '" + filename + "'. 다른 이름으로 변경 후 업로드해 주세요.");
-        }
+        Predicate<String> taken = UniqueNames.inHeapDir(dumpDir);
+        Predicate<String> unusable = taken.or(preserved);   // 제안하는 이름은 둘 다 피한다
+        if (taken.test(filename)) throw duplicateName(filename, unusable);
+        if (purgeAnalysis == null && preserved.test(filename)) throw preservedAnalysis(filename, unusable);
 
+        // tmp/ 에 다 받은 뒤에만 옮긴다 — 받는 도중의 파일이 목록에 보이거나, 디스크 부족으로 끊긴 반쪽 파일이 남아
+        // 같은 이름의 재업로드를 막지 않게 한다. 남은 .part 는 기동 시 cleanupTmpDir 가 지운다
         Path target = dumpDir.toPath().resolve(filename);
-        try {
-            Files.copy(file.getInputStream(), target);
+        Files.createDirectories(tmpDirectory().toPath());
+        Path part = tmpDirectory().toPath().resolve("upload-" + UUID.randomUUID() + ".part");
+        try (InputStream in = file.getInputStream()) {
+            Files.copy(in, part);
+            synchronized (uploadPlaceLock) {   // X 와 X.gz 를 동시에 올리면 이름이 달라 이동만으로는 막히지 않는다
+                if (taken.test(filename)) throw duplicateName(filename, unusable);
+                if (preserved.test(filename)) {
+                    if (purgeAnalysis == null) throw preservedAnalysis(filename, unusable);
+                    purge(filename, preserved, purgeAnalysis);   // 다 받은 뒤, 넣기 직전에만 지운다
+                }
+                StoreFiles.moveNoReplace(part, target);
+            }
+        } catch (FileAlreadyExistsException e) {
+            throw duplicateName(filename, unusable);
         } catch (IOException e) {
             logger.error("[Upload] Failed to write file '{}' to dumpfiles: {}", filename, e.getMessage(), e);
             throw e;
+        } finally {
+            Files.deleteIfExists(part);
         }
 
         long writtenSize = Files.size(target);
         logger.info("[Upload] Completed: filename={}, writtenSize={}, path={} (dumpfiles)",
                 filename, FormatUtils.formatBytes(writtenSize), target.toAbsolutePath());
         return filename;
+    }
+
+    private final Object uploadPlaceLock = new Object();
+
+    /** 남은 분석 결과를 지운다. 지워지지 않았으면 파일을 넣지 않는다 — 넣으면 옛 결과가 새 파일에 붙는다. */
+    private static void purge(String filename, Predicate<String> preserved, java.util.function.Consumer<String> purgeAnalysis) throws IOException {
+        String failed = "기존 분석 결과를 지우지 못해 업로드하지 않았습니다: " + filename;
+        try {
+            purgeAnalysis.accept(filename);
+        } catch (RuntimeException e) {
+            throw new IOException(failed, e);
+        }
+        if (preserved.test(filename)) throw new IOException(failed);
+    }
+
+    private DuplicateNameException preservedAnalysis(String filename, Predicate<String> unusable) {
+        logger.warn("[Upload] Rejected: preserved analysis exists for '{}' (dump file deleted) — not stored", filename);
+        return new DuplicateNameException("지운 파일의 분석 결과가 같은 이름으로 남아 있습니다: '" + filename
+                + "'. 이름을 바꾸거나 기존 분석 결과를 지운 뒤 업로드해 주세요.",
+                UniqueNames.timestamped(filename, LocalDateTime.now(), unusable), true);
+    }
+
+    private DuplicateNameException duplicateName(String filename, Predicate<String> taken) {
+        logger.warn("[Upload] Rejected: same filename already exists '{}' (dumpfiles, .gz pair included) — not overwritten", filename);
+        return new DuplicateNameException("동일한 이름의 파일이 이미 존재합니다: '" + filename + "'. 다른 이름으로 변경 후 업로드해 주세요.",
+                UniqueNames.timestamped(filename, LocalDateTime.now(), taken));
     }
 
     /**

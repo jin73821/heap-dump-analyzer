@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ko">
+<!-- 화면 소개 모달 공용 조각 (2026-12-24, 단계 넘김형) — 코어 덤프 · GC 로그 · 스레드 덤프 · sosreport 목록 화면이 쓴다.
+     쓰는 화면은 ① <head> 에 /css/page-intro.css ② <body th:data-page-intro="${pageIntroShow} ? 'show' : 'hidden'">
+     ③ .topbar-title 바로 뒤에 help ④ 본문 끝에 modal(화면 키, 제목, 장 조각) ⑤ /js/page-intro.js 를 넣는다.
+     화면 키는 UserService.IntroPage 와 같아야 한다. 규약은 docs/guide/FRONTEND.md '화면 소개 모달'. -->
+<body>
+
+<button th:fragment="help" type="button" class="pi-help-btn" id="pageIntroHelpBtn" aria-haspopup="dialog"
+        aria-label="화면 소개 다시 보기" title="화면 소개 다시 보기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg><span class="pi-help-txt">화면 소개</span></button>
+
+<div th:fragment="modal(page, title, slides)" id="pageIntroModal" class="modal-ov pi-modal" th:attr="data-intro-page=${page}"
+     role="dialog" aria-modal="true" aria-labelledby="piHeading">
+    <div class="modal-box" id="piBox" tabindex="-1">
+        <div class="pi-head">
+            <h2 class="pi-heading" id="piHeading" th:text="${title}">소개</h2>
+            <span class="pi-count" id="piCount" aria-live="polite">1 / 4</span>
+            <button type="button" class="pi-x" id="piClose" aria-label="닫기">×</button>
+        </div>
+        <div class="pi-body" id="piBody">
+            <th:block th:replace="${slides}"></th:block>
+        </div>
+        <div class="pi-foot">
+            <label class="pi-check"><input type="checkbox" id="piHide">더 이상 보지 않기</label>
+            <div class="pi-dots" id="piDots">
+                <button type="button" class="pi-dot is-on" data-step="0" aria-label="1번째 장"></button>
+                <button type="button" class="pi-dot" data-step="1" aria-label="2번째 장"></button>
+                <button type="button" class="pi-dot" data-step="2" aria-label="3번째 장"></button>
+                <button type="button" class="pi-dot" data-step="3" aria-label="4번째 장"></button>
+            </div>
+            <div class="pi-btns">
+                <button type="button" class="pi-btn" id="piPrev" hidden>이전</button>
+                <button type="button" class="pi-btn pi-primary" id="piNext">다음</button>
+                <button type="button" class="pi-btn pi-primary" id="piOk" hidden>확인</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ── 화면별 장 (각 4장 — 점 4개와 맞춘다) ── -->
+<th:block th:fragment="coreSlides">
+    <section class="pi-slide is-on" data-step="0">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art">
+            <div class="pi-col">
+                <div class="pi-sig pi-a1">SIGSEGV</div>
+                <div class="pi-tile pi-shake"><b class="pi-mono">myapp</b><span>실행 중인 프로세스</span></div>
+            </div>
+            <div class="pi-line pi-ln pi-line-dump"></div>
+            <div class="pi-col pi-a3 pi-col-file">
+                <svg width="54" height="66" viewBox="0 0 54 66"><path d="M3 3h32l16 16v44H3z" fill="#fff" stroke="#2563EB" stroke-width="2"/><path d="M35 3v16h16" fill="none" stroke="#2563EB" stroke-width="2"/><path d="M12 32h30M12 41h30M12 50h20" stroke="#93B4F5" stroke-width="2"/></svg>
+                <div class="pi-mono">core.12345</div>
+            </div>
+        </div></div>
+        <h3 class="pi-h">코어 덤프란</h3>
+        <p class="pi-p">프로그램이 비정상 종료되는 순간의 메모리를 통째로 남긴 파일입니다. 이 화면은 그 파일을 gdb 로 열어 어디서, 왜 죽었는지 찾아 줍니다.</p>
+    </section>
+    <section class="pi-slide" data-step="1">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-wrap">
+            <div class="pi-tile is-blue pi-a1"><b class="pi-mono">core.12345</b><span>코어 파일</span></div>
+            <div class="pi-pair"><span class="pi-a3">짝짓기</span><div class="pi-line is-blue pi-ln"></div><i></i></div>
+            <div class="pi-tile is-blue pi-a2"><b class="pi-mono">myapp</b><span>실행 파일 (같은 빌드)</span></div>
+            <div class="pi-plus">+</div>
+            <div class="pi-tile is-dashed pi-a4"><b class="pi-mono">libs.tar.gz</b><span>라이브러리 묶음 (선택)</span></div>
+        </div></div>
+        <h3 class="pi-h">코어와 실행 파일을 함께 올립니다</h3>
+        <p class="pi-p">코어만으로는 함수 이름을 알 수 없습니다. 죽은 프로그램과 같은 빌드의 실행 파일을 짝지어 주세요. 다른 서버에서 가져온 코어라면 그 서버의 라이브러리 묶음을 더해야 결과가 정확합니다.</p>
+    </section>
+    <section class="pi-slide" data-step="2">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-col is-list">
+            <div class="pi-run-head"><span class="pi-mono">gdb myapp core.12345</span><span>분석 중</span></div>
+            <div class="pi-bar"><div class="pi-fill"></div></div>
+            <div class="pi-li pi-a1"><i></i>실행 파일과 코어 읽기</div>
+            <div class="pi-li pi-a2"><i></i>스레드와 호출 스택 추적</div>
+            <div class="pi-li pi-a3"><i></i>크래시 지점 찾기</div>
+            <div class="pi-li is-done pi-a4"><i></i>완료 — 결과로 이동</div>
+        </div></div>
+        <h3 class="pi-h">분석은 자동으로 진행됩니다</h3>
+        <p class="pi-p">목록에서 분석을 누르면 서버가 gdb 로 스레드와 스택을 읽습니다. 진행 상황이 화면에 표시되고, 끝나면 결과 화면으로 넘어갑니다.</p>
+    </section>
+    <section class="pi-slide" data-step="3">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-col is-frames">
+            <div class="pi-res-sig">SIGSEGV · 잘못된 메모리 접근</div>
+            <div class="pi-frame is-crash pi-a1"><span>#0 parse_header()</span><span>parser.c:142 ← 크래시 지점</span></div>
+            <div class="pi-frame pi-a2"><span>#1 read_request()</span><span>http.c:88</span></div>
+            <div class="pi-frame pi-a3"><span>#2 worker_loop()</span><span>worker.c:301</span></div>
+            <div class="pi-frame pi-a4"><span>#3 main()</span><span>main.c:57</span></div>
+        </div></div>
+        <h3 class="pi-h">결과에서 크래시 지점을 봅니다</h3>
+        <p class="pi-p">종료 시그널, 죽은 스레드의 호출 스택, 크래시가 난 함수와 파일·줄 번호를 보여 줍니다. 같은 지점에서 되풀이된 크래시는 목록에서 묶어 알려 줍니다.</p>
+    </section>
+</th:block>
+
+<th:block th:fragment="gclogSlides">
+    <section class="pi-slide is-on" data-step="0">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-stack">
+            <svg class="pi-chart" width="420" height="132" viewBox="0 0 420 132">
+                <path d="M30 8v104h380" fill="none" stroke="#9CA3AF" stroke-width="1.5"/>
+                <path class="pi-draw" pathLength="1" d="M30 100 L80 62 L84 92 L134 54 L138 86 L188 46 L192 80 L242 38 L246 74 L296 30 L300 68 L350 22 L356 96 L404 70" fill="none" stroke="#2563EB" stroke-width="2" stroke-linejoin="round"/>
+                <g class="pi-a4"><path d="M356 22v74" stroke="#B91C1C" stroke-width="1.5" stroke-dasharray="3 3"/><text x="350" y="14" text-anchor="end" font-size="11" font-weight="700" fill="#B91C1C">Full GC</text></g>
+                <text x="34" y="18" font-size="11" fill="#4B5563">힙 사용량</text><text x="408" y="126" text-anchor="end" font-size="11" fill="#4B5563">시간</text>
+            </svg>
+        </div></div>
+        <h3 class="pi-h">GC 로그란</h3>
+        <p class="pi-p">JVM 이 메모리를 정리(GC)할 때마다 남기는 기록입니다. 힙이 어떻게 차고 비워졌는지, 정리하느라 애플리케이션이 얼마나 멈췄는지가 담겨 있습니다.</p>
+    </section>
+    <section class="pi-slide" data-step="1">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-stack">
+            <div class="pi-row">
+                <div class="pi-tile is-sm is-blue pi-a1"><b class="pi-mono">gc.log.0</b><span>회전본</span></div>
+                <div class="pi-line is-blue pi-ln pi-line-sm"></div>
+                <div class="pi-tile is-sm is-blue pi-a2"><b class="pi-mono">gc.log.1</b><span>회전본</span></div>
+                <div class="pi-line is-blue pi-ln pi-line-sm"></div>
+                <div class="pi-tile is-sm is-blue pi-a3"><b class="pi-mono">gc.log</b><span>현재 로그</span></div>
+            </div>
+            <div class="pi-cap pi-a4">연속된 로그는 이어 붙여 한 번에 분석</div>
+        </div></div>
+        <h3 class="pi-h">로그를 올리거나 서버에서 가져옵니다</h3>
+        <p class="pi-p">gc.log · gc.log.N · .gz 를 끌어다 놓거나, Servers 화면의 스캔으로 가져옵니다. JDK 9 이상 통합 로깅과 JDK 8 이하 형식을 모두 읽습니다. 회전된 로그는 이어 붙여 분석할 수 있습니다.</p>
+    </section>
+    <section class="pi-slide" data-step="2">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-col is-frames">
+            <div class="pi-res-sig is-plain">gc.log 분석 결과</div>
+            <div class="pi-frame is-crash pi-a1"><span>최장 일시정지</span><span>1.84 s</span></div>
+            <div class="pi-frame pi-a2"><span>Full GC</span><span>3회</span></div>
+            <div class="pi-frame pi-a3"><span>힙 사용 추이</span><span>회수 뒤에도 증가</span></div>
+            <div class="pi-frame pi-a4"><span>심각도</span><span>High</span></div>
+        </div></div>
+        <h3 class="pi-h">멈춤 시간과 힙 추이를 봅니다</h3>
+        <p class="pi-p">일시정지 시간, Full GC 횟수, GC 뒤에도 줄지 않는 힙 같은 징후를 찾아 심각도를 매깁니다. 결과 화면에서 그래프와 이벤트 목록, AI 해석을 볼 수 있습니다.</p>
+    </section>
+    <section class="pi-slide" data-step="3">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-stack">
+            <div class="pi-row">
+            <div class="pi-tile is-blue pi-a1"><b class="pi-mono">gc.log</b><span>GC 로그</span></div>
+            <div class="pi-pair"><span class="pi-a3">자동 연결</span><div class="pi-line is-blue pi-ln"></div><i></i></div>
+            <div class="pi-tile is-blue pi-a2"><b class="pi-mono">heap.hprof</b><span>힙 덤프</span></div>
+            </div>
+            <div class="pi-cap pi-a4">같은 서버 · 가까운 시각 · 같은 로그 경로</div>
+        </div></div>
+        <h3 class="pi-h">힙 덤프와 자동으로 연결됩니다</h3>
+        <p class="pi-p">같은 서버에서 비슷한 시각에 나온 힙 덤프가 있으면 서로 연결합니다. 연결되면 힙 덤프의 AI 분석에 GC 요약이 함께 쓰입니다. 연결은 목록에서 직접 바꿀 수 있습니다.</p>
+    </section>
+</th:block>
+
+<th:block th:fragment="threadSlides">
+    <section class="pi-slide is-on" data-step="0">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-col is-code">
+            <div class="pi-code pi-a1"><b>"http-nio-8080-exec-3"</b> #41 <em>RUNNABLE</em></div>
+            <div class="pi-code is-in pi-a2">at com.app.OrderDao.find(OrderDao.java:88)</div>
+            <div class="pi-code is-in pi-a2">at com.app.OrderService.get(OrderService.java:41)</div>
+            <div class="pi-code pi-a3"><b>"pool-2-thread-1"</b> #57 <em class="is-wait">WAITING</em></div>
+            <div class="pi-code is-in pi-a4">at java.lang.Object.wait(Native Method)</div>
+        </div></div>
+        <h3 class="pi-h">스레드 덤프란</h3>
+        <p class="pi-p">한 순간에 JVM 의 모든 스레드가 무엇을 하고 있었는지 적은 기록입니다. jstack · kill -3 · jcmd Thread.print 로 받습니다. 느려지거나 멈춘 원인을 찾을 때 씁니다.</p>
+    </section>
+    <section class="pi-slide" data-step="1">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-stack">
+            <div class="pi-row">
+                <div class="pi-tile is-sm is-blue pi-a1"><b class="pi-mono">10:00:00</b><span>스냅샷 1</span></div>
+                <div class="pi-line is-blue pi-ln pi-line-sm"></div>
+                <div class="pi-tile is-sm is-blue pi-a2"><b class="pi-mono">10:00:10</b><span>스냅샷 2</span></div>
+                <div class="pi-line is-blue pi-ln pi-line-sm"></div>
+                <div class="pi-tile is-sm is-blue pi-a3"><b class="pi-mono">10:00:20</b><span>스냅샷 3</span></div>
+            </div>
+            <div class="pi-cap pi-a4">계속 같은 자리에 있는 스레드 = 정체</div>
+        </div></div>
+        <h3 class="pi-h">여러 번 받은 덤프는 이어 붙입니다</h3>
+        <p class="pi-p">몇 초 간격으로 여러 번 받으면 스레드가 움직이는지 멈춰 있는지 가릴 수 있습니다. 따로 올린 파일도 이어 붙여 한 번에 분석합니다. 서버 로그에 섞인 덤프와 .gz 도 받습니다.</p>
+    </section>
+    <section class="pi-slide" data-step="2">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-stack">
+            <div class="pi-row">
+                <div class="pi-tile is-red pi-a1"><b class="pi-mono">Thread A</b><span>락 1 보유</span></div>
+                <div class="pi-dead">
+                    <span class="pi-a2">락 2 대기 →</span>
+                    <div class="pi-line is-red pi-ln"></div>
+                    <div class="pi-line is-red pi-ln"></div>
+                    <span class="pi-a3">← 락 1 대기</span>
+                </div>
+                <div class="pi-tile is-red pi-a1"><b class="pi-mono">Thread B</b><span>락 2 보유</span></div>
+            </div>
+            <div class="pi-cap is-red pi-a4">교착 — 서로를 기다려 영원히 멈춤</div>
+        </div></div>
+        <h3 class="pi-h">교착과 락 경합을 찾습니다</h3>
+        <p class="pi-p">서로를 기다리는 교착, 한 락에 몰린 대기, 오래 같은 자리에 머문 스레드를 찾아 소견으로 정리합니다. 소견마다 근거가 된 줄을 함께 보여 줍니다.</p>
+    </section>
+    <section class="pi-slide" data-step="3">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-col is-frames">
+            <div class="pi-res-sig">종합 진단 · 교착 1건</div>
+            <div class="pi-frame is-crash pi-a1"><span>교착</span><span>Critical</span></div>
+            <div class="pi-frame pi-a2"><span>락 경합</span><span>High</span></div>
+            <div class="pi-frame pi-a3"><span>정체 스레드</span><span>Medium</span></div>
+            <div class="pi-frame pi-a4"><span>스레드 상태 분포</span><span>RUNNABLE 12 · BLOCKED 6</span></div>
+        </div></div>
+        <h3 class="pi-h">결과에서 종합 진단을 봅니다</h3>
+        <p class="pi-p">심각도 순으로 정리한 소견과 종합 진단, 락 관계, 스레드별 스택을 볼 수 있습니다. AI 해석과 PDF 리포트도 결과 화면에서 받습니다.</p>
+    </section>
+</th:block>
+
+<th:block th:fragment="sosSlides">
+    <section class="pi-slide is-on" data-step="0">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-down">
+            <div class="pi-tile is-blue is-wide pi-a1"><b class="pi-mono">sosreport-web01-….tar.xz</b><span>sos report 가 만든 압축본</span></div>
+            <div class="pi-line pi-ln pi-line-sm"></div>
+            <div class="pi-tree">
+                <div class="pi-li pi-a2"><i></i><span class="pi-mono">etc/</span> 설정</div>
+                <div class="pi-li pi-a2"><i></i><span class="pi-mono">var/log/</span> 로그</div>
+                <div class="pi-li pi-a3"><i></i><span class="pi-mono">proc/</span> 커널 상태</div>
+                <div class="pi-li pi-a4"><i></i><span class="pi-mono">sos_commands/</span> 명령 출력</div>
+            </div>
+        </div></div>
+        <h3 class="pi-h">sosreport 란</h3>
+        <p class="pi-p">RHEL 계열 서버에서 sos report 명령이 설정·로그·명령 출력을 한데 묶은 진단 자료입니다. 이 화면은 그 압축본을 풀어 시스템 상태와 문제 징후를 정리해 줍니다.</p>
+    </section>
+    <section class="pi-slide" data-step="1">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-down">
+            <div class="pi-col">
+                <div class="pi-tile is-sm is-blue pi-a1"><b class="pi-mono">업로드</b><span>끌어다 놓기</span></div>
+                <div class="pi-tile is-sm is-blue pi-a2"><b class="pi-mono">Servers</b><span>스캔으로 가져오기</span></div>
+            </div>
+            <div class="pi-line is-blue pi-ln pi-line-dump is-mid"></div>
+            <div class="pi-tile is-blue is-wide pi-a3"><b class="pi-mono">sosreport-*.tar.xz</b><span>풀지 않고 그대로</span></div>
+        </div></div>
+        <h3 class="pi-h">압축본을 그대로 올립니다</h3>
+        <p class="pi-p">tar.xz · tar.gz · tar.bz2 를 풀지 말고 그대로 끌어다 놓습니다. 등록된 서버에 있는 파일은 Servers 화면의 스캔으로 가져올 수 있습니다.</p>
+    </section>
+    <section class="pi-slide" data-step="2">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-col is-list">
+            <div class="pi-run-head"><span class="pi-mono">sosreport-web01-….tar.xz</span><span>분석 중</span></div>
+            <div class="pi-bar"><div class="pi-fill"></div></div>
+            <div class="pi-li pi-a1"><i></i>임시 폴더에 압축 풀기</div>
+            <div class="pi-li pi-a2"><i></i>규칙으로 징후 점검</div>
+            <div class="pi-li pi-a3"><i></i>시스템 개요 정리</div>
+            <div class="pi-li is-done pi-a4"><i></i>완료 — 푼 파일은 지움</div>
+        </div></div>
+        <h3 class="pi-h">분석은 자동으로 진행됩니다</h3>
+        <p class="pi-p">목록에서 분석을 누르면 서버가 압축을 풀고 규칙으로 점검합니다. 끝나면 푼 파일은 지우고 결과만 남깁니다. 원문은 필요할 때 압축본에서 바로 읽습니다.</p>
+    </section>
+    <section class="pi-slide" data-step="3">
+        <div class="pi-stage" aria-hidden="true"><div class="pi-art is-col is-tabs">
+            <div class="pi-tabs"><span class="pi-a1 is-on">개요</span><span class="pi-a2">소견</span><span class="pi-a3">원문</span><span class="pi-a4">AI 분석</span></div>
+            <div class="pi-frame pi-a1"><span>호스트 · OS · 커널</span><span>web01 · RHEL 8.10</span></div>
+            <div class="pi-frame is-crash pi-a2"><span>소견</span><span>메모리 부족으로 프로세스 종료</span></div>
+            <div class="pi-frame pi-a3"><span>원문</span><span>var/log/messages</span></div>
+            <div class="pi-frame pi-a4"><span>AI 분석</span><span>종합 진단</span></div>
+        </div></div>
+        <h3 class="pi-h">결과는 네 탭으로 봅니다</h3>
+        <p class="pi-p">개요에서 호스트·OS·자원 상태를, 소견에서 규칙이 찾은 문제를 봅니다. 원문 탭에서 sosreport 안의 파일을 직접 열 수 있고, AI 분석이 종합 진단을 정리합니다.</p>
+    </section>
+</th:block>
+
+</body>
+</html>

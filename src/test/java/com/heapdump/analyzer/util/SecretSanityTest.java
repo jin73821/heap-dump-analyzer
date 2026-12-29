@@ -41,7 +41,7 @@ class SecretSanityTest {
     @Test
     @DisplayName("실측 손상 바이트열 — 오복호화 결과를 그대로 재현한 값")
     void rejectsRealWorldCorruption() {
-        // /opt/heapdumps/data/settings.json 의 ragPassword 를 복호화했을 때 나온 바이트열
+        // /opt/genspark/webapp_dump/data/heapdumps/data/settings.json 의 ragPassword 를 복호화했을 때 나온 바이트열
         byte[] observed = {
             (byte) 0xEF, (byte) 0xBF, (byte) 0xBD, '}', '\'',
             (byte) 0xEF, (byte) 0xBF, (byte) 0xBD, 'f', 0x1A,

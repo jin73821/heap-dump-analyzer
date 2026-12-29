@@ -30,12 +30,12 @@
 
 **Services (Phase 4A 종합 추출, 2026-05-12):**
 - `HeapDumpAnalyzerService` — 분석 + **모든 런타임 설정 영속화 단일 책임**: settings.json ↔ application.properties 동기화. ⚠ 2026-08-02 부터 **LLM/RAG/AiInsight getter facade 는 제거됨** — 조회는 `LlmConfigService`/`RagConfigService`/`AiInsightManager` 직접 주입. **setter facade 는 유지**(위임 후 `persistSettings()` 부수효과) — 설정 변경은 반드시 이 setter 경유.
-- `LlmConfigService` — LLM 12 필드 + 17 getter/setter + 4 호출 메서드 (`callLlmAnalysis`/`callLlmChat`/`callLlmChatStream`/`testLlmConnection`) + `disableSslVerification` + `GENSPARK_MODELS`. API 키는 `SecretValue`, 호출 메서드 5곳은 호출량 게이트 wrapper.
+- `LlmConfigService` — LLM 12 필드 + 17 getter/setter + 4 호출 메서드 (`callLlmAnalysis`/`callLlmChat`/`callLlmChatStream`/`testLlmConnection`) + `disableSslVerification`. 모델 목록과 세대별 요청 규칙은 `LlmModelCatalog`. API 키는 `SecretValue`, 호출 메서드 5곳은 호출량 게이트 wrapper.
 - `AccountLockPolicyConfigService` — 비밀번호 반복 실패 잠금 정책 3필드(enabled/threshold/adminExempt) + 3-hook 영속화. 판정/실행은 `LoginAttemptService` (설정 보관과 분리 — OTP 의 `TwoFactorConfigService`/`TwoFactorService` 와 같은 구조)
 - `LoginAttemptService` — 비밀번호 실패 누적·임계 도달 시 잠금·성공 시 리셋. 호출처는 `AuthEventListener` 하나
 - `LlmRateLimitService` — LLM 호출량 제한 4 축(초당/분당/일일/동시) + `Lease`(AutoCloseable) + `toResponse()` 429 매핑 + 3-hook 영속화
 - `service/llmguard/` (2026-11-26, LLM Guard) — `LlmGuardService`(토글 3종 3-hook·규칙 캐시·입력 판정·출력 가림·기록 진입점) · `BuiltinDetectors`(내장 11규칙 검증기·기본 정의) · `CompiledRule` · `GuardEngine`(훑기·겹침 정리·가림·발췌) · `StreamingMasker`(홀드백 128·PEM 블록) · `AckToken`(확인 토큰 HMAC) · `InputVerdict` · `MaskResult` · `LlmGuardLogService`(기록·조회·1년 보관 스케줄). 시더 `config/LlmGuardRuleSeeder`. 유틸 `util/LlmGuardContext`(기록 맥락·직전 출력 가림)·`util/DeadlineCharSequence`(사용자 정규식 200ms). PS 가 동작하면(`PromptSecurityService.isActive()`) 입력 점검·출력 가림을 건너뛴다(`isInputCheckActive`/`isOutputMaskActive`, 함정 127).
-- `service/promptsecurity/` (2026-12-21 v2.7.17, 사내 Prompt Security 연동 — LLM_RAG.md '사내 Prompt Security 연동') — `PromptSecurityService`(14키 3-hook·APP-ID `SecretValue`·판정 적용·Detect 비동기 실행기·첨부 폴링·통과 첨부 10분 기억·기록 진입점·연결 시험) · `PromptSecurityClient`(HttpURLConnection — `/api/protect` JSON·`/api/sanitizeFile` multipart 업로드·결과 GET, 응답 상한 1MB/16MB) · `PsResponseParser`(static — 응답·오류 본문 해석, 함정 124) · `PsVerdict`(Kind·Target·Outcome) · `PsMode`(PROTECT/DETECT). 게이트 지점은 `LlmConfigService`(`psGateMessages`·`psScreenResult`·`psGuardedStream`), 채팅 저장 전 검사는 `screenChatInput`(함정 125). `util/LlmGuardContext` 가 "이미 검사함" 표지(요청 속성 + 스냅샷)와 직전 PS 신호를 들고 간다.
+- `service/promptsecurity/` (2026-12-21 v2.7.17, 사내 Prompt Security 연동 — LLM_RAG.md '사내 Prompt Security 연동') — `PromptSecurityService`(13키 3-hook·모드는 properties 전용·APP-ID `SecretValue`·판정 적용·Detect 비동기 실행기·첨부 폴링·통과 첨부 10분 기억·기록 진입점·연결 시험) · `PromptSecurityClient`(HttpURLConnection — `/api/protect` JSON·`/api/sanitizeFile` multipart 업로드·결과 GET, 응답 상한 1MB/16MB) · `PsResponseParser`(static — 응답·오류 본문 해석, 함정 124) · `PsVerdict`(Kind·Target·Outcome) · `PsMode`(PROTECT/DETECT). 게이트 지점은 `LlmConfigService`(`psGateMessages`·`psScreenResult`·`psGuardedStream`), 채팅 저장 전 검사는 `screenChatInput`(함정 125). `util/LlmGuardContext` 가 "이미 검사함" 표지(요청 속성 + 스냅샷)와 직전 PS 신호를 들고 간다.
 - `RagConfigService` — RAG **41 필드**(Chroma 10 포함) + getter + **6 그룹 setter** + AES 암호화(시크릿 **4종**: password/apiKey/embeddingApiKey/**chromaToken**)
 - `ChromaSearchService` (2026-08-29) — Chroma v2 REST + 응답 정규화. `normalizeHits`/`toScore` 는 테스트용 static 순수 함수
 - `SosReportAnalyzerService` (2026-12-23) — sosreport 업로드(`storeUpload`: tmp 에 받아 내용으로 판별 후 이동)·원격 전송 등록(`registerTransferred`)·분석(자체 executor 1 + 상태 폴링: 임시 해제 → 규칙 → xsos → DB 저장 → 해제본 삭제, `Throwable` 포착·대기 중 취소·기동 복구·tmp 정리)·원문 조각 읽기/찾기(압축본 스트리밍 — 함정 137)·AI(`analyzeWithAi` — `SosAliasMap` 별칭화 후 `LlmConfigService.callLlmAnalysis`). 곁에 `XsosRunner`(외부 xsos 실행 — 함정 139)·`SosAliasMap`(함정 140)·`SosReportPromptBuilder`.
@@ -54,6 +54,7 @@
 
 **Utils:**
 - `AuthUtil.isAdmin(Authentication)` — static, 모든 컨트롤러 공용
+- `UniqueNames` — 겹친 이름에 시각을 붙이는 규칙과 저장소별 '이미 쓰이는 이름' 판정 · `StoreFiles.moveNoReplace` — 저장소로 옮기는 원자적 이동 · `DuplicateNameException` — 409 용 제안 이름 (2026-12-23, 함정 145). 전송 전 확인 API 는 `UploadNameController`
 - `FilenameValidator.validate(name)` — null/empty/../slash/null byte 차단 + 확장자 whitelist
 - `FormatUtils.formatBytes(long)` — 통일 포맷 (controller/service/model 모두 위임)
 - `HttpHeaderValues` (2026-10-29) — **파일명이 들어가는 응답 헤더 값의 단일 출처**: `attachment/inline/contentDisposition(type,name)` → `filename="ASCII 대체값"; filename*=UTF-8''…`(RFC 5987 자체 인코더 — `URLEncoder` 금지) · `pathSegment(name)` → `redirect:` 경로 인코딩. 결과는 언제나 순수 ASCII. 다운로드 7곳·리다이렉트 9곳이 쓴다 — **파일명을 헤더·`redirect:` 에 직접 붙이지 말 것**(함정 71, `DownloadFrontContractTest.serverSourcesUseHelper` 가 소스를 훑는다)
@@ -76,7 +77,7 @@
 
 **Parser:** `MatReportParser` — Overview/Top Components/Suspects ZIP 다단계 추출. `sanitizeHtml()`/`extractBodyContent()` 두 곳에 존재 (parser, service) — 동기화 유지 필수. Suspects 섹션 추출은 **차트 이미지맵(`<map>…</map>`) 제거본**을 대상으로 하고(`MAP_BLOCK_PATTERN`), 등록 전 `isRealSuspectSection()` 로 검증한다 (함정 28). 상한은 `MAX_SUSPECTS`(20).
 
-**External:** `/opt/mat/ParseHeapDump.sh` (suspects/overview/top_components 리포트, 30분 타임아웃).
+**External:** `/opt/genspark/webapp_dump/bin/mat/ParseHeapDump.sh` (suspects/overview/top_components 리포트, 30분 타임아웃).
 
 ## Refactoring History
 

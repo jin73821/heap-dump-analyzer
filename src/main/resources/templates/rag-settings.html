@@ -7,10 +7,12 @@
     <meta name="_csrf_header" th:content="${_csrf.headerName}">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="stylesheet" href="/css/common.css?v=2026-09-20">
+    <link rel="stylesheet" href="/css/save-bar.css?v=2026-12-25">
     <title>RAG Configuration — Heap Dump Analyzer</title>
     <style>
         body { overflow-x: hidden; }  /* RAG Settings 페이지 전용 */
 
+        :root { --save-bar-max: 1080px; }  /* 하단 저장 바 안쪽 폭 = .container max-width */
         .container { max-width: 1080px; margin: 0 auto; padding: 68px 20px 40px;
                      padding-left: calc(var(--banner-w, 220px) + 20px);
                      transition: padding-left .25s cubic-bezier(.4,0,.2,1); }
@@ -32,6 +34,7 @@
            키보드·스크린리더 차단은 카드 단위 inert 가 담당하고, 여기 pointer-events 는
            inert 미지원 브라우저용 폴백이다. */
         #panel-config.rag-off .card:not(#cardRagEnable) { opacity: .55; background: #FAFAFA; pointer-events: none; }
+        #panel-config.rag-off .save-bar-btns { opacity: .55; pointer-events: none; }
         .rag-off-hint { display: none; margin-top: 12px; padding: 10px 12px; border-radius: 8px;
                         background: #FEF9C3; border: 1px solid #FDE047; color: #713F12;
                         font-size: 12px; line-height: 1.5; }
@@ -168,6 +171,7 @@
         /* 2열 — 넓은 화면에서만. 카드가 모드에 따라 빠지면 남은 카드가 재배치된다.
            ⚠ grid 고정 2열이 아니라 flex 여야 한다: 한 카드만 남을 때 전폭을 쓰도록. */
         @media (min-width: 1400px) {
+            :root { --save-bar-max: 1500px; }
             .container { max-width: 1500px; }
             .rag-cols { display: flex; flex-wrap: wrap; gap: 20px; align-items: stretch; }
             .rag-cols > .card { flex: 1 1 calc(50% - 10px); min-width: 0; margin-bottom: 0; }
@@ -556,7 +560,7 @@
             </div>
             <div class="s-row" style="flex-direction:column;align-items:stretch;gap:6px">
                 <span class="s-key">Password</span>
-                <input type="password" id="ragPassword" class="input-text" placeholder="비밀번호">
+                <input type="password" id="ragPassword" autocomplete="new-password" class="input-text" placeholder="비밀번호">
                 <span id="ragPasswordHint" class="setting-desc" style="margin-top:0"></span>
                 <label id="ragPasswordClearRow" class="secret-clear"><input type="checkbox" id="ragPasswordClear" onchange="onSecretClearChange('ragPassword')"> 저장된 비밀번호 지우기</label>
             </div>
@@ -564,7 +568,7 @@
         <div id="ragAuthApiKeyBox" style="display:none">
             <div class="s-row" style="flex-direction:column;align-items:stretch;gap:6px">
                 <span class="s-key">API Key</span>
-                <input type="password" id="ragApiKey" class="input-text" placeholder="API Key">
+                <input type="password" id="ragApiKey" autocomplete="new-password" class="input-text" placeholder="API Key">
                 <span id="ragApiKeyHint" class="setting-desc" style="margin-top:0"></span>
                 <label id="ragApiKeyClearRow" class="secret-clear"><input type="checkbox" id="ragApiKeyClear" onchange="onSecretClearChange('ragApiKey')"> 저장된 API Key 지우기</label>
             </div>
@@ -617,7 +621,7 @@
         </div>
         <div class="info-banner" style="margin-bottom:12px">
             <strong>저장된 설정</strong> 기준으로 Chroma 서버·컬렉션·임베딩 사이드카를 점검합니다 (폼의 미저장 값은 반영되지 않음 — 그건 아래 연결 테스트 버튼이 봅니다).
-            색인은 앱이 아니라 <code>/opt/chroma/app/run-index.sh</code> 가 외부에서 수행합니다.
+            색인은 앱이 아니라 <code>/opt/genspark/webapp_dump/bin/chroma/app/run-index.sh</code> 가 외부에서 수행합니다.
         </div>
         <div class="s-row"><span class="s-key">검색 모드</span><span id="cstMode" class="st-val">—</span></div>
         <div class="s-row"><span class="s-key">Chroma 서버</span><span id="cstServer" class="st-val">—</span></div>
@@ -640,7 +644,7 @@
         <div class="info-banner" style="margin-bottom:12px">
             로컬 Chroma 서버에서 벡터 검색합니다. <strong>Chroma 서버는 임베딩을 하지 않으므로</strong>
             위 Embedding 설정(provider <code>local-onnx</code>)으로 질의 벡터를 만든 뒤 조회합니다.
-            색인은 앱이 아니라 <code>/opt/chroma/app/run-index.sh</code> 가 담당합니다.
+            색인은 앱이 아니라 <code>/opt/genspark/webapp_dump/bin/chroma/app/run-index.sh</code> 가 담당합니다.
         </div>
         <div class="s-row">
             <span class="s-key">Server URL</span>
@@ -668,7 +672,7 @@
         </div>
         <div class="s-row" id="chromaTokenBox" style="display:none;flex-direction:column;align-items:stretch;gap:6px">
             <span class="s-key">Token</span>
-            <input type="password" id="chromaToken" class="input-text" placeholder="Token">
+            <input type="password" id="chromaToken" autocomplete="new-password" class="input-text" placeholder="Token">
             <span id="chromaTokenHint" class="setting-desc" style="margin-top:0"></span>
             <label id="chromaTokenClearRow" class="secret-clear"><input type="checkbox" id="chromaTokenClear" onchange="onSecretClearChange('chromaToken')"> 저장된 Token 지우기</label>
         </div>
@@ -724,7 +728,7 @@
         </div>
         <div class="s-row" id="ragEmbApiKeyRow" style="flex-direction:column;align-items:stretch;gap:6px">
             <span class="s-key">API Key</span>
-            <input type="password" id="ragEmbApiKey" class="input-text" placeholder="API Key">
+            <input type="password" id="ragEmbApiKey" autocomplete="new-password" class="input-text" placeholder="API Key">
             <span id="ragEmbApiKeyHint" class="setting-desc" style="margin-top:0"></span>
             <label id="ragEmbApiKeyClearRow" class="secret-clear"><input type="checkbox" id="ragEmbApiKeyClear" onchange="onSecretClearChange('ragEmbApiKey')"> 저장된 API Key 지우기</label>
         </div>
@@ -814,15 +818,24 @@
 
     </div><!-- /.rag-cols -->
 
-    <!-- Save & Test — 전폭 -->
-    <div class="card">
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <button onclick="saveRagAll()" class="btn-primary btn-act">Save All</button>
-            <button id="ragTestBtn" onclick="testRagConn()" class="btn-success btn-act">Test Connection</button>
-            <button onclick="loadRagSettings()" class="btn-secondary btn-act">Reload</button>
+    <!-- Save & Test — 화면 하단 고정(관리자 전용). 이 패널 안에 있어야 다른 탭에서 함께 숨는다 -->
+    <th:block th:if="${isAdmin}">
+    <div class="save-bar-space" aria-hidden="true"></div>
+    <div class="save-bar"><div class="save-bar-in">
+        <div class="save-bar-result" hidden>
+            <div id="ragTestResult" class="test-result" role="status"></div>
+            <button type="button" class="save-bar-x" aria-label="시험 결과 닫기">&times;</button>
         </div>
-        <div id="ragTestResult" class="test-result"></div>
-    </div>
+        <div class="save-bar-row">
+            <span class="save-bar-state" role="status"></span>
+            <div class="save-bar-btns">
+                <button onclick="loadRagSettings()" class="btn-secondary btn-act">Reload</button>
+                <button id="ragTestBtn" onclick="testRagConn()" class="btn-success btn-act">Test Connection</button>
+                <button onclick="saveRagAll()" class="btn-primary btn-act">Save All</button>
+            </div>
+        </div>
+    </div></div>
+    </th:block>
     </div><!-- /#panel-config -->
 
     <!-- ── 지식 현황 ─────────────────────────────────── -->
@@ -840,7 +853,7 @@
                 </span>
             </div>
             <div class="info-banner" style="margin-bottom:12px">
-                색인은 앱이 직접 하지 않고 <code>/opt/chroma/app/run-index.sh</code> 를 실행합니다 — 가져오기 후 색인해야 검색에 반영됩니다.
+                색인은 앱이 직접 하지 않고 <code>/opt/genspark/webapp_dump/bin/chroma/app/run-index.sh</code> 를 실행합니다 — 가져오기 후 색인해야 검색에 반영됩니다.
                 삭제한 문서의 청크는 <strong>전체 재색인(--reset)</strong> 전까지 남습니다.
                 본문은 색인 시점에만 마스킹되며 DB·내보내기 파일에는 원문이 남습니다.
             </div>
@@ -1091,8 +1104,15 @@
     </div>
 </div>
 
+<script src="/js/settings-dirty.js?v=2026-12-25"></script>
 <script>
 var toast = Common.toast;
+
+// 저장하지 않은 변경 추적(settings-dirty.js) — 비교 대상은 Save All 이 실제로 보내는 본문이다.
+// RAG 사용 토글은 누르는 즉시 저장되므로 들어 있지 않다.
+SettingsDirty.watch({ id: 'rag', label: 'RAG 설정', button: 'Save All', read: function() {
+    return { conn: buildConnPayload(true), chunking: buildChunkingPayload() };
+} });
 
 // local-onnx 사이드카 기본값 — GET /api/settings/rag 의 embedding.localOnnxDefaultUrl/localOnnxDimension 로 채워진다.
 // 서버(EmbeddingService 상수)가 단일 출처이므로 여기에 리터럴을 적지 않는다.
@@ -1130,7 +1150,7 @@ function applyRagEnabledState(enabled) {
     var panel = document.getElementById('panel-config');
     if (!panel) return;
     panel.classList.toggle('rag-off', !enabled);     // 시각 잠금 + 마우스 차단(초기값은 서버 렌더)
-    var cards = panel.querySelectorAll('.card');
+    var cards = panel.querySelectorAll('.card, .save-bar-btns');
     for (var i = 0; i < cards.length; i++) {
         if (cards[i].id === 'cardRagEnable') continue;   // 토글 자신은 항상 살아 있어야 한다
         cards[i].toggleAttribute('inert', !enabled);     // 키보드 포커스·스크린리더 차단
@@ -1250,7 +1270,8 @@ function loadRagSettings() {
         onRagModeChange();
         onSemanticQueryTypeChange();
         onEmbProviderChange();
-    }).catch(function(e) { toast('설정 로드 실패: ' + e.message, 'error'); });
+        SettingsDirty.mark('rag');
+    }).catch(function(e) { SettingsDirty.ensure('rag'); toast('설정 로드 실패: ' + e.message, 'error'); });
 }
 
 // ── Chroma 연동 상태 패널 ───────────────────────────────────
@@ -1823,6 +1844,7 @@ function saveRagAll() {
         return;
     }
 
+    var sent = SettingsDirty.snapshot('rag');
     // 두 API 순차 호출
     fetch('/api/settings/rag', {
         method: 'POST', headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
@@ -1835,6 +1857,7 @@ function saveRagAll() {
         });
     }).then(function(r){ return r.json(); }).then(function(d){
         if (!d.success) throw new Error('청킹 설정 저장 실패');
+        SettingsDirty.mark('rag', sent);
         // 저장은 막지 않되(사용자가 단계적으로 바꾸는 중일 수 있다) 이 조합으로는 검색이 실패한다.
         // ⚠ 별도 토스트로 띄우지 말 것 — 완료 메시지와 같은 좌표에 떠서 글자가 겹친다(2026-08-29 제보).
         //   상세 진단은 아래 loadChromaStatus() 가 요약 줄·상태 패널에 남긴다.

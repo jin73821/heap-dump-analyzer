@@ -1,5 +1,7 @@
 package com.heapdump.analyzer.controller;
 
+import java.time.LocalDateTime;
+import com.heapdump.analyzer.util.UniqueNames;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.CoreDumpAnalysisResult;
 import com.heapdump.analyzer.model.entity.CoreDumpAnalysisEntity;
@@ -136,8 +138,11 @@ public class CoreDumpApiController {
             // 같은 이름 경합 또는 실행 파일 이름 충돌 — 아무것도 덮어쓰지 않았다
             logger.warn("[CoreDump] action=upload result=CONFLICT filename={} exec={} reason='{}' by={}",
                     safe, safeExec, e.getMessage(), who);
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("status", "error",
-                    "code", "DUPLICATE_NAME", "message", e.getMessage()));
+            File coreDest = new File(analyzerService.dumpFilesDir(), safe);
+            if (coreTemp != null && coreDest.exists()) return duplicateName(e.getMessage(), "core", safe);
+            // 코어를 넣은 뒤 실행 파일만 졌다 — 이 요청이 넣은 코어를 거둬야 이름을 바꾼 재전송이 자기 코어와 겹치지 않는다
+            if (coreTemp == null) deleteTemp(coreDest);
+            return duplicateName(e.getMessage(), "exec", safeExec);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
         } catch (java.io.IOException e) {
@@ -155,10 +160,16 @@ public class CoreDumpApiController {
         }
     }
 
-    private static ResponseEntity<Map<String, Object>> duplicateCore(String safe) {
+    private ResponseEntity<Map<String, Object>> duplicateCore(String safe) {
+        return duplicateName("같은 이름의 코어 덤프 파일이 이미 있습니다: " + safe
+                + " — 파일 이름을 바꾸거나 기존 파일을 지운 뒤 올려 주세요.", "core", safe);
+    }
+
+    /** 409 — 어느 파일({@code field}: core·exec)의 이름이 겹쳤고 무엇으로 바꾸면 되는지 함께 준다. */
+    private ResponseEntity<Map<String, Object>> duplicateName(String message, String field, String name) {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("status", "error", "code", "DUPLICATE_NAME",
-                "message", "같은 이름의 코어 덤프 파일이 이미 있습니다: " + safe
-                        + " — 파일 이름을 바꾸거나 기존 파일을 지운 뒤 올려 주세요."));
+                "message", message, "field", field, "suggestedName",
+                UniqueNames.timestamped(name, LocalDateTime.now(), UniqueNames.inDir(analyzerService.dumpFilesDir()))));
     }
 
     private static void deleteTemp(File f) {
@@ -455,6 +466,8 @@ public class CoreDumpApiController {
         } catch (IllegalStateException e) {
             logger.warn("[CoreDump] action=attach-exec result=CONFLICT filename={} exec={} reason='{}' by={}",
                     safe, safeExec, e.getMessage(), who);
+            // 서버에 있는 파일을 고른 경우(execFilename)는 이름을 바꿔 올릴 대상이 아니다
+            if (hasUpload) return duplicateName(e.getMessage(), "exec", safeExec);
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("status", "error",
                     "code", "DUPLICATE_NAME", "message", e.getMessage()));
         } catch (IllegalArgumentException e) {

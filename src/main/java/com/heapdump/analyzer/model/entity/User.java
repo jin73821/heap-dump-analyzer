@@ -94,6 +94,23 @@ public class User {
     @Column(name = "memo_autosave")
     private Boolean memoAutosave;
 
+    /**
+     * 코어 덤프 화면(/core-dump) 소개 모달을 '더 이상 보지 않기' 로 닫은 시각 — 계정별(브라우저가 아닌 DB).
+     * null = 아직 숨기지 않음 → 화면에 들어올 때마다 소개를 띄운다. 해석은 {@code UserService.isIntroHidden(user, page)}.
+     */
+    @Column(name = "core_intro_hidden_at")
+    private LocalDateTime coreIntroHiddenAt;
+
+    /** GC 로그·스레드 덤프·sosreport 화면의 소개 모달 — 위 coreIntroHiddenAt 과 같은 규칙({@code UserService.IntroPage}). */
+    @Column(name = "gclog_intro_hidden_at")
+    private LocalDateTime gclogIntroHiddenAt;
+
+    @Column(name = "threaddump_intro_hidden_at")
+    private LocalDateTime threaddumpIntroHiddenAt;
+
+    @Column(name = "sosreport_intro_hidden_at")
+    private LocalDateTime sosreportIntroHiddenAt;
+
     // ── 2차인증 (OTP) / 계정 잠금 ──
 
     /** 잠금 사유: OTP 코드 반복 실패 */

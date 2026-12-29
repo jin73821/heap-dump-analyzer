@@ -163,7 +163,7 @@ class AnalyzeConfirmTemplateSmokeTest {
     void filesAnalyzeButtonsOpenConfirmModal() throws IOException {
         // files.html 은 모델이 커서 소스 계약만 본다 — 렌더는 기존 운영 경로에서 검증됨
         String src = source("files.html");
-        assertEquals(4, count(src, ONCLICK), "heapdump NOT_ANALYZED · others/exec NOT_ANALYZED · gclog 미분석/실패 · threaddump 미분석/실패 네 곳");
+        assertEquals(5, count(src, ONCLICK), "heapdump NOT_ANALYZED · others/exec NOT_ANALYZED · gclog·threaddump·sosreport 미분석/실패 다섯 곳");
         assertTrue(src.contains("th:data-filename=\"${h.filename}\" data-kind=\"heap\""), "heapdump 버튼 kind");
         assertTrue(src.contains("th:data-filename=\"${h.filename}\" data-kind=\"others\""), "others/exec 버튼 kind");
         assertTrue(src.contains("th:data-filename=\"${h.filename}\" data-kind=\"gclog\""), "GC Log 탭 분석 버튼 kind (2026-09-14)");

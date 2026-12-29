@@ -44,6 +44,7 @@ class GcLogUploadCleanupTest {
         Mockito.when(config.getGcLogMaxFileBytes()).thenReturn(1L << 30);
         Mockito.when(gc.validateGcLogFilename(anyString())).thenAnswer(inv -> inv.getArgument(0));
         Mockito.when(gc.dumpFilesDir()).thenReturn(dir.toFile());
+        Mockito.when(gc.tmpDir()).thenReturn(dir.resolve("tmp").toFile());
         mvc = MockMvcBuilders.standaloneSetup(new GcLogApiController(gc, null, null, null, config)).build();
     }
 

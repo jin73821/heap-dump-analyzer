@@ -84,6 +84,7 @@ public class PromptSecurityService {
 
     // ── 런타임 설정 (함정 40 — 5곳 동기화) ─────────────────────────
     private volatile boolean enabled = false;
+    /** properties 전용(2026-12-29) — {@link #init()} 만 정한다. settings.json·관리자 API 로 바꾸지 않는다(함정 150). */
     private volatile PsMode mode = PsMode.DETECT;
     private volatile String protectUrl = DEFAULT_PROTECT_URL;
     private volatile String fileUrl = DEFAULT_FILE_URL;
@@ -131,6 +132,9 @@ public class PromptSecurityService {
         if (config == null) return;
         this.enabled = config.isPromptSecurityEnabled();
         this.mode = PsMode.parse(config.getPromptSecurityMode());
+        if (!PsMode.isKnown(config.getPromptSecurityMode())) {
+            logger.warn("[PromptSecurity] prompt-security.mode 값을 알 수 없어 DETECT 로 동작합니다 — PROTECT 또는 DETECT 로 적으세요");
+        }
         this.protectUrl = orDefault(config.getPromptSecurityProtectUrl(), DEFAULT_PROTECT_URL);
         this.fileUrl = orDefault(config.getPromptSecurityFileUrl(), DEFAULT_FILE_URL);
         adopt(config.getPromptSecurityAppId());
@@ -211,7 +215,6 @@ public class PromptSecurityService {
     /** 관리자 화면·facade 가 주고받는 설정 묶음. {@code appId}: null = 유지, "" = 삭제, 그 외 = 새 값. */
     public static final class Settings {
         public boolean enabled;
-        public PsMode mode = PsMode.DETECT;
         public String protectUrl;
         public String fileUrl;
         public String appId;
@@ -229,7 +232,6 @@ public class PromptSecurityService {
     public Settings currentSettings() {
         Settings s = new Settings();
         s.enabled = enabled;
-        s.mode = mode;
         s.protectUrl = protectUrl;
         s.fileUrl = fileUrl;
         s.appId = null;
@@ -248,7 +250,6 @@ public class PromptSecurityService {
     /** 입력 검증 — 문제 문구, 없으면 null. 관리자 API 가 저장 전에 부른다. */
     public static String validate(Settings s) {
         if (s == null) return "설정이 비어 있습니다.";
-        if (s.mode == null) return "모드는 PROTECT 또는 DETECT 여야 합니다.";
         String e = validateUrl("검사(Protect) API URL", s.protectUrl);
         if (e != null) return e;
         e = validateUrl("파일 검사 API URL", s.fileUrl);
@@ -288,7 +289,6 @@ public class PromptSecurityService {
         String err = validate(s);
         if (err != null) throw new IllegalArgumentException(err);
         this.enabled = s.enabled;
-        this.mode = s.mode;
         this.protectUrl = s.protectUrl.trim();
         this.fileUrl = s.fileUrl.trim();
         if (s.appId != null) {
@@ -311,7 +311,12 @@ public class PromptSecurityService {
 
     public void applyFromSettings(Map<String, Object> saved) {
         if (saved.containsKey("promptSecurityEnabled")) this.enabled = bool(saved.get("promptSecurityEnabled"));
-        if (saved.containsKey("promptSecurityMode")) this.mode = PsMode.parse(String.valueOf(saved.get("promptSecurityMode")));
+        // 모드는 properties 전용 — 예전 저장본에 남은 값은 쓰지 않고, 다르면 알린다(다음 저장 때 사라진다)
+        if (saved.containsKey("promptSecurityMode")
+                && PsMode.parse(String.valueOf(saved.get("promptSecurityMode"))) != mode) {
+            logger.warn("[PromptSecurity] settings.json 의 이전 모드 {} 는 쓰지 않습니다 — application.properties 의 prompt-security.mode={} 로 동작합니다",
+                    PsMode.parse(String.valueOf(saved.get("promptSecurityMode"))), mode);
+        }
         if (saved.containsKey("promptSecurityProtectUrl")) {
             this.protectUrl = orDefault(String.valueOf(saved.get("promptSecurityProtectUrl")), DEFAULT_PROTECT_URL);
         }
@@ -342,7 +347,6 @@ public class PromptSecurityService {
 
     public void collectSettings(Map<String, Object> settings) {
         settings.put("promptSecurityEnabled", enabled);
-        settings.put("promptSecurityMode", mode.name());
         settings.put("promptSecurityProtectUrl", protectUrl);
         settings.put("promptSecurityFileUrl", fileUrl);
         if (putSecret(settings, "promptSecurityAppId", appId)) {
@@ -361,7 +365,7 @@ public class PromptSecurityService {
 
     public void collectApplicationProperties(Map<String, String> updates) {
         updates.put("prompt-security.enabled", String.valueOf(enabled));
-        updates.put("prompt-security.mode", mode.name());
+        // prompt-security.mode 는 쓰지 않는다 — 사람이 파일에서 바꾼 값을 재기동 전에 옛 값으로 덮는다(함정 150)
         updates.put("prompt-security.protect-url", nz(protectUrl));
         updates.put("prompt-security.file-url", nz(fileUrl));
         putSecret(updates, "prompt-security.app-id", appId);
@@ -735,7 +739,7 @@ public class PromptSecurityService {
             m.put("errorCode", v.errorCode);
             m.put("error", v.reason);
         }
-        if (!v.isError() && form.mode == PsMode.PROTECT && v.monitorOnly) {
+        if (!v.isError() && isProtect() && v.monitorOnly) {
             m.put("warning", "PS 정책이 Detect(monitor_only=true)로 처리했습니다 — 앱이 Protect 여도 차단·가림이 일어나지 않습니다.");
         }
         logger.info("[PromptSecurity] action=test result={} status={} errorCode={} monitorOnly={} id={} elapsedMs={} by={}",

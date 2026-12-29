@@ -120,4 +120,7 @@ public class AnalysisHistoryEntity {
         if (createdAt == null) createdAt = LocalDateTime.now();
         if (analyzedAt == null) analyzedAt = LocalDateTime.now();
     }
+
+    /** 분석을 시작한 적이 있는 기록인가 — 업로드만 된 기록(NOT_ANALYZED)이 아니다. */
+    public boolean hasAnalysis() { return status != null && !"NOT_ANALYZED".equals(status); }
 }

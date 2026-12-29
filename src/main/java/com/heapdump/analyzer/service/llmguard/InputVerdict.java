@@ -12,10 +12,12 @@ import java.util.Map;
  */
 public final class InputVerdict {
 
-    public enum Kind { ALLOW, CONFIRM, BLOCK, CONFIRMED }
+    public enum Kind { ALLOW, CONFIRM, BLOCK, CONFIRMED, TOO_LONG }
 
     public static final String CODE_CONFIRM = "SENSITIVE_INPUT_CONFIRM";
     public static final String CODE_BLOCKED = "SENSITIVE_INPUT_BLOCKED";
+    /** 점검할 글이 상한을 넘음 — 확인 창이 아니라 일반 오류 문구로 보인다(화면의 guard 코드가 아니다). */
+    public static final String CODE_TOO_LONG = "INPUT_TOO_LONG";
 
     /** 규칙 1개의 탐지 내역. sample 은 가린 발췌(원문 아님). */
     public static final class Finding {
@@ -51,6 +53,8 @@ public final class InputVerdict {
 
     public static InputVerdict allow() { return ALLOW; }
 
+    static InputVerdict tooLong() { return new InputVerdict(Kind.TOO_LONG, Collections.emptyList(), null, false); }
+
     public Kind kind()               { return kind; }
     public List<Finding> findings()  { return findings; }
     public String ackToken()         { return ackToken; }
@@ -62,12 +66,14 @@ public final class InputVerdict {
     public String errorCode() {
         if (kind == Kind.BLOCK) return CODE_BLOCKED;
         if (kind == Kind.CONFIRM) return CODE_CONFIRM;
+        if (kind == Kind.TOO_LONG) return CODE_TOO_LONG;
         return null;
     }
 
     public String message() {
         if (kind == Kind.BLOCK) return "개인신용정보·중요정보가 포함되어 전송하지 않았습니다. 해당 내용을 지우고 다시 보내 주세요.";
         if (kind == Kind.CONFIRM) return "입력에 개인신용정보·중요정보로 보이는 내용이 있습니다. 확인 후 전송하세요.";
+        if (kind == Kind.TOO_LONG) return LlmGuardService.MSG_TOO_LONG;
         return null;
     }
 

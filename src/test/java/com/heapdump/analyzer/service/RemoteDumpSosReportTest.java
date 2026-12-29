@@ -114,7 +114,7 @@ class RemoteDumpSosReportTest {
         Mockito.when(sos.find("sosreport-a.tar.xz")).thenReturn(Optional.of(new SosReportAnalysisEntity()));
         Mockito.when(sos.find("sosreport-b.tar.xz")).thenReturn(Optional.empty());
         LocalDateTime t = LocalDateTime.of(2026, 12, 23, 15, 30, 45);
-        assertEquals("sosreport-a.tar_202612231530.xz", svc.reserveLocalName(dir, "sosreport-a.tar.xz", svc.nameTaken("sosreport", dir), t));
+        assertEquals("sosreport-a_20261223153045.tar.xz", svc.reserveLocalName(dir, "sosreport-a.tar.xz", svc.nameTaken("sosreport", dir), t));
         assertEquals("sosreport-b.tar.xz", svc.reserveLocalName(dir, "sosreport-b.tar.xz", svc.nameTaken("sosreport", dir), t));
         // 힙의 .gz 짝 규칙을 타지 않는다
         assertFalse(svc.nameTaken("sosreport", dir).test("anything.gz"));

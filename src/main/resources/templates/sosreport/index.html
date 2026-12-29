@@ -12,15 +12,17 @@
     <link rel="stylesheet" th:href="@{/css/gc-log.css?v=2026-11-25}">
     <link rel="stylesheet" th:href="@{/css/thread-dump.css?v=2026-12-03}">
     <link rel="stylesheet" th:href="@{/css/sosreport.css?v=2026-12-23}">
+    <link rel="stylesheet" th:href="@{/css/page-intro.css?v=2026-12-24c}">
 </head>
-<body>
+<body th:data-page-intro="${pageIntroShow} ? 'show' : 'hidden'">
 
 <div th:replace="~{fragments/banner :: banner}"></div>
 
-<div class="cd-topbar">
+<div class="cd-topbar pi-tight">
     <div class="topbar-brand">
         <button class="gb-menu-btn" id="menuBtn" onclick="toggleMobileBanner()" aria-label="Menu"><span></span><span></span><span></span></button>
         <span class="topbar-title">sosreport 분석</span>
+        <button th:replace="~{fragments/page-intro :: help}"></button>
     </div>
     <nav class="cd-steps" aria-label="분석 단계">
         <span class="cd-step is-current"><span class="cd-step-dot"></span><span class="cd-step-label">파일</span></span>
@@ -214,7 +216,12 @@
 <script th:inline="javascript">
     var SOS_MAX_BYTES = /*[[${maxBytes}]]*/ 0;
 </script>
-<script th:src="@{/js/sosreport-index.js?v=2026-12-23}"></script>
+<script th:src="@{/js/upload-name.js?v=2026-12-24}"></script>
+<script th:src="@{/js/sosreport-index.js?v=2026-12-23c}"></script>
+
+<!-- 화면 소개 모달 (2026-12-24) — 공용 조각. 계정별 첫 방문에 뜨고 상단바 ? 버튼으로 다시 연다 -->
+<div th:replace="~{fragments/page-intro :: modal('sosreport', 'sosreport 분석 소개', ~{fragments/page-intro :: sosSlides})}"></div>
+<script th:src="@{/js/page-intro.js?v=2026-12-24b}"></script>
 
 </body>
 </html>

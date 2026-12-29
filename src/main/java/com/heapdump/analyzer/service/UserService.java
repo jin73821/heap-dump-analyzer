@@ -97,7 +97,7 @@ public class UserService {
     }
 
     private java.nio.file.Path initialPasswordFile() {
-        String dir = heapDumpConfig != null ? heapDumpConfig.getDataDirectory() : "/opt/heapdumps/data";
+        String dir = heapDumpConfig != null ? heapDumpConfig.getDataDirectory() : "/opt/genspark/webapp_dump/data/heapdumps/data";
         return java.nio.file.Path.of(dir, INITIAL_ADMIN_PASSWORD_FILE);
     }
 
@@ -527,6 +527,69 @@ public class UserService {
                 .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
         user.setMemoAutosave(autosave);
         userRepository.save(user);
+    }
+
+    /**
+     * 화면 소개 모달이 있는 화면 — 화면 키(템플릿 {@code data-intro-page}·API {@code page})와 계정 열을 잇는 단일 출처.
+     * 화면을 더하면 여기 한 줄 + {@code User} 열 하나 + {@code fragments/page-intro.html} 의 장 조각을 넣는다.
+     */
+    public enum IntroPage {
+        CORE("core", User::getCoreIntroHiddenAt, User::setCoreIntroHiddenAt),
+        GCLOG("gclog", User::getGclogIntroHiddenAt, User::setGclogIntroHiddenAt),
+        THREADDUMP("threaddump", User::getThreaddumpIntroHiddenAt, User::setThreaddumpIntroHiddenAt),
+        SOSREPORT("sosreport", User::getSosreportIntroHiddenAt, User::setSosreportIntroHiddenAt);
+
+        private final String key;
+        private final java.util.function.Function<User, LocalDateTime> getter;
+        private final java.util.function.BiConsumer<User, LocalDateTime> setter;
+
+        IntroPage(String key, java.util.function.Function<User, LocalDateTime> getter,
+                  java.util.function.BiConsumer<User, LocalDateTime> setter) {
+            this.key = key;
+            this.getter = getter;
+            this.setter = setter;
+        }
+
+        public String key() { return key; }
+
+        /** 화면 키 → 값. 모르는 키·null 은 빈 값(호출부가 400 으로 답한다). */
+        public static Optional<IntroPage> ofKey(String key) {
+            for (IntroPage p : values()) {
+                if (p.key.equals(key)) return Optional.of(p);
+            }
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * 화면 소개 모달 '더 이상 보지 않기' — 계정별 영속화(브라우저가 아닌 DB). 숨김은 시각을 남기고, 해제는 null 로 되돌린다.
+     * 값이 이미 같으면 저장하지 않는다(도움말 버튼으로 다시 열어 그대로 닫는 경우).
+     */
+    public void saveIntroHidden(String username, IntroPage page, boolean hidden) {
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
+        if (isIntroHidden(user, page) == hidden) return;
+        page.setter.accept(user, hidden ? LocalDateTime.now() : null);
+        userRepository.save(user);
+    }
+
+    /** 열의 null(미설정) → '띄운다' 해석을 한 곳에서만 수행. 계정을 모르면 숨긴 것으로 본다. */
+    public static boolean isIntroHidden(User user, IntroPage page) {
+        return user == null || page.getter.apply(user) != null;
+    }
+
+    /**
+     * 목록 화면이 이 계정에 소개 모달을 띄울지. 계정이 없거나 조회에 실패하면 띄우지 않는다 —
+     * 소개는 덤이라 이것 때문에 화면이 열리지 않으면 안 된다.
+     */
+    public boolean shouldShowIntro(String username, IntroPage page) {
+        if (username == null) return false;
+        try {
+            return userRepository.findByUsername(username).map(u -> !isIntroHidden(u, page)).orElse(false);
+        } catch (RuntimeException e) {
+            logger.warn("[Account] 소개 모달 표시 여부 조회 실패 — 띄우지 않음: page={} {}", page.key(), e.getMessage());
+            return false;
+        }
     }
 
     /** memo_autosave 의 null(미설정) → 기본 ON 해석을 한 곳에서만 수행. */

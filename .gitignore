@@ -45,6 +45,11 @@ config/local.conf
 # 운영 데이터 백업 (힙 분석 상세 / DB 행 덤프 — 저장소에 올리지 않음)
 backup/
 
+# 분석 데이터·외부 도구 (2026-12-23 /opt 에서 이동) — 저장소 최상위만. 힙 덤프·settings.json·Chroma 색인이 들어 있다.
+# 이 저장소는 public 이고 git_push.sh 가 `git add .` 를 하므로 절대 지우지 말 것.
+/data
+/bin
+
 # OS 생성 파일
 .DS_Store
 Thumbs.db

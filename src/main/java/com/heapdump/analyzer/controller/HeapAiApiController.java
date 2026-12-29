@@ -361,6 +361,11 @@ public class HeapAiApiController {
         filename = heapInsightKey(filename);
         @SuppressWarnings("unchecked")
         Map<String, Object> insightData = (Map<String, Object>) dataObj;
+        // 외부 검사·가림보다 앞(S8-002, 함정 146) — 정상 결과는 수천 자다
+        if (LlmGuardService.exceedsInputLimit(insightData)) {
+            logger.warn("[AI-Insight][SAVE-RETRY] 거부 — INPUT_TOO_LONG file='{}' by={}", AuthUtil.logSafe(filename), who(authentication));
+            return ResponseEntity.badRequest().body(LlmGuardService.tooLongError());
+        }
         // 클라이언트가 보낸 맵이다 — 숫자 필드는 숫자만 받는다(화면이 단위를 붙여 그대로 출력하는 값).
         if (insightData.containsKey("latencyMs") && !(insightData.get("latencyMs") instanceof Number)) {
             insightData.remove("latencyMs");
@@ -1191,7 +1196,7 @@ public class HeapAiApiController {
 
     /**
      * 앱 코드 안에만 있는 진단 지식을 RAG 색인용 문서로 내보낸다.
-     * 색인기(`/opt/chroma/app/run-index.sh --sources app`)가 이 응답을 그대로 upsert 한다.
+     * 색인기(`/opt/genspark/webapp_dump/bin/chroma/app/run-index.sh --sources app`)가 이 응답을 그대로 upsert 한다.
      *
      * <p>⚠ 경로가 {@code /api/admin/**} 아래인 것이 인가의 전부다 — SecurityConfig 의
      * {@code .requestMatchers("/admin/**", "/api/admin/**").hasRole("ADMIN")} 이 덮는다.

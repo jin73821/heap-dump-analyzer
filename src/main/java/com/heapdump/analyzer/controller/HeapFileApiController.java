@@ -55,6 +55,10 @@ public class HeapFileApiController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     com.heapdump.analyzer.service.ThreadDumpAnalyzerService threadDumpService;
 
+    /** sosreport 저장소(2026-12-23) — 위와 같은 이유로 선택 주입. null 이면 sosreport 분류는 거부된다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.heapdump.analyzer.service.SosReportAnalyzerService sosReportService;
+
     public HeapFileApiController(HeapDumpAnalyzerService analyzerService,
                                  CoreDumpAnalyzerService coreDumpService,
                                  com.heapdump.analyzer.service.GcLogAnalyzerService gcLogService) {
@@ -101,6 +105,7 @@ public class HeapFileApiController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> uploadFileApi(@RequestParam("file") MultipartFile file,
                                                              @RequestParam(value = "dupContentOf", required = false) String dupContentOf,
+                                                             @RequestParam(value = "replaceAnalysis", defaultValue = "false") boolean replaceAnalysis,
                                                              Authentication authentication) {
         String originalName = file.getOriginalFilename();
         Map<String, Object> resp = new LinkedHashMap<>();
@@ -117,7 +122,19 @@ public class HeapFileApiController {
                 resp.put("message", "파일이 비어있습니다.");
                 return ResponseEntity.badRequest().body(resp);
             }
-            String filename = analyzerService.uploadFile(file);
+            // 원본이 지워진 분석 기록의 영구 삭제는 ADMIN 만(보안 조치 S2-001) — 업로드로 돌아가지 못하게 같은 기준을 쓴다
+            if (replaceAnalysis && !AuthUtil.isAdmin(authentication)) {
+                logger.warn("[Upload API] action=purge-record DENIED file={} reason=not-admin by={}", AuthUtil.logSafe(originalName), who);
+                resp.put("status", "error");
+                resp.put("message", "지운 파일의 분석 결과는 관리자만 삭제할 수 있습니다.");
+                return ResponseEntity.status(403).body(resp);
+            }
+            String filename = analyzerService.uploadFile(file, !replaceAnalysis ? null : name -> {
+                String record = com.heapdump.analyzer.util.FileTypeRules.listingName(name);
+                if (analyzerService.isInProgress(record)) throw new IllegalStateException("분석이 진행 중입니다: " + record);
+                analyzerService.deleteHistoryRecordOnly(record);
+                logger.info("[Upload API] action=purge-record file={} reason=replaced-by-upload by={}", record, who);
+            });
             String uploadedBy = authentication != null ? authentication.getName() : null;
             analyzerService.saveUploadRecord(filename, file.getSize(), uploadedBy);
             resp.put("status", "ok");
@@ -125,6 +142,19 @@ public class HeapFileApiController {
             resp.put("size", file.getSize());
             logger.info("[Upload API] Success: {} (by={})", filename, who);
             return ResponseEntity.ok(resp);
+        } catch (com.heapdump.analyzer.util.DuplicateNameException e) {
+            logger.warn("[Upload API] Duplicate name '{}' by={} — not stored", AuthUtil.logSafe(originalName), who);
+            resp.put("status", "error");
+            resp.put("code", "DUPLICATE_NAME");
+            resp.put("message", e.getMessage());
+            resp.put("suggestedName", e.suggestedName());
+            if (e.preservedAnalysis()) {
+                resp.put("preserved", true);
+                boolean running = analyzerService.isInProgress(com.heapdump.analyzer.util.FileTypeRules.listingName(new File(String.valueOf(originalName)).getName()));
+                resp.put("canDelete", !running && AuthUtil.isAdmin(authentication));
+                resp.put("analyzing", running);
+            }
+            return ResponseEntity.status(409).body(resp);
         } catch (IllegalArgumentException e) {
             logger.warn("[Upload API] Validation failed for '{}' by={}: {}", AuthUtil.logSafe(originalName), who, e.getMessage());
             resp.put("status", "error");
@@ -158,8 +188,8 @@ public class HeapFileApiController {
         String status = result.get("status");
         String who = authentication != null ? authentication.getName() : "unknown";
         if ("DUPLICATE_NAME".equals(status)) {
-            // 동일 이름은 정책상 차단 — 클라이언트가 이 파일을 건너뛰고 '업로드 차단' 모달만 띄운다(자동 이름 변경·덮어쓰기 없음)
-            logger.warn("[Upload Check] Duplicate name: '{}' already exists ({}) — upload blocked, by={}",
+            // 덮어쓰지 않는다 — 화면이 시각을 붙인 이름으로 올릴지 묻는다(/api/upload/check-names, upload-name.js)
+            logger.info("[Upload Check] Duplicate name: '{}' already exists ({}) — asking to rename, by={}",
                     filename, FormatUtils.formatBytes(fileSize), who);
         } else if ("DUPLICATE_CONTENT".equals(status)) {
             // 사용자가 [건너뛰기]/[업로드] 를 고른다 — [업로드] 면 /api/upload 의 dupContentOf 로 한 번 더 남는다
@@ -177,11 +207,11 @@ public class HeapFileApiController {
             Authentication authentication) {
         filename = FilenameValidator.validateSafe(filename);
         String fileType = body.get("fileType");
-        Set<String> allowed = Set.of("core", "exec", "heapdump", "others", "gclog", "threaddump");
+        Set<String> allowed = Set.of("core", "exec", "heapdump", "others", "gclog", "threaddump", "sosreport");
         if (fileType == null || !allowed.contains(fileType)) {
             Map<String, Object> err = new HashMap<>();
             err.put("status", "error");
-            err.put("message", "유효하지 않은 파일 유형입니다. (core|exec|heapdump|others|gclog|threaddump)");
+            err.put("message", "유효하지 않은 파일 유형입니다. (core|exec|heapdump|others|gclog|threaddump|sosreport)");
             return ResponseEntity.badRequest().body(err);
         }
         String who0 = com.heapdump.analyzer.util.AuthUtil.who(authentication);
@@ -193,17 +223,30 @@ public class HeapFileApiController {
         File gcFile = gcLogService.fileOf(filename);
         File tdFile = threadDumpService == null ? null : threadDumpService.fileOf(filename);
         boolean inHeap = heapFile.isFile(), inCore = coreFile.isFile(), inGc = gcFile.isFile(), inTd = tdFile != null && tdFile.isFile();
+        boolean inSos = sosReportService != null && sosReportService.fileOf(filename).isFile();
+        boolean elsewhere = inHeap || inCore || inGc || inTd;
         try {
-            if ("gclog".equals(fileType) || "threaddump".equals(fileType)) {
-                boolean toGc = "gclog".equals(fileType);
-                String targetName = toGc ? "GC 로그" : "스레드 덤프";
-                if (!toGc && threadDumpService == null) return classifyError(400, "스레드 덤프 저장소를 사용할 수 없습니다.");
+            // sosreport 는 들어오는 방향만 있다 — 내용(sos_commands/ 등)으로 확인된 파일이라 다른 유형일 수 없다
+            if (inSos && !elsewhere) {
+                if ("sosreport".equals(fileType)) return classifyOk(filename, fileType, false);
+                return classifyError(400, "sosreport 는 다른 유형으로 분류할 수 없습니다.");
+            }
+            if ("gclog".equals(fileType) || "threaddump".equals(fileType) || "sosreport".equals(fileType)) {
+                boolean toGc = "gclog".equals(fileType), toSos = "sosreport".equals(fileType);
+                String targetName = toGc ? "GC 로그" : toSos ? "sosreport" : "스레드 덤프";
+                if (toSos && sosReportService == null) return classifyError(400, "sosreport 저장소를 사용할 수 없습니다.");
+                if (toSos && !inHeap) {
+                    // 힙 목록은 .gz 를 뗀 이름으로 보인다(FileTypeRules.listingName) — sosreport-x.tar.gz 는 화면에서 sosreport-x.tar 로 온다
+                    File gz = new File(analyzerService.heapDumpFilesDirectory(), filename + ".gz");
+                    if (gz.isFile()) { heapFile = gz; inHeap = true; }
+                }
+                if (!toGc && !toSos && threadDumpService == null) return classifyError(400, "스레드 덤프 저장소를 사용할 수 없습니다.");
                 // 출처 — 화면이 보낸 현재 유형(from)을 우선하고, 없으면 파일이 '정확히 한 저장소' 에만 있어야 한다
-                String from = sourceStore(body.get("from"), inHeap, inCore, inGc, inTd, toGc ? "gclog" : "threaddump");
+                String from = sourceStore(body.get("from"), inHeap, inCore, inGc, inTd, fileType);
                 if (from == null) {
                     int n = (inHeap ? 1 : 0) + (inCore ? 1 : 0) + (inGc ? 1 : 0) + (inTd ? 1 : 0);
                     if (n == 0) return classifyError(404, "파일을 찾을 수 없습니다: " + filename);
-                    if ((toGc ? inGc : inTd) && n == 1) return classifyOk(filename, fileType, false);   // 이미 그 유형
+                    if ((toGc ? inGc : !toSos && inTd) && n == 1) return classifyOk(filename, fileType, false);   // 이미 그 유형
                     return classifyError(409, "같은 이름의 파일이 여러 저장소에 있어 어느 것을 옮길지 정할 수 없습니다: " + filename);
                 }
                 // 옮기면 원 저장소의 분석 결과가 사라진다 — 힙·코어는 결과가 있으면 막고(현행), 분석 중은 어디든 막는다
@@ -221,6 +264,7 @@ public class HeapFileApiController {
                 File src = switch (from) { case "heap" -> heapFile; case "core" -> coreFile; case "gclog" -> gcFile; default -> tdFile; };
                 String serverName = "heap".equals(from) ? analyzerService.resolveServerNameByFilename(filename) : null;
                 if (toGc) gcLogService.adoptFile(src, who0, serverName);
+                else if (toSos) sosReportService.adoptFile(src, who0, serverName);
                 else threadDumpService.adoptFile(src, who0, serverName);
                 // 원래 저장소에 남은 기록·라벨 정리 — 파일은 이미 옮겼으므로 실패해도 분류 자체는 성공으로 둔다(WARN)
                 try {
@@ -236,6 +280,9 @@ public class HeapFileApiController {
                 }
                 logger.info("[ClassifyFile] action=classify file={} type={} moved-from={} by={}", filename, fileType, from, who0);
                 return classifyOk(filename, fileType, true);
+            }
+            if (((inGc || inTd) && !inHeap && !inCore) && analyzerService.hasPreservedAnalysis(filename)) {
+                return classifyError(409, "지운 힙 덤프의 분석 결과가 같은 이름으로 남아 있어 옮길 수 없습니다. 분석 기록을 먼저 삭제하세요: " + filename);
             }
             if (inGc && !inHeap && !inCore) {
                 // GC 로그 → 다른 유형: 힙덤프 저장소로 내보낸 뒤 기존 라벨 규칙을 그대로 적용한다
@@ -298,7 +345,7 @@ public class HeapFileApiController {
         if (inCore && !"core".equals(target)) { only = "core"; n++; }
         if (inGc && !"gclog".equals(target)) { only = "gclog"; n++; }
         if (inTd && !"threaddump".equals(target)) { only = "threaddump"; n++; }
-        boolean alreadyThere = "gclog".equals(target) ? inGc : inTd;
+        boolean alreadyThere = "gclog".equals(target) ? inGc : "threaddump".equals(target) && inTd;   // sosreport 저장소의 이름 충돌은 adoptFile 이 거부한다
         return n == 1 && !alreadyThere ? only : null;
     }
 

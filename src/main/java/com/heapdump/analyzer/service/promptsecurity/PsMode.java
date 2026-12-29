@@ -1,7 +1,8 @@
 package com.heapdump.analyzer.service.promptsecurity;
 
 /**
- * 앱 쪽 Prompt Security 적용 모드 — 관리자가 전환한다 (2026-12-21).
+ * 앱 쪽 Prompt Security 적용 모드 (2026-12-21).
+ * {@code application.properties} 의 {@code prompt-security.mode} 로만 정하고 기동할 때 읽는다(2026-12-29) — 화면은 표시만 한다.
  *
  * <ul>
  *   <li>{@link #PROTECT} — PS 의 action(log / modify / block)을 그대로 적용한다. 스트리밍 응답은 끝까지 모았다가
@@ -19,5 +20,12 @@ public enum PsMode {
     public static PsMode parse(String v) {
         if (v != null && "PROTECT".equalsIgnoreCase(v.trim())) return PROTECT;
         return DETECT;
+    }
+
+    /** 비었거나(기본값) 아는 값인가 — 오타를 기동 로그로 알리는 데 쓴다. */
+    static boolean isKnown(String v) {
+        if (v == null || v.trim().isEmpty()) return true;
+        String t = v.trim();
+        return "PROTECT".equalsIgnoreCase(t) || "DETECT".equalsIgnoreCase(t);
     }
 }

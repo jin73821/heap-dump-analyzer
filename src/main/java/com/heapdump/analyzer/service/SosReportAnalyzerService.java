@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.StoreFiles;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.SosReportResult;
 import com.heapdump.analyzer.model.entity.SosReportAnalysisEntity;
@@ -229,7 +230,7 @@ public class SosReportAnalyzerService {
         File dir = dumpFilesDir();
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
         try {
-            Files.move(tmp.toPath(), target.toPath());      // 덮어쓰지 않는다 — 동시에 같은 이름이 올라오면 뒤쪽이 진다
+            StoreFiles.moveNoReplace(tmp.toPath(), target.toPath());      // 동시에 같은 이름이 올라오면 뒤쪽이 진다
         } catch (FileAlreadyExistsException e) {
             throw new UploadRejectedException("DUPLICATE_NAME", 409, "같은 이름의 sosreport 가 이미 있습니다: " + safe);
         }
@@ -239,6 +240,30 @@ public class SosReportAnalyzerService {
     public SosReportAnalysisEntity registerTransferred(String safeFilename, long size, String who, String sourceServer) {
         // 전송은 수행자를 넘기지 않는다(전송 로그·[Transfer] 감사 로그가 갖고 있다) — 빈 값 대신 system 으로 남긴다
         return register(safeFilename, size, who == null ? "system" : who, sourceServer, "remote");
+    }
+
+    /**
+     * 다른 저장소에 있는 파일을 sosreport 로 편입한다(Files 의 파일 분류) — 형식 확인 → 이동 → 등록.
+     * 형식 확인이 이동보다 먼저라, 거부되면 파일은 원래 자리에 그대로 있다. 원 저장소의 기록 정리는 호출자(컨트롤러)가 한다.
+     *
+     * @throws IllegalArgumentException sosreport 가 아니거나 크기 상한을 넘음
+     * @throws IllegalStateException    sosreport 저장소에 같은 이름이 이미 있음
+     */
+    public SosReportAnalysisEntity adoptFile(File source, String who, String sourceServer) throws IOException {
+        String safe = validateFilename(source.getName());
+        File target = fileOf(safe);
+        if (target.exists()) throw new IllegalStateException("sosreport 저장소에 같은 이름의 파일이 이미 있습니다: " + safe);
+        long max = config.getSosReportMaxFileBytes();
+        if (source.length() > max) throw new IllegalArgumentException("sosreport 상한(" + (max >> 20) + " MB)을 넘는 파일입니다.");
+        if (!looksLikeSosReport(source)) {
+            throw new IllegalArgumentException("sos report 가 만든 아카이브가 아닙니다. sosreport 로 분류할 수 없습니다.");
+        }
+        try {
+            moveIntoStore(source, target, safe);
+        } catch (UploadRejectedException e) {   // 확인과 이동 사이에 같은 이름이 들어왔다
+            throw new IllegalStateException(e.getMessage(), e);
+        }
+        return register(safe, target.length(), who, sourceServer, "adopt");
     }
 
     private SosReportAnalysisEntity register(String safeFilename, long size, String who, String sourceServer, String source) {

@@ -108,7 +108,7 @@ class LlmConfigServicePromptSecurityTest {
     private void applyPs(PsMode mode, boolean failOpen, String protectUrl) {
         PromptSecurityService.Settings s = new PromptSecurityService.Settings();
         s.enabled = true;
-        s.mode = mode;
+        ReflectionTestUtils.setField(ps, "mode", mode);   // properties 전용이라 설정 묶음에 없다
         s.protectUrl = protectUrl;
         s.fileUrl = fake.fileUrl();
         s.appId = "test-app-id-0001";

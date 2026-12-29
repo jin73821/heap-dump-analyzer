@@ -56,7 +56,7 @@ class PromptSecurityServiceTest {
     private PromptSecurityService.Settings settings(PsMode mode, boolean failOpen) {
         PromptSecurityService.Settings s = new PromptSecurityService.Settings();
         s.enabled = true;
-        s.mode = mode;
+        ReflectionTestUtils.setField(ps, "mode", mode);   // properties 전용이라 설정 묶음에 없다
         s.protectUrl = fake.protectUrl();
         s.fileUrl = fake.fileUrl();
         s.appId = "test-app-id-0001";
@@ -414,22 +414,24 @@ class PromptSecurityServiceTest {
         ps.collectSettings(saved);
         ps.collectApplicationProperties(props);
         assertEquals(saved.size(), props.size(), "두 훅의 항목 수가 다르다");
+        assertFalse(saved.containsKey("promptSecurityMode"), "모드를 settings.json 에 저장하면 안 된다");
+        assertFalse(props.containsKey("prompt-security.mode"), "파일에서 고친 모드를 덮어쓰면 안 된다");
         assertTrue(props.keySet().stream().allMatch(k -> k.startsWith("prompt-security.")));
         String storedId = (String) saved.get("promptSecurityAppId");
         assertTrue(storedId.startsWith("ENC(") && !storedId.contains("test-app-id"), "APP-ID 가 평문으로 저장됐다");
         assertTrue(props.get("prompt-security.app-id").startsWith("ENC("));
 
-        // 모든 설정 필드가 저장된다(appIdUnsealed 는 상태라 제외, appId 는 SecretValue)
+        // 모든 설정 필드가 저장된다(appIdUnsealed 는 상태·mode 는 properties 전용이라 제외, appId 는 SecretValue)
         int settingsFields = 0;
         for (Field f : PromptSecurityService.class.getDeclaredFields()) {
-            if (Modifier.isVolatile(f.getModifiers()) && !f.getName().equals("appIdUnsealed")) settingsFields++;
+            if (Modifier.isVolatile(f.getModifiers()) && !f.getName().equals("appIdUnsealed")
+                    && !f.getName().equals("mode")) settingsFields++;
         }
         assertEquals(settingsFields + 1, saved.size(), "volatile 설정 필드 + appId 수와 저장 항목 수가 다르다");
 
         PromptSecurityService dst = new PromptSecurityService(new HeapDumpConfig(), logService);
         dst.applyFromSettings(saved);
         assertTrue(dst.isActive());
-        assertEquals(PsMode.PROTECT, dst.getMode());
         assertFalse(dst.isFailOpen());
         assertFalse(dst.isCheckFile());
         assertEquals("pol", dst.getFilePolicyName());
@@ -461,6 +463,29 @@ class PromptSecurityServiceTest {
         assertEquals(PsMode.DETECT, keep.getMode());
         assertTrue(keep.isFailOpen());
         keep.shutdown();
+    }
+
+    @Test
+    @DisplayName("모드는 properties 로만 정한다 — 예전 settings.json 값은 무시, 오타는 DETECT")
+    void modeComesFromPropertiesOnly() {
+        HeapDumpConfig cfg = new HeapDumpConfig();
+        ReflectionTestUtils.setField(cfg, "promptSecurityMode", "protect");
+        PromptSecurityService p = new PromptSecurityService(cfg, logService);
+        p.init();
+        assertEquals(PsMode.PROTECT, p.getMode());
+        Map<String, Object> legacy = new LinkedHashMap<>();
+        legacy.put("promptSecurityMode", "DETECT");
+        p.applyFromSettings(legacy);
+        assertEquals(PsMode.PROTECT, p.getMode(), "settings.json 이 properties 를 덮었다");
+        p.apply(settings(PsMode.PROTECT, true));
+        assertEquals(PsMode.PROTECT, p.getMode(), "화면 저장이 모드를 바꿨다");
+
+        ReflectionTestUtils.setField(cfg, "promptSecurityMode", "PROTCT");
+        p.init();
+        assertEquals(PsMode.DETECT, p.getMode());
+        assertFalse(PsMode.isKnown("PROTCT"));
+        assertTrue(PsMode.isKnown(" detect ") && PsMode.isKnown(""));
+        p.shutdown();
     }
 
     @Test

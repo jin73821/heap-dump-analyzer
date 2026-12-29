@@ -8,9 +8,12 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -190,21 +193,28 @@ public final class BuiltinDetectors {
      * 한 판정기의 여러 패턴이 같은 값을 잡으면 입력 건수가 두 번 센다({@code LlmGuardService.evaluate} 는 hit 마다 센다).
      * 다른 유효 일치의 치환 구간 안에 들고 전체 구간이 더 짧은 유효 일치는 경계(replacement=null)로 낮춘다.
      * 경계로 남겨야 스트림 자르기가 그 구간 안에 들어가지 않는다.
+     *
+     * <p>⚠ 일치끼리 전부 비교하지 말 것(S8-002, 함정 146) — 입력 점검은 호출량 게이트보다 앞이라 카드번호를 나열한
+     * 글 한 건이 CPU 를 오래 잡는다(680KB 25초). 시작 위치 순으로 훑으며 아직 끝나지 않은 일치하고만 비교한다.
      */
     static void dropContained(List<Hit> local, List<Hit> out) {
-        for (Hit h : local) {
-            boolean inner = false;
-            if (h.replacement != null) {
-                for (Hit o : local) {
-                    if (o == h || o.replacement == null) continue;
-                    if (o.replStart <= h.replStart && h.replEnd <= o.replEnd && (o.end - o.start) > (h.end - h.start)) {
-                        inner = true;
-                        break;
-                    }
+        List<Hit> valid = new ArrayList<>();
+        for (Hit h : local) if (h.replacement != null) valid.add(h);
+        valid.sort(Comparator.comparingInt((Hit h) -> h.replStart));
+        Set<Hit> inner = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Hit> open = new ArrayList<>();   // 치환 구간이 지금 위치까지 이어지는 일치 — 패턴 수만큼만 겹친다
+        int next = 0;
+        for (Hit h : valid) {
+            while (next < valid.size() && valid.get(next).replStart <= h.replStart) open.add(valid.get(next++));
+            open.removeIf(o -> o.replEnd < h.replStart);
+            for (Hit o : open) {
+                if (o != h && h.replEnd <= o.replEnd && (o.end - o.start) > (h.end - h.start)) {
+                    inner.add(h);
+                    break;
                 }
             }
-            out.add(inner ? new Hit(h.rule, h.start, h.end, h.start, h.start, null) : h);
         }
+        for (Hit h : local) out.add(inner.contains(h) ? new Hit(h.rule, h.start, h.end, h.start, h.start, null) : h);
     }
 
     // ── 정규식 판정기 공통 ─────────────────────────────────────────

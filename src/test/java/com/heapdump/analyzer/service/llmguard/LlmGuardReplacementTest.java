@@ -2,7 +2,6 @@ package com.heapdump.analyzer.service.llmguard;
 
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.service.promptsecurity.PromptSecurityService;
-import com.heapdump.analyzer.service.promptsecurity.PsMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -32,7 +31,6 @@ class LlmGuardReplacementTest {
         ps = new PromptSecurityService(new HeapDumpConfig(), null);
         PromptSecurityService.Settings s = new PromptSecurityService.Settings();
         s.enabled = enabled;
-        s.mode = PsMode.DETECT;
         s.protectUrl = "http://127.0.0.1:1/api/protect";
         s.fileUrl = "http://127.0.0.1:1/api/sanitizeFile";
         s.appId = appId;

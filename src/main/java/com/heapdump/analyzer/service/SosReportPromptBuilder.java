@@ -1,12 +1,14 @@
 package com.heapdump.analyzer.service;
 
 import com.heapdump.analyzer.model.SosReportResult;
+import com.heapdump.analyzer.util.CommandLineSecrets;
 
 import java.util.List;
 
 /**
  * sosreport AI 프롬프트(2026-12-23). 원문이 아니라 <b>규칙이 만든 개요·소견만</b> 싣는다 — 본문은 {@link SosAliasMap} 으로
  * 호스트명·IP·MAC·계정을 별칭으로 바꾼 뒤에 보낸다. 파일명(호스트명이 들어 있다)은 넣지 않는다.
+ * 명령줄·근거 줄의 비밀번호·토큰은 {@link CommandLineSecrets} 로 가린다(S8-001, 함정 147).
  * 길이 상한을 넘으면 본문만 자르고 형식 지시는 끝에 다시 붙인다(지시가 잘리면 JSON 이 아닌 답이 온다).
  */
 public final class SosReportPromptBuilder {
@@ -60,26 +62,26 @@ public final class SosReportPromptBuilder {
         if (!r.getTopProcs().isEmpty()) {
             sb.append("\n## 메모리 상위 프로세스\n");
             r.getTopProcs().stream().limit(8).forEach(p -> sb.append("- ").append(p.getUser()).append(" RSS ").append(mb(p.getRssKb()))
-                    .append(" CPU ").append(p.getCpu()).append("% — ").append(cut(p.getCommand(), 120)).append('\n'));
+                    .append(" CPU ").append(p.getCpu()).append("% — ").append(cut(CommandLineSecrets.mask(p.getCommand()), 120)).append('\n'));
         }
         if (!r.getFailedUnits().isEmpty()) {
             sb.append("\n## 실패한 systemd 유닛\n").append(String.join(", ", r.getFailedUnits())).append('\n');
         }
         if (r.getVerdict() != null) {
-            sb.append("\n## 종합 진단(규칙이 이은 것)\n").append(r.getVerdict().getHeadline()).append('\n');
+            sb.append("\n## 종합 진단(규칙이 이은 것)\n").append(CommandLineSecrets.mask(r.getVerdict().getHeadline())).append('\n');
         }
         sb.append("\n## 소견 (").append(r.getFindings().size()).append("건, 심각도 순)\n");
         int n = 0;
         for (SosReportResult.Finding f : r.getFindings()) {
             if (n++ >= MAX_FINDINGS) { sb.append("- … 외 ").append(r.getFindings().size() - MAX_FINDINGS).append("건\n"); break; }
             sb.append("\n### [").append(f.getSeverity()).append("] ").append(f.getTitle()).append(" (").append(f.getCode()).append(")\n");
-            sb.append(f.getDetail()).append('\n');
+            sb.append(CommandLineSecrets.mask(f.getDetail())).append('\n');
             List<String> basis = f.getBasis();
             if (basis != null) {
                 int k = 0;
                 for (String b : basis) {
                     if (k++ >= 4) break;
-                    sb.append("  근거: ").append(cut(b, 240)).append('\n');
+                    sb.append("  근거: ").append(cut(CommandLineSecrets.mask(b), 240)).append('\n');
                 }
             }
             if (f.getRelated() != null && !f.getRelated().isEmpty()) sb.append("  연관 소견: ").append(String.join(", ", f.getRelated())).append('\n');

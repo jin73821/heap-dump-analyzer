@@ -9,6 +9,8 @@
  *
  *   마우스 올림 / 키보드 초점 → 전체 이름 표시 (잘린 이름만)
  *   클릭 / Enter / Space     → 고정: 이름 전체 선택 + [복사] + [닫기]
+ *   이름이 링크(a[href])면    → 클릭·Enter 는 링크 이동에 맡기고 Space 로만 고정한다. 대신 올려서 뜬 팝오버로
+ *                              포인터를 옮길 수 있고, 거기서 바로 [복사] 하거나 글자를 눌러 고정한다 (2026-12-23)
  *   Esc / 바깥 클릭 / [닫기]  → 닫힘 (키보드로 고정했으면 이름으로 초점 복귀)
  *
  * ⚠ 복사는 execCommand 폴백이 필수다 — 이 앱은 사내 HTTP 로 서비스되고 navigator.clipboard 는 보안
@@ -17,10 +19,11 @@
  */
 (function(global) {
     var SHOW_DELAY_MS = 180;   // 표를 훑고 지나갈 때 깜빡이지 않게
+    var HIDE_DELAY_MS = 220;   // 링크 이름 → 팝오버로 포인터를 옮기는 사이(GAP)에 닫히지 않게
     var GAP = 8;               // 이름과 팝오버 사이, 화면 가장자리 여백
 
     var el = null, textEl = null, hintEl = null, copyBtn = null, closeBtn = null;
-    var anchor = null, pinned = false, viaKeyboard = false, showTimer = null, copyTimer = null;
+    var anchor = null, pinned = false, viaKeyboard = false, overTip = false, showTimer = null, hideTimer = null, copyTimer = null;
 
     function ignored(tag, e) {
         if (global.Common && Common.logIgnored) Common.logIgnored('[NameTip] ' + tag, e);
@@ -35,7 +38,7 @@
             'background:#1F2937;color:#F9FAFB;font-size:12px;line-height:1.5;border-radius:8px;' +
             'box-shadow:0 4px 12px rgba(0,0,0,.22);opacity:0;visibility:hidden;transition:opacity .12s ease;pointer-events:none}' +
             '.name-tip.show{opacity:1;visibility:visible}' +
-            '.name-tip.pinned{pointer-events:auto}' +
+            '.name-tip.pinned,.name-tip.live.show{pointer-events:auto}' +
             '.name-tip::after{content:"";position:absolute;left:var(--name-tip-x,50%);transform:translateX(-50%);border:6px solid transparent}' +
             '.name-tip.pos-top::after{top:100%;border-top-color:#1F2937}' +
             '.name-tip.pos-bottom::after{bottom:100%;border-bottom-color:#1F2937}' +
@@ -45,7 +48,9 @@
             '.name-tip-hint{margin-top:3px;font-size:11px;color:#9CA3AF}' +
             '.name-tip.pinned .name-tip-hint{display:none}' +
             '.name-tip-actions{display:none;gap:6px;justify-content:flex-end;margin-top:8px}' +
-            '.name-tip.pinned .name-tip-actions{display:flex}' +
+            '.name-tip.pinned .name-tip-actions,.name-tip.live .name-tip-actions{display:flex}' +
+            '.name-tip.live:not(.pinned) .name-tip-close{display:none}' +
+            '.name-tip.live .name-tip-text{cursor:text}' +
             '.name-tip-btn{padding:3px 10px;font:inherit;font-size:11px;font-weight:600;line-height:18px;border-radius:5px;' +
             'border:1px solid #4B5563;background:transparent;color:#F9FAFB;cursor:pointer}' +
             '.name-tip-btn:hover{background:#374151}' +
@@ -70,7 +75,6 @@
         textEl.className = 'name-tip-text';
         hintEl = document.createElement('div');
         hintEl.className = 'name-tip-hint';
-        hintEl.textContent = '클릭하면 고정되어 복사할 수 있습니다';
         var actions = document.createElement('div');
         actions.className = 'name-tip-actions';
         copyBtn = document.createElement('button');
@@ -78,7 +82,7 @@
         copyBtn.className = 'name-tip-btn primary';
         closeBtn = document.createElement('button');
         closeBtn.type = 'button';
-        closeBtn.className = 'name-tip-btn';
+        closeBtn.className = 'name-tip-btn name-tip-close';
         closeBtn.textContent = '닫기';
         actions.appendChild(copyBtn);
         actions.appendChild(closeBtn);
@@ -90,9 +94,20 @@
         textEl.addEventListener('mousedown', function() {
             var sel = window.getSelection();
             if (sel) sel.removeAllRanges();
+            if (!pinned) { setPinned(true); place(); }   // 링크 이름 — 고르는 동안 닫히지 않게
         });
+        el.addEventListener('mouseenter', function() { overTip = true; clearTimeout(hideTimer); });
+        el.addEventListener('mouseleave', function() { overTip = false; if (!pinned) hideSoon(); });
         copyBtn.addEventListener('click', onCopy);
         closeBtn.addEventListener('click', function() { close(true); });
+    }
+
+    /** 클릭이 이동인 이름인가 — 그러면 클릭으로 고정하지 않는다. */
+    function isLink(node) { return node.tagName === 'A' && node.hasAttribute('href'); }
+
+    function hideSoon() {
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(function() { if (!pinned && !overTip) close(false); }, HIDE_DELAY_MS);
     }
 
     /** 실제로 말줄임됐는가 — scrollWidth 는 정수 반올림이라 1px 미만 잘림을 놓친다. */
@@ -124,7 +139,12 @@
 
     function show(node) {
         build();
+        if (anchor && anchor !== node) close(false);
+        clearTimeout(hideTimer);
         anchor = node;
+        el.classList.toggle('live', isLink(node));
+        hintEl.textContent = isLink(node) ? '이름을 클릭하면 분석 결과로 이동합니다' : '클릭하면 고정되어 복사할 수 있습니다';
+        resetCopyLabel();
         textEl.textContent = (node.textContent || '').trim();
         el.classList.add('show');
         el.setAttribute('aria-hidden', 'false');
@@ -159,6 +179,8 @@
 
     function close(restoreFocus) {
         clearTimeout(showTimer);
+        clearTimeout(hideTimer);
+        overTip = false;
         if (!anchor) return;
         var node = anchor, wasKeyboard = viaKeyboard, wasPinned = pinned;
         node.removeAttribute('aria-describedby');
@@ -226,6 +248,7 @@
 
         root.addEventListener('mouseover', function(e) {
             var node = nameOf(e.target);
+            if (node && node === anchor) clearTimeout(hideTimer);   // 팝오버에서 이름으로 되돌아왔다
             if (!node || pinned || node === anchor || !isTruncated(node)) return;
             clearTimeout(showTimer);
             showTimer = setTimeout(function() { if (!pinned) show(node); }, SHOW_DELAY_MS);
@@ -234,25 +257,28 @@
             var node = nameOf(e.target);
             if (!node || nameOf(e.relatedTarget) === node) return;
             clearTimeout(showTimer);
-            if (!pinned) close(false);
+            if (pinned) return;
+            if (isLink(node)) hideSoon();
+            else close(false);
         });
         root.addEventListener('focusin', function(e) {
             var node = nameOf(e.target);
             if (node && !pinned && isTruncated(node)) show(node);
         });
         root.addEventListener('focusout', function(e) {
-            if (nameOf(e.target) && !pinned) close(false);
+            // overTip: 초점 있는 링크에서 팝오버의 [복사] 를 누르는 중 — 여기서 닫으면 클릭이 사라진다
+            if (nameOf(e.target) && !pinned && !overTip) close(false);
         });
         root.addEventListener('click', function(e) {
             var node = nameOf(e.target);
-            if (!node || !isTruncated(node)) return;
+            if (!node || isLink(node) || !isTruncated(node)) return;
             if (pinned && anchor === node) close(false);
             else pin(node, false);
         });
         root.addEventListener('keydown', function(e) {
             if (e.key !== 'Enter' && e.key !== ' ') return;
             var node = nameOf(e.target);
-            if (!node || !isTruncated(node)) return;
+            if (!node || !isTruncated(node) || (e.key === 'Enter' && isLink(node))) return;
             e.preventDefault();
             pin(node, true);
         });

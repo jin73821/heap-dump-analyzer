@@ -29,7 +29,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Chroma 색인기를 화면에서 실행한다 — 기존 {@code /opt/chroma/app/run-index.sh} 를 자식 프로세스로 띄운다.
+ * Chroma 색인기를 화면에서 실행한다 — 기존 {@code /opt/genspark/webapp_dump/bin/chroma/app/run-index.sh} 를 자식 프로세스로 띄운다.
  *
  * <p><b>왜 앱이 Chroma 에 직접 쓰지 않는가</b> — 청킹(350/60/150)·e5 접두사({@code passage: }/{@code query: })·
  * 마스킹이 전부 파이썬 한 곳에 갇혀 있다. Java 로 옮기면 두 구현이 갈라지고, 접두사가 어긋나면
@@ -92,8 +92,8 @@ public class RagIndexRunner {
     });
 
     public RagIndexRunner(RagLearningDocRepository learningRepo,
-                          @Value("${rag.index.script:/opt/chroma/app/run-index.sh}") String scriptPath,
-                          @Value("${rag.index.workdir:/opt/chroma}") String workDir,
+                          @Value("${rag.index.script:/opt/genspark/webapp_dump/bin/chroma/app/run-index.sh}") String scriptPath,
+                          @Value("${rag.index.workdir:/opt/genspark/webapp_dump/bin/chroma}") String workDir,
                           @Value("${rag.index.timeout-minutes:15}") int timeoutMinutes,
                           @Value("${logging.dir:/opt/genspark/webapp_dump/logs}") String logDirPath) {
         this.learningRepo = learningRepo;

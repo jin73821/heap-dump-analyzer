@@ -64,7 +64,7 @@ class PromptSecurityAdminControllerTest {
     }
 
     private String full(String extra) {
-        return "{\"enabled\":true,\"mode\":\"PROTECT\",\"protectUrl\":\"" + fake.protectUrl() + "\","
+        return "{\"enabled\":true,\"protectUrl\":\"" + fake.protectUrl() + "\","
                 + "\"fileUrl\":\"" + fake.fileUrl() + "\",\"checkPrompt\":true,\"checkResponse\":true,\"checkFile\":true,"
                 + "\"failOpen\":true,\"connectTimeoutSeconds\":3,\"readTimeoutSeconds\":10,\"fileMaxWaitSeconds\":180,"
                 + "\"filePolicyName\":\"\",\"sslVerify\":true" + extra + "}";
@@ -94,7 +94,6 @@ class PromptSecurityAdminControllerTest {
         assertTrue(r.contains("\"active\":true"), r);
         assertFalse(r.contains("internal-app-id"), "응답에 APP-ID 원문이 있다");
         assertTrue(r.contains("****6789"), r);
-        assertEquals(PsMode.PROTECT, ps.getMode());
 
         // 화면이 마스킹 값을 그대로 보내도 새 값으로 받지 않는다
         save(full(",\"appId\":\"****6789\""));
@@ -110,14 +109,23 @@ class PromptSecurityAdminControllerTest {
     }
 
     @Test
-    @DisplayName("형식 오류(문자열 boolean·모르는 모드·http 아닌 URL·상한 초과)는 400 INVALID_SETTINGS")
+    @DisplayName("형식 오류(문자열 boolean·http 아닌 URL·상한 초과)는 400 INVALID_SETTINGS")
     void invalid() throws Exception {
         assertTrue(save("{\"enabled\":\"yes\"}").contains("INVALID_SETTINGS"));
-        assertTrue(save("{\"mode\":\"BLOCK_ALL\"}").contains("INVALID_SETTINGS"));
         assertTrue(save(full(",\"appId\":\"a\"").replace(fake.protectUrl(), "file:///etc/passwd")).contains("INVALID_SETTINGS"));
         assertTrue(save(full(",\"appId\":\"a\"").replace("\"fileMaxWaitSeconds\":180", "\"fileMaxWaitSeconds\":600"))
                 .contains("INVALID_SETTINGS"));
         Mockito.verify(analyzer, Mockito.never()).setPromptSecuritySettings(any());
+    }
+
+    @Test
+    @DisplayName("모드는 조회만 — 본문에 mode 가 있으면 400, 바뀌지 않는다")
+    void modeIsReadOnly() throws Exception {
+        assertTrue(save("{\"mode\":\"PROTECT\"}").contains("INVALID_SETTINGS"));
+        Mockito.verify(analyzer, Mockito.never()).setPromptSecuritySettings(any());
+        assertEquals(PsMode.DETECT, ps.getMode());
+        mvc.perform(get("/api/admin/prompt-security/settings").principal(admin))
+                .andExpect(jsonPath("$.mode").value("DETECT"));
     }
 
     @Test
@@ -143,10 +151,10 @@ class PromptSecurityAdminControllerTest {
     void changedFieldsHasNoValues() {
         PromptSecurityService.Settings a = ps.currentSettings();
         PromptSecurityService.Settings b = ps.currentSettings();
-        b.mode = PsMode.PROTECT;
+        b.failOpen = !a.failOpen;
         b.appId = "secret-value";
         List<String> ch = PromptSecurityAdminController.changedFields(a, b);
-        assertEquals(List.of("mode", "appId"), ch);
+        assertEquals(List.of("appId", "failOpen"), ch);
         assertFalse(ch.toString().contains("secret-value"));
     }
 }

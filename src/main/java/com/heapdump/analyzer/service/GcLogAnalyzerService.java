@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.StoreFiles;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.GcLogResult;
 import com.heapdump.analyzer.model.entity.AnalysisHistoryEntity;
@@ -130,6 +131,9 @@ public class GcLogAnalyzerService {
 
     public File dumpFilesDir() { return new File(config.getGcLogDumpFilesDirectory()); }
 
+    /** 업로드를 받는 임시 디렉토리 — {@code dumpfiles/} 와 같은 파일시스템이라 옮기기가 순간이다. */
+    public File tmpDir() { return new File(config.getGcLogTmpDirectory()); }
+
     public File fileOf(String safeFilename) { return new File(dumpFilesDir(), safeFilename); }
 
     /** 확장자 제한 없음(gc.log.3 / .current / .gz 전부 유효) — 경로 요소·길이만 검사. */
@@ -221,7 +225,11 @@ public class GcLogAnalyzerService {
             throw new IllegalArgumentException("GC 로그 형식을 인식하지 못했습니다. JDK 9+ 통합 로깅(-Xlog:gc*) 또는 JDK 8 이하 -XX:+PrintGCDetails 출력만 GC 로그로 분류할 수 있습니다.");
         }
         dumpFilesDir().mkdirs();
-        java.nio.file.Files.move(source.toPath(), target.toPath());
+        try {
+            StoreFiles.moveNoReplace(source.toPath(), target.toPath());
+        } catch (java.nio.file.FileAlreadyExistsException ex) {   // 확인과 이동 사이에 같은 이름이 들어왔다
+            throw new IllegalStateException("GC 로그 저장소에 같은 이름의 파일이 이미 있습니다: " + safe, ex);
+        }
 
         // 같은 이름의 옛 GC 기록(이전에 내보냈다 다시 들인 경우 등)은 결과를 비우고 새로 시작한다
         Optional<GcLogAnalysisEntity> previous = repository.findByFilename(safe);
@@ -260,7 +268,11 @@ public class GcLogAnalyzerService {
         File target = new File(targetDir, safe);
         if (target.exists()) throw new IllegalStateException("대상 저장소에 같은 이름의 파일이 이미 있습니다: " + safe);
         targetDir.mkdirs();
-        java.nio.file.Files.move(source.toPath(), target.toPath());
+        try {
+            StoreFiles.moveNoReplace(source.toPath(), target.toPath());
+        } catch (java.nio.file.FileAlreadyExistsException ex) {
+            throw new IllegalStateException("대상 저장소에 같은 이름의 파일이 이미 있습니다: " + safe, ex);
+        }
         forgetMovedFile(safe, who);
         logger.info("[GcLog] action=release file={} to={} by={}", safe, targetDir, who);
     }

@@ -28,6 +28,14 @@ public class SosReportViewController {
 
     private final SosReportAnalyzerService service;
 
+    /** 소개 모달 표시 여부를 읽는 데만 쓴다. 생성자에 넣지 않은 것은 이 컨트롤러를 직접 만드는 시험들 때문이다. */
+    private com.heapdump.analyzer.service.UserService userService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setUserService(com.heapdump.analyzer.service.UserService userService) {
+        this.userService = userService;
+    }
+
     public SosReportViewController(SosReportAnalyzerService service) {
         this.service = service;
     }
@@ -44,6 +52,8 @@ public class SosReportViewController {
         model.addAttribute("files", files);
         model.addAttribute("isAdmin", AuthUtil.isAdmin(auth));
         model.addAttribute("maxBytes", service.maxFileBytes());
+        model.addAttribute("pageIntroShow", userService != null && auth != null
+                && userService.shouldShowIntro(auth.getName(), com.heapdump.analyzer.service.UserService.IntroPage.SOSREPORT));
         return "sosreport/index";
     }
 

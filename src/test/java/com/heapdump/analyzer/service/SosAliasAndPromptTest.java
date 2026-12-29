@@ -100,6 +100,20 @@ class SosAliasAndPromptTest {
     }
 
     @Test
+    @DisplayName("프롬프트 — 프로세스 명령줄·상세·근거 줄의 비밀번호가 나가지 않는다(S8-001), 화면용 결과는 그대로")
+    void promptHidesCommandLineSecrets() {
+        SosReportResult r = sample();
+        String cmd = "/usr/bin/java -Ddb.password=Zx9secretA -Xmx2g -jar app.jar --token Zx9secretB";
+        r.getTopProcs().get(0).setCommand(cmd);
+        r.getFindings().get(0).setDetail("희생 프로세스 java -Dkey.passphrase=Zx9secretC");
+        r.getFindings().get(0).setBasis(new ArrayList<>(List.of("app[1]: connect postgres://app:Zx9secretD@db/x failed")));
+        String p = SosReportPromptBuilder.build(r, SosAliasMap.from(r));
+        assertFalse(p.contains("Zx9secret"), p);
+        assertTrue(p.contains("-Ddb.password=****") && p.contains("-Xmx2g -jar app.jar"), "진단에 필요한 옵션은 남긴다: " + p);
+        assertEquals(cmd, r.getTopProcs().get(0).getCommand());
+    }
+
+    @Test
     @DisplayName("프롬프트 — 길이 상한을 넘으면 본문만 자르고 형식 지시는 남긴다")
     void promptIsCapped() {
         SosReportResult r = sample();

@@ -256,7 +256,7 @@ public class ChromaSearchService {
                 result.put("count", cnt.trim());
                 if ("0".equals(cnt.trim())) {
                     result.put("warning", "컬렉션이 비어 있습니다. 색인을 먼저 실행하세요 "
-                            + "(/opt/chroma/app/run-index.sh --sources all).");
+                            + "(/opt/genspark/webapp_dump/bin/chroma/app/run-index.sh --sources all).");
                 }
             }
             return result;
@@ -417,7 +417,7 @@ public class ChromaSearchService {
         }
         if (f.count() != null && f.count() == 0L) {
             out.add(warning("COLLECTION_EMPTY", "warn",
-                    "컬렉션이 비어 있습니다 — /opt/chroma/app/run-index.sh --sources all 로 색인하세요."));
+                    "컬렉션이 비어 있습니다 — /opt/genspark/webapp_dump/bin/chroma/app/run-index.sh --sources all 로 색인하세요."));
         }
         return out;
     }

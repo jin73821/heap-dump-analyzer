@@ -75,6 +75,10 @@ public class HeapDumpViewController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.heapdump.analyzer.service.ThreadDumpAnalyzerService threadDumpAnalyzerService;
 
+    /** Files 페이지 sosreport 탭(2026-12-23) — 선택 주입. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.heapdump.analyzer.service.SosReportAnalyzerService sosReportAnalyzerService;
+
     public HeapDumpViewController(HeapDumpAnalyzerService analyzerService,
                                   LlmConfigService llmConfig,
                                   HeapDumpConfig config,
@@ -288,6 +292,8 @@ public class HeapDumpViewController {
         combined.addAll(buildGcLogHistory(isAdmin));
         // 스레드 덤프 항목 병합(2026-11-26) — fileType "threaddump"
         combined.addAll(buildThreadDumpHistory(isAdmin));
+        // sosreport 항목 병합(2026-12-23) — fileType "sosreport"
+        combined.addAll(buildSosReportHistory(isAdmin));
 
         // 확장자 없는 파일에 사용자 분류 적용 (allowAllExtensions=true 일 때만 유효)
         if (analyzerService.isAllowAllExtensions()) {
@@ -553,6 +559,47 @@ public class HeapDumpViewController {
             }
         } catch (Exception ex) {
             logger.warn("[Files] 스레드 덤프 목록 병합 실패 — 스레드 덤프 탭이 비어 보인다: {}", ex.getMessage());
+        }
+        return result;
+    }
+
+    /** sosreport 저장소 파일 + 기록 → Files 행(fileType=sosreport). 디스크에 직접 둔 파일도 {@code syncWithDisk} 가 등록해 준다. */
+    private List<AnalysisHistoryItem> buildSosReportHistory(boolean isAdmin) {
+        List<AnalysisHistoryItem> result = new ArrayList<>();
+        if (sosReportAnalyzerService == null) return result;
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm");
+        try {
+            for (com.heapdump.analyzer.model.entity.SosReportAnalysisEntity e : sosReportAnalyzerService.syncWithDisk()) {
+                File f = sosReportAnalyzerService.fileOf(e.getFilename());
+                boolean deleted = e.isFileDeleted() || !f.isFile();
+                if (!isAdmin && deleted) continue;
+                AnalysisHistoryItem item = new AnalysisHistoryItem();
+                item.setFileType("sosreport");
+                item.setId(e.getId());
+                item.setFilename(e.getFilename());
+                item.setStatus(e.getStatus());
+                item.setFileDeleted(deleted);
+                item.setServerName(e.getSourceServer());
+                if (e.getAnalysisTimeMs() != null) item.setAnalysisTime(e.getAnalysisTimeMs());
+                if (!deleted) {
+                    item.setSizeBytes(f.length());
+                    item.setOriginalSizeBytes(f.length());
+                    item.setFormattedSize(FormatUtils.formatBytes(f.length()));
+                    item.setFormattedDate(sdf.format(new Date(f.lastModified())));
+                    item.setLastModified(f.lastModified());
+                } else {
+                    long fb = e.getFileSize() != null ? e.getFileSize() : 0;
+                    item.setSizeBytes(fb);
+                    item.setFormattedSize(fb > 0 ? FormatUtils.formatBytes(fb) : "-");
+                    if (e.getCreatedAt() != null) {
+                        item.setFormattedDate(e.getCreatedAt().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+                        item.setLastModified(e.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli());
+                    }
+                }
+                result.add(item);
+            }
+        } catch (Exception ex) {
+            logger.warn("[Files] sosreport 목록 병합 실패 — sosreport 탭이 비어 보인다: {}", ex.getMessage());
         }
         return result;
     }

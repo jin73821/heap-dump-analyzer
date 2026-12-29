@@ -114,7 +114,7 @@ class ThreadDumpUploadContractTest {
         String view = read("src/main/java/com/heapdump/analyzer/controller/HeapDumpViewController.java");
         assertTrue(view.contains("combined.addAll(buildThreadDumpHistory(isAdmin));") && view.contains("item.setFileType(\"threaddump\");"), "filesPage 가 스레드 덤프 목록을 병합");
         String ctl = read("src/main/java/com/heapdump/analyzer/controller/HeapFileApiController.java");
-        assertTrue(ctl.contains("Set.of(\"core\", \"exec\", \"heapdump\", \"others\", \"gclog\", \"threaddump\")"), "분류 허용 값");
+        assertTrue(ctl.contains("Set.of(\"core\", \"exec\", \"heapdump\", \"others\", \"gclog\", \"threaddump\", \"sosreport\")"), "분류 허용 값");
     }
 
     @Test

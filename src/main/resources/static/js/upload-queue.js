@@ -217,6 +217,7 @@
         if (_uploadMode === 'coredump') return 'coredump';
         if (_uploadMode === 'gclog') return 'gclog';
         if (_uploadMode === 'threaddump') return 'threaddump';
+        if (_uploadMode === 'sosreport') return 'sosreport';
         // auto: 코어 이름 → 스레드 덤프(내용) → 힙 확장자 → GC 로그(이름) → 스레드 덤프(이름) → GC 로그(내용) → 기타
         if (isSosReportFilename(name)) return 'sosreport';
         if (isCoreDumpFilename(name)) return 'coredump';
@@ -376,10 +377,10 @@
     }
 
     function startDuplicateChecks(idx) {
-        if (idx >= _uploadQueue.length) { showStagedModal(); return; }
+        if (idx >= _uploadQueue.length) { resolveNamesThenStage(); return; }
         var item = _uploadQueue[idx];
-        // 힙 중복 검사는 힙덤프 저장소 기준 — 코어·GC 로그·스레드 덤프는 저장소가 달라 검사하지 않는다(서버가 같은 이름을 409 로 거부)
-        if (item.fileType === 'sosreport') { startDuplicateChecks(idx + 1); return; }   // 저장소가 다르다 — 같은 이름은 서버가 409 로 거부
+        // 여기서는 '내용이 같은 힙 덤프' 만 본다(힙덤프 저장소 기준). 같은 이름은 끝난 뒤 유형 공통으로 확인한다(resolveNamesThenStage)
+        if (item.fileType === 'sosreport') { startDuplicateChecks(idx + 1); return; }
         if (item.status === 'skipped' || item.fileType === 'coredump' || item.fileType === 'gclog' || item.fileType === 'threaddump') { startDuplicateChecks(idx + 1); return; }
         computePartialHash(item.file).then(function(hash) {
             item._hash = hash;
@@ -389,8 +390,6 @@
             }).then(function(r) { return r.json(); }).then(function(res) {
                 if (res.status === 'DUPLICATE_CONTENT') {
                     showQueueDupContentModal(idx, res.existingFilename, function() { startDuplicateChecks(idx + 1); });
-                } else if (res.status === 'DUPLICATE_NAME') {
-                    showQueueDupNameBlockedModal(idx, res.existingFilename, function() { startDuplicateChecks(idx + 1); });
                 } else {
                     startDuplicateChecks(idx + 1);
                 }
@@ -419,23 +418,18 @@
         ov.querySelector('#dupProceed').onclick = function() { ov.remove(); item._dupContentOf = existingName; onDone(); };
     }
 
-    function showQueueDupNameBlockedModal(idx, existingName, onDone) {
-        var item = _uploadQueue[idx];
-        item.status = 'skipped';
-        var ov = document.createElement('div'); ov.id = 'dupOv';
-        ov.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:10000;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center';
-        ov.innerHTML = '<div style="background:#fff;border-radius:12px;padding:24px;max-width:520px;width:90%">'
-            + '<div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">'
-            + '<div style="width:40px;height:40px;border-radius:50%;background:#FEE2E2;display:flex;align-items:center;justify-content:center;flex-shrink:0">'
-            + '<svg viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2" style="width:22px;height:22px"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg></div>'
-            + '<h3 style="font-size:16px;font-weight:700;color:#1F2937;margin:0">동일 파일명 — 업로드 차단 (' + (idx + 1) + '/' + _uploadQueue.length + ')</h3></div>'
-            + '<p style="font-size:13px;color:#374151;margin-bottom:8px">업로드 파일: <strong>' + escapeHtml(item.file.name) + '</strong></p>'
-            + '<p style="font-size:13px;color:#374151;margin-bottom:16px">이미 같은 이름의 파일 <strong>\'' + escapeHtml(existingName) + '\'</strong>이(가) 존재합니다. 업로드 버튼으로는 동일 이름의 파일을 덮어쓰거나 추가할 수 없습니다. 파일명을 변경한 뒤 다시 시도해 주세요.</p>'
-            + '<div style="display:flex;justify-content:flex-end">'
-            + '<button id="dupBlockedOk" style="padding:10px 20px;background:#2563EB;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer">확인</button>'
-            + '</div></div>';
-        document.body.appendChild(ov);
-        ov.querySelector('#dupBlockedOk').onclick = function() { ov.remove(); onDone(); };
+    /** 저장소마다 같은 이름이 있는지 서버에 묻고, 있으면 시각을 붙인 이름으로 올릴지 고르게 한다(유형 공통 — upload-name.js). */
+    function resolveNamesThenStage() {
+        var targets = _uploadQueue.filter(function(q) { return q.status !== 'skipped'; });
+        global.UploadName.resolve(targets.map(function(q) {
+            return { type: q.fileType, name: q.uploadName, size: q.file.size };
+        })).then(function(names) {
+            targets.forEach(function(q, i) {
+                if (names[i].skip) q.status = 'skipped';
+                else { q.uploadName = names[i].name; q._replaceAnalysis = names[i].replaceAnalysis; }
+            });
+            showStagedModal();
+        });
     }
 
     /* ── 진행률 모달 ── */
@@ -755,11 +749,28 @@
                 item.status = 'done';
             } else {
                 item.status = 'error';
+                var j = null;
                 try {
-                    var j = JSON.parse(xhr.responseText);
+                    j = JSON.parse(xhr.responseText);
                     // 힙·코어 업로드는 {message}, GC 로그 업로드는 {error} 로 사유를 준다
                     if (j && (j.message || j.error)) item._error = j.message || j.error;
                 } catch (e) { item._error = '서버 오류 (HTTP ' + xhr.status + ')'; }
+                if (xhr.status === 409) {
+                    // 확인과 저장 사이에 같은 이름이 생겼다 — 새 이름을 고르면 이 파일만 다시 보낸다
+                    renderUploadModalList();
+                    var again = j && j.preserved
+                        ? global.UploadName.askPreserved(Object.assign({}, j, { name: item.uploadName })).then(function(c) {
+                            item._replaceAnalysis = c.replaceAnalysis;
+                            return c.skip ? null : c.name;
+                        })
+                        : global.UploadName.askAfterConflict(item.uploadName, j);
+                    again.then(function(name) {
+                        if (_uploadCancelled) return;
+                        if (name) { item.uploadName = name; item.status = 'pending'; item._error = null; }
+                        processNextInQueue(name ? idx : idx + 1);
+                    });
+                    return;
+                }
             }
             renderUploadModalList();
             processNextInQueue(idx + 1);
@@ -799,6 +810,7 @@
             var fd = new FormData();
             fd.append('file', item.file, item.uploadName);
             if (item._dupContentOf) fd.append('dupContentOf', item._dupContentOf);
+            if (item._replaceAnalysis) fd.append('replaceAnalysis', 'true');   // 남은 옛 분석을 지우고 올리기로 했다(ADMIN)
             xhr.send(fd);
         }
     }

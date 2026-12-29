@@ -2,7 +2,6 @@ package com.heapdump.analyzer.controller;
 
 import com.heapdump.analyzer.service.HeapDumpAnalyzerService;
 import com.heapdump.analyzer.service.promptsecurity.PromptSecurityService;
-import com.heapdump.analyzer.service.promptsecurity.PsMode;
 import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.SecretMask;
 import org.slf4j.Logger;
@@ -31,6 +30,7 @@ import java.util.Objects;
  * <p>⚠ APP-ID 값은 응답·로그에 싣지 않는다 — 응답은 {@link SecretMask#key} 마스킹만, 감사 로그는 바뀐 항목 이름만.
  * <p>APP-ID 입력 규약(RAG 시크릿 칸과 같다): 빈 값 = 유지, {@code clearAppId:true} = 삭제, 그 밖 = 새 값.
  * 마스킹 문자열({@code ****…})을 그대로 돌려보내면 새 값으로 받지 않는다.
+ * <p>동작 모드(PROTECT/DETECT)는 조회만 된다 — properties 전용이라 본문에 {@code mode} 가 있으면 400(2026-12-29).
  */
 @RestController
 @RequestMapping("/api/admin/prompt-security")
@@ -100,7 +100,7 @@ public class PromptSecurityAdminController {
             return bad("INVALID_SETTINGS", e.getMessage());
         }
         logger.info("[PromptSecurity] action=settings-update enabled={} mode={} fields={} persisted={} by={}",
-                s.enabled, s.mode, changed, persisted, AuthUtil.who(authentication));
+                s.enabled, ps.getMode(), changed, persisted, AuthUtil.who(authentication));
         Map<String, Object> m = getSettings();
         m.put("persisted", persisted);
         if (!persisted) m.put("warning", "설정은 적용됐지만 settings.json 기록에 실패했습니다. 재기동하면 이전 값으로 돌아갑니다.");
@@ -134,9 +134,8 @@ public class PromptSecurityAdminController {
         PromptSecurityService.Settings s = base;
         s.enabled = bool(body, "enabled", s.enabled);
         if (body.containsKey("mode")) {
-            Object v = body.get("mode");
-            if (!"PROTECT".equals(v) && !"DETECT".equals(v)) throw new IllegalArgumentException("모드는 PROTECT 또는 DETECT 여야 합니다.");
-            s.mode = PsMode.valueOf((String) v);
+            throw new IllegalArgumentException("동작 모드는 화면에서 바꿀 수 없습니다. "
+                    + "application.properties 의 prompt-security.mode 로 정합니다. 화면을 새로고침한 뒤 다시 시도하세요.");
         }
         s.protectUrl = str(body, "protectUrl", s.protectUrl);
         s.fileUrl = str(body, "fileUrl", s.fileUrl);
@@ -171,7 +170,6 @@ public class PromptSecurityAdminController {
     static List<String> changedFields(PromptSecurityService.Settings a, PromptSecurityService.Settings b) {
         List<String> out = new ArrayList<>();
         if (a.enabled != b.enabled) out.add("enabled");
-        if (a.mode != b.mode) out.add("mode");
         if (!Objects.equals(a.protectUrl, b.protectUrl == null ? null : b.protectUrl.trim())) out.add("protectUrl");
         if (!Objects.equals(a.fileUrl, b.fileUrl == null ? null : b.fileUrl.trim())) out.add("fileUrl");
         if (b.appId != null) out.add(b.appId.isEmpty() ? "appId(cleared)" : "appId");

@@ -52,10 +52,17 @@
         return /^\d{1,6}$/.test(v) ? parseInt(v, 10) : v;   // 형식 오류는 서버가 한국어로 알려 준다
     }
 
+    /** 동작 모드는 표시만 한다 — application.properties 의 prompt-security.mode 로 정한다(2026-12-29, 함정 150). */
+    function modeName(d) { return d.mode === 'PROTECT' ? 'Protect' : 'Detect'; }
+    function modeDesc(d) {
+        return d.mode === 'PROTECT' ? '검사 결과에 따라 차단·가림을 적용합니다.' : '검사하고 기록만 합니다(차단·가림 없음).';
+    }
+
     function fill(d) {
         current = d;
         $('psEnabled').checked = !!d.enabled;
-        setRadio('psMode', d.mode);
+        $('psModeText').textContent = modeName(d);
+        $('psModeDesc').textContent = modeDesc(d);
         $('psProtectUrl').value = d.protectUrl || '';
         $('psFileUrl').value = d.fileUrl || '';
         $('psAppId').value = '';
@@ -79,6 +86,7 @@
         $('psSslVerify').checked = !!d.sslVerify;
         renderState(d);
         syncControls();
+        SettingsDirty.mark('ps');
     }
 
     /** 하위 항목 잠금·저장 버튼 상태를 정하는 곳은 여기 하나다. */
@@ -150,8 +158,7 @@
 
     function noticeOn(d) {
         notice('Prompt Security 사용을 켰습니다',
-            '<p>설정이 저장되어 바로 적용됩니다. <b>' + esc(detectText(d)) + '</b></p><p>동작 모드: <b>' + (d.mode === 'PROTECT' ? 'Protect' : 'Detect') + '</b> — '
-            + (d.mode === 'PROTECT' ? '검사 결과에 따라 차단·가림을 적용합니다.' : '검사하고 기록만 합니다.') + '</p>'
+            '<p>설정이 저장되어 바로 적용됩니다. <b>' + esc(detectText(d)) + '</b></p><p>동작 모드: <b>' + esc(modeName(d)) + '</b> — ' + esc(modeDesc(d)) + '</p>'
             + '<p>민감정보 탐지의 입력 점검·출력 가림은 Prompt Security 가 대신합니다.</p>' + persistWarning(d));
     }
 
@@ -168,7 +175,6 @@
             noticeMissing(miss);
             return;
         }
-        if (!confirmProtect(payload(false))) { fill(current); return; }
         post(payload(false), noticeOn, function (e) {
             if (e && e.status === 400) {   // 값 형식 오류 — 고칠 수 있게 풀어 둔다
                 $('psSaveState').textContent = '저장 전 — 아직 적용되지 않았습니다.';
@@ -206,10 +212,8 @@
     function renderState(d) {
         var note = $('psStateNote');
         if (d.active) {
-            note.innerHTML = '<b>사용 중</b> — 모드 <b>' + esc(d.mode === 'PROTECT' ? 'Protect' : 'Detect') + '</b>. '
-                + (d.mode === 'PROTECT'
-                    ? '검사 결과에 따라 차단·가림을 적용합니다.'
-                    : '검사하고 기록만 합니다(차단·가림 없음). 결과는 \'탐지 이력\' 탭에서 봅니다.')
+            note.innerHTML = '<b>사용 중</b> — 모드 <b>' + esc(modeName(d)) + '</b>. ' + esc(modeDesc(d))
+                + (d.mode === 'PROTECT' ? '' : ' 결과는 \'탐지 이력\' 탭에서 봅니다.')
                 + ' 민감정보 탐지의 입력 점검·출력 가림은 Prompt Security 가 대신합니다.';
         } else if (d.enabled) {
             note.innerHTML = '<b>켜져 있지만 동작하지 않습니다</b> — APP-ID 또는 검사 API URL 이 없습니다. 민감정보 탐지가 계속 동작합니다.';
@@ -222,7 +226,6 @@
     function payload(forTest) {
         var p = {
             enabled: $('psEnabled').checked,
-            mode: radioValue('psMode') || 'DETECT',
             protectUrl: $('psProtectUrl').value.trim(),
             fileUrl: $('psFileUrl').value.trim(),
             checkPrompt: $('psCheckPrompt').checked,
@@ -250,12 +253,6 @@
             failed('설정 조회', e);
             $('psStateNote').textContent = '설정을 불러오지 못했습니다: ' + errMsg(e);
         });
-    }
-
-    /** Protect 로 바꿀 때 한 번 더 묻는다. */
-    function confirmProtect(p) {
-        if (!current || p.mode !== 'PROTECT' || current.mode === 'PROTECT' || !p.enabled) return true;
-        return window.confirm('Protect 모드로 바꾸면 Prompt Security 판정에 따라 AI 요청·응답이 차단되거나 가려집니다. 바꿀까요?');
     }
 
     /** 설정 저장 공통 — 성공하면 폼을 응답으로 채운 뒤 onOk(응답), 실패하면 onFail(오류). 알림 전에 잠금을 푼다. */
@@ -288,7 +285,6 @@
             var miss = missingFields();
             if (miss.length) { noticeMissing(miss); return; }
         }
-        if (!confirmProtect(p)) return;
         var turningOn = p.enabled && !current.enabled;
         post(p, function (d) {
             if (turningOn) { noticeOn(d); return; }
@@ -348,6 +344,7 @@
         if (bound) return;
         bound = true;
         syncControls();   // 설정을 읽기 전에는 전부 잠근다
+        SettingsDirty.watch({ id: 'ps', label: 'Prompt Security 설정', button: '설정 저장', read: function () { return payload(false); } });
         $('psEnabled').addEventListener('change', toggleEnabled);
         $('psSave').addEventListener('click', save);
         $('psNoticeOk').addEventListener('click', closeNotice);

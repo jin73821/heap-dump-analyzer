@@ -163,7 +163,7 @@ public class MatReportParser {
     /**
      * MAT가 생성한 ZIP 리포트들을 파싱하여 분석 결과를 반환합니다.
      *
-     * @param heapDumpDir   힙 덤프 디렉토리 (/opt/heapdumps)
+     * @param heapDumpDir   힙 덤프 디렉토리 (/opt/genspark/webapp_dump/data/heapdumps)
      * @param dumpBaseName  덤프 파일 기본명 (확장자 제외, 예: "app_20240115")
      * @return 파싱된 분석 결과
      */

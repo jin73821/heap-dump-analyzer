@@ -1,5 +1,7 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.UniqueNames;
+import com.heapdump.analyzer.util.StoreFiles;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.entity.DumpTransferLog;
 import com.heapdump.analyzer.model.entity.TargetServer;
@@ -117,8 +119,18 @@ public class RemoteDumpService {
     }
 
     /** 부팅 시 1회 실행 — 레거시 transfer 로그(remote_filename NULL)를 filename으로 보정. */
+    /** 전송본을 저장소로 옮기던 중 서버가 꺼져 남은 숨김 파일을 지운다. */
+    private void sweepStagedFiles() {
+        for (String type : new String[]{"heap", "core", "gclog", SCAN_SOSREPORT}) {
+            File dir = localDirFor(type);
+            int n = StoreFiles.sweepStaged(dir);
+            if (n > 0) logger.info("[RemoteDump] action=sweep-staged dir={} removed={} by=system", dir, n);
+        }
+    }
+
     @PostConstruct
     public void backfillRemoteFilenames() {
+        sweepStagedFiles();
         try {
             int updated = transferLogRepository.backfillRemoteFilenameFromLocal();
             if (updated > 0) {
@@ -924,7 +936,7 @@ public class RemoteDumpService {
     /**
      * 원격 파일을 SCP로 로컬에 전송 (2단계: 임시경로 → 최종경로)
      * Phase 1: SCP를 sscuser로 실행 → 임시 디렉토리에 저장
-     * Phase 2: Files.move()로 앱 계정 권한으로 최종 경로에 이동
+     * Phase 2: StoreFiles.moveNoReplace 로 앱 계정 권한으로 최종 경로에 이동
      */
     public DumpTransferLog transferFile(TargetServer server, String remoteFilePath) {
         return transferFile(server, remoteFilePath, "heap", null);
@@ -1147,9 +1159,10 @@ public class RemoteDumpService {
             SosReportAnalyzerService svc = sosReportAnalyzerService;
             return n -> svc != null && svc.find(n).isPresent();
         }
-        return n -> n.toLowerCase(Locale.ROOT).endsWith(".gz")
-                ? new File(localDir, n.substring(0, n.length() - 3)).exists()
-                : new File(localDir, n + ".gz").exists();
+        // 힙 덤프도 파일을 지우면 분석 결과가 남는다 — 물어볼 화면이 없는 전송은 이름을 바꿔 받는다
+        return UniqueNames.inHeapDir(localDir).or(n -> analysisHistoryRepository
+                .findByFilename(com.heapdump.analyzer.util.FileTypeRules.listingName(n))
+                .filter(com.heapdump.analyzer.model.entity.AnalysisHistoryEntity::hasAnalysis).isPresent());
     }
 
     /**
@@ -1160,7 +1173,7 @@ public class RemoteDumpService {
         synchronized (reservedLocalNames) {
             java.util.function.Predicate<String> busy = n -> new File(dir, n).exists() || taken.test(n)
                     || reservedLocalNames.contains(reservationKey(dir, n));
-            String name = busy.test(filename) ? dedupFilename(dir, filename, now, busy) : filename;
+            String name = busy.test(filename) ? dedupFilename(filename, now, busy) : filename;
             reservedLocalNames.add(reservationKey(dir, name));
             return name;
         }
@@ -1180,7 +1193,7 @@ public class RemoteDumpService {
     }
 
     /**
-     * 임시 파일을 예약한 이름으로 옮긴다 — ⚠ {@code REPLACE_EXISTING} 금지(덮어쓰면 먼저 있던 파일이 사라진다).
+     * 임시 파일을 예약한 이름으로 옮긴다 — ⚠ {@code Files.move} 로 되돌리지 말 것(REPLACE_EXISTING 이 없어도 동시 이동은 서로 덮어쓴다 — {@link StoreFiles}, 덮어쓰면 먼저 있던 파일이 사라진다).
      * 예약 밖의 경로(업로드·수동 복사)가 그 사이 같은 이름을 만들어 이동이 거부되면, 원래 이름({@code baseName}) 기준 회피명을 다시 예약해
      * 옮긴다(최대 5회). 예약은 최종 이름으로 넘어가며 호출자는 돌려받은 파일 이름을 풀어야 한다.
      */
@@ -1190,7 +1203,9 @@ public class RemoteDumpService {
         for (int attempt = 0; ; attempt++) {
             File target = new File(dir, name);
             try {
-                Files.move(temp.toPath(), target.toPath());
+                // 받는 동안 짝(X ↔ X.gz)이나 기록이 생겼으면 이름이 같지 않아도 피한다
+                if (attempt < 4 && taken.test(name)) throw new java.nio.file.FileAlreadyExistsException(name);
+                StoreFiles.moveNoReplace(temp.toPath(), target.toPath());
                 return target;
             } catch (java.nio.file.FileAlreadyExistsException e) {
                 if (attempt >= 4) throw e;
@@ -1211,30 +1226,11 @@ public class RemoteDumpService {
     }
 
     /**
-     * 로컬 동명 파일 충돌 시 회피명 생성 — 전송 시각 타임스탬프를 마지막 확장자 앞에 삽입.
-     * "_2" 카운터와 달리 언제 전송된 사본인지 이름만으로 드러난다(원본명인지 회피명인지 모호성 제거).
-     * 1) base_yyyyMMddHHmm.ext → 2) 같은 분 재충돌 시 base_yyyyMMddHHmmss.ext
-     * → 3) 같은 초까지 충돌하면 카운터 폴백(base_yyyyMMddHHmmss_N.ext).
-     * 확장자 없는 파일(exec 바이너리 등)은 이름 끝에 붙는다.
+     * 로컬 동명 파일 충돌 시 회피명 — 업로드와 같은 규칙({@link UniqueNames}, 이름_yyyyMMddHHmmss.확장자).
+     * {@code busy} 가 참인 이름을 피한다 — 파일 존재 외에 저장소 기록·전송 예약까지 함께 보는 판정을 넘긴다(2026-09-14).
      */
-    static String dedupFilename(File dir, String filename, LocalDateTime now) {
-        return dedupFilename(dir, filename, now, n -> new File(dir, n).exists());
-    }
-
-    /** {@code busy} 가 참인 이름을 피한다 — 파일 존재 외에 저장소 기록·전송 예약까지 함께 보는 판정을 넘긴다(2026-09-14). */
-    static String dedupFilename(File dir, String filename, LocalDateTime now, java.util.function.Predicate<String> busy) {
-        int dot = filename.lastIndexOf('.');
-        String base = dot > 0 ? filename.substring(0, dot) : filename;
-        String ext  = dot > 0 ? filename.substring(dot) : "";
-        String minute = now.format(DateTimeFormatter.ofPattern("yyyyMMddHHmm"));
-        String candidate = base + "_" + minute + ext;
-        if (!busy.test(candidate)) return candidate;
-        String second = now.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
-        candidate = base + "_" + second + ext;
-        if (!busy.test(candidate)) return candidate;
-        int count = 2;
-        while (busy.test(base + "_" + second + "_" + count + ext)) count++;
-        return base + "_" + second + "_" + count + ext;
+    static String dedupFilename(String filename, LocalDateTime now, java.util.function.Predicate<String> busy) {
+        return UniqueNames.timestamped(filename, now, busy);
     }
 
     // ── 코어 sysroot 라이브러리 번들 수집 ──────────────────────

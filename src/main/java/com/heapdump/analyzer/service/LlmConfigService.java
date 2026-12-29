@@ -79,17 +79,6 @@ public class LlmConfigService {
         + "응답은 반드시 마크다운 없이 순수 JSON 형태로만 반환하세요. "
         + "코드블록(```)을 절대 사용하지 마세요.";
 
-    /** Genspark 허용 모델 목록 */
-    public static final List<String> GENSPARK_MODELS = Arrays.asList(
-        "gpt-5", "gpt-5-mini", "gpt-5-nano",
-        "gpt-5.1", "gpt-5.2", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano",
-        "gpt-5-codex", "gpt-5.2-codex", "gpt-5.3-codex",
-        "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-sonnet-4-6-1m",
-        "claude-haiku-4-5",
-        "claude-opus-4-5", "claude-opus-4-6", "claude-opus-4-6-1m",
-        "kimi-k2p5", "minimax-m2p5", "minimax-m2p7"
-    );
-
     /** 손상된 시크릿의 마스킹 표기 — 정상처럼 보이면 사용자가 문제를 인지할 수 없다. */
     private static final String CORRUPTED_MASK = SecretMask.CORRUPTED;
 
@@ -799,17 +788,18 @@ public class LlmConfigService {
             conn.setReadTimeout(llmTimeoutReadSeconds * 1000);
             conn.setRequestProperty("Content-Type", "application/json");
 
-            String body;
             if ("claude".equals(llmProvider)) {
                 conn.setRequestProperty("x-api-key", apiKey);
                 conn.setRequestProperty("anthropic-version", "2023-06-01");
-                body = "{\"model\":\"" + llmModel + "\",\"max_tokens\":10,"
-                     + "\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}";
             } else {
                 conn.setRequestProperty("Authorization", "Bearer " + apiKey);
-                body = "{\"model\":\"" + llmModel + "\",\"max_tokens\":10,"
-                     + "\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}";
             }
+            Map<String, Object> reqBody = new LinkedHashMap<>();
+            reqBody.put("model", llmModel);
+            // 추론 모델은 상한이 너무 작으면 답을 끝내지 못했다며 400 을 줄 수 있다
+            reqBody.put(LlmModelCatalog.maxTokensField(llmProvider), LlmModelCatalog.isReasoningModel(llmModel) ? 1024 : 10);
+            reqBody.put("messages", List.of(Map.of("role", "user", "content", "ping")));
+            String body = objectMapper.writeValueAsString(reqBody);
 
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -976,12 +966,8 @@ public class LlmConfigService {
                 prompt = truncateAnalysisPrompt(prompt);
                 logger.warn("[AI-Insight][STEP 2/4] 프롬프트가 maxInputTokens({}) 초과 — 잘림 처리", llmMaxInputTokens);
             }
-            boolean isReasoningModel = llmModel != null && (
-                llmModel.startsWith("gpt-5") || llmModel.startsWith("o1") || llmModel.startsWith("o3")
-            );
-            int effectiveMaxOutputTokens = isReasoningModel
-                ? Math.max(llmMaxOutputTokens, 8000)
-                : Math.max(llmMaxOutputTokens, 2000);
+            boolean isReasoningModel = LlmModelCatalog.isReasoningModel(llmModel);
+            int effectiveMaxOutputTokens = LlmModelCatalog.effectiveMaxOutputTokens(llmModel, llmMaxOutputTokens);
             logger.info("[AI-Insight][STEP 2/4] 프롬프트 준비 완료 — 길이={} chars, reasoningModel={}, effectiveMaxTokens={}",
                 prompt.length(), isReasoningModel, effectiveMaxOutputTokens);
 
@@ -1010,7 +996,7 @@ public class LlmConfigService {
                 conn.setRequestProperty("Authorization", "Bearer " + apiKey);
                 body = objectMapper.writeValueAsString(Map.of(
                     "model", llmModel,
-                    "max_tokens", effectiveMaxOutputTokens,
+                    LlmModelCatalog.maxTokensField(llmProvider), effectiveMaxOutputTokens,
                     "messages", List.of(
                         Map.of("role", "system", "content", systemPrompt),
                         Map.of("role", "user", "content", prompt)
@@ -1048,7 +1034,7 @@ public class LlmConfigService {
                     result.put("success", false);
                     result.put("errorCode", "EMPTY_RESPONSE");
                     result.put("error", "LLM이 빈 응답을 반환했습니다."
-                        + (isReasoningModel ? " GPT-5 계열 reasoning 모델은 max_tokens를 8,000 이상으로 설정하거나, claude-sonnet-4-5 모델을 사용해 주세요." : " max_tokens를 늘리거나 다른 모델을 선택하세요."));
+                        + (isReasoningModel ? " 추론 모델은 최대 출력 토큰을 8,000보다 크게 설정하거나 다른 모델을 선택하세요." : " max_tokens를 늘리거나 다른 모델을 선택하세요."));
                     return result;
                 }
 
@@ -1104,7 +1090,7 @@ public class LlmConfigService {
             result.put("success", false);
             result.put("errorCode", "TIMEOUT");
             result.put("error", "LLM 응답 대기 시간이 초과되었습니다 (" + elapsed / 1000 + "초). "
-                + "Settings에서 타임아웃을 늘리거나, 더 빠른 모델(claude-sonnet-4-5, gpt-5-mini)을 선택하세요.");
+                + "Settings에서 타임아웃을 늘리거나, 더 빠른 모델(claude-haiku-5-5, gpt-6-luna)을 선택하세요.");
         } catch (java.net.ConnectException e) {
             logger.error("[AI-Insight] 서버 연결 실패 — url={}, msg={}", llmApiUrl, e.getMessage());
             result.put("success", false);
@@ -1186,12 +1172,7 @@ public class LlmConfigService {
                 logger.warn("[AI-Chat] 메시지 truncation — 남은 메시지 수={}", effectiveMessages.size());
             }
 
-            boolean isReasoningModel = llmModel != null && (
-                llmModel.startsWith("gpt-5") || llmModel.startsWith("o1") || llmModel.startsWith("o3")
-            );
-            int effectiveMaxOutputTokens = isReasoningModel
-                ? Math.max(llmMaxOutputTokens, 8000)
-                : Math.max(llmMaxOutputTokens, 2000);
+            int effectiveMaxOutputTokens = LlmModelCatalog.effectiveMaxOutputTokens(llmModel, llmMaxOutputTokens);
 
             java.net.URL url = new java.net.URL(normalizeChatCompletionsUrl(apiUrl));
             java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
@@ -1232,7 +1213,7 @@ public class LlmConfigService {
                 allMessages.addAll(msgList);
                 Map<String, Object> reqBody = new LinkedHashMap<>();
                 reqBody.put("model", llmModel);
-                reqBody.put("max_tokens", effectiveMaxOutputTokens);
+                reqBody.put(LlmModelCatalog.maxTokensField(llmProvider), effectiveMaxOutputTokens);
                 reqBody.put("messages", allMessages);
                 body = objectMapper.writeValueAsString(reqBody);
             }
@@ -1381,12 +1362,7 @@ public class LlmConfigService {
                 }
             }
 
-            boolean isReasoningModel = llmModel != null && (
-                llmModel.startsWith("gpt-5") || llmModel.startsWith("o1") || llmModel.startsWith("o3")
-            );
-            int effectiveMaxOutputTokens = isReasoningModel
-                ? Math.max(llmMaxOutputTokens, 8000)
-                : Math.max(llmMaxOutputTokens, 2000);
+            int effectiveMaxOutputTokens = LlmModelCatalog.effectiveMaxOutputTokens(llmModel, llmMaxOutputTokens);
 
             java.net.URL url = new java.net.URL(normalizeChatCompletionsUrl(apiUrl));
             java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
@@ -1429,7 +1405,7 @@ public class LlmConfigService {
                 allMessages.addAll(msgList);
                 Map<String, Object> reqBody = new LinkedHashMap<>();
                 reqBody.put("model", llmModel);
-                reqBody.put("max_tokens", effectiveMaxOutputTokens);
+                reqBody.put(LlmModelCatalog.maxTokensField(llmProvider), effectiveMaxOutputTokens);
                 reqBody.put("stream", true);
                 reqBody.put("messages", allMessages);
                 body = objectMapper.writeValueAsString(reqBody);
@@ -1614,12 +1590,7 @@ public class LlmConfigService {
             llmProvider, llmModel, messages.size(), attachments.size(), approxAttachBytes);
 
         try {
-            boolean isReasoningModel = llmModel != null && (
-                llmModel.startsWith("gpt-5") || llmModel.startsWith("o1") || llmModel.startsWith("o3")
-            );
-            int effectiveMaxOutputTokens = isReasoningModel
-                ? Math.max(llmMaxOutputTokens, 8000)
-                : Math.max(llmMaxOutputTokens, 2000);
+            int effectiveMaxOutputTokens = LlmModelCatalog.effectiveMaxOutputTokens(llmModel, llmMaxOutputTokens);
 
             java.net.URL url = new java.net.URL(normalizeChatCompletionsUrl(apiUrl));
             java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
@@ -1656,7 +1627,7 @@ public class LlmConfigService {
                 allMessages.addAll(msgList);
                 Map<String, Object> reqBody = new LinkedHashMap<>();
                 reqBody.put("model", llmModel);
-                reqBody.put("max_tokens", effectiveMaxOutputTokens);
+                reqBody.put(LlmModelCatalog.maxTokensField(llmProvider), effectiveMaxOutputTokens);
                 reqBody.put("stream", true);
                 reqBody.put("messages", allMessages);
                 body = objectMapper.writeValueAsString(reqBody);
@@ -1871,21 +1842,29 @@ public class LlmConfigService {
         return base;
     }
 
+    /**
+     * 응답 본문 텍스트. 본문이 없으면 빈 문자열 — 호출부가 EMPTY_RESPONSE 로 처리한다.
+     * Claude 5 세대는 thinking 블록이 text 앞에 오므로 첫 블록만 읽으면 안 된다(함정 148).
+     */
     @SuppressWarnings("unchecked")
-    private String extractLlmText(Map<String, Object> resp) {
+    static String extractLlmText(Map<String, Object> resp) {
         // Claude 응답 형식
-        if (resp.containsKey("content")) {
-            List<Map<String, Object>> content = (List<Map<String, Object>>) resp.get("content");
-            if (content != null && !content.isEmpty()) {
-                return String.valueOf(content.get(0).get("text"));
+        if (resp.get("content") instanceof List<?> blocks) {
+            StringBuilder sb = new StringBuilder();
+            for (Object b : blocks) {
+                if (b instanceof Map<?, ?> block && block.get("text") instanceof String t
+                        && (block.get("type") == null || "text".equals(block.get("type")))) {
+                    sb.append(t);
+                }
             }
+            return sb.toString();
         }
         // OpenAI 호환 응답 형식
         if (resp.containsKey("choices")) {
             List<Map<String, Object>> choices = (List<Map<String, Object>>) resp.get("choices");
             if (choices != null && !choices.isEmpty()) {
                 Map<String, Object> msg = (Map<String, Object>) choices.get(0).get("message");
-                if (msg != null) return String.valueOf(msg.get("content"));
+                if (msg != null) return msg.get("content") == null ? "" : String.valueOf(msg.get("content"));
             }
         }
         return resp.toString();

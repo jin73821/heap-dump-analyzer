@@ -288,13 +288,28 @@
                     return null;
                 });
         }
+        if (sel.kind !== 'upload') return postExec(url, sel, sel.name);
+        return UploadName.resolve([{ type: 'exec', name: sel.name, size: sel.file.size, core: core }], { cancelLabel: '취소' })
+            .then(function (names) {
+                if (names[0].skip) throw new Error('같은 이름의 실행 파일이 있어 연결하지 않았습니다.');
+                return postExec(url, sel, names[0].name);
+            });
+    }
+
+    function postExec(url, sel, name) {
         var fd = new FormData();
-        if (sel.kind === 'upload') fd.append('execFile', sel.file);
-        else fd.append('execFilename', sel.name);
+        if (sel.kind === 'upload') fd.append('execFile', sel.file, name);
+        else fd.append('execFilename', name);
         // multipart — Content-Type 은 브라우저가 boundary 와 함께 설정해야 하므로 지정하지 않는다
         return fetch(url, { method: 'POST', headers: csrfHeaders(false), body: fd })
             .then(readJson)
             .then(function (d) {
+                if (d.status !== 'ok' && d.suggestedName) {
+                    return UploadName.askAfterConflict(name, d, { cancelLabel: '취소' }).then(function (newName) {
+                        if (!newName) throw new Error(d.message);
+                        return postExec(url, sel, newName);
+                    });
+                }
                 if (d.status !== 'ok') throw new Error(d.message || '실행 파일 연결에 실패했습니다.');
                 return d.executableName;
             });
@@ -314,17 +329,29 @@
         var coreInput = $('coreFileInput');
         if (!coreInput.files || !coreInput.files[0]) { toast('코어 덤프 파일을 선택해주세요.', 'danger'); return; }
 
+        $('uploadBtn').disabled = true;
+        $('uploadErrorBox').classList.remove('visible');
+        var core = coreInput.files[0];
+        var exec = ($('execFileInput').files || [])[0] || null;
+        // 같은 이름이 있으면 전송 전에 묻는다 — 코어와 실행 파일은 한 벌이라 거절하면 둘 다 올리지 않는다
+        var items = [{ type: 'coredump', name: core.name, size: core.size }];
+        if (exec) items.push({ type: 'exec', name: exec.name, size: exec.size });
+        UploadName.resolve(items, { cancelLabel: '취소' }).then(function (names) {
+            if (names.some(function (n) { return n.skip; })) { $('uploadBtn').disabled = false; resetCta(); return; }
+            sendUpload(core, names[0].name, exec, exec ? names[1].name : null);
+        });
+    }
+
+    function sendUpload(core, coreName, exec, execName) {
+        var coreInput = $('coreFileInput');
         var btn = $('uploadBtn');
         var fill = $('uploadProgressFill');
-        btn.disabled = true;
-        $('uploadErrorBox').classList.remove('visible');
         var statusEl = $('uploadStatus');
 
         var fd = new FormData();
-        fd.append('coreFile', coreInput.files[0]);
-        var execInput = $('execFileInput');
-        var localExec = !!(execInput.files && execInput.files[0]);
-        if (localExec) fd.append('execFile', execInput.files[0]);
+        fd.append('coreFile', core, coreName);
+        var localExec = !!exec;
+        if (localExec) fd.append('execFile', exec, execName);
         // 서버에 있는 실행 파일을 고른 경우(제안·실행 파일 행) — 업로드 API 는 파일만 받으므로 업로드 뒤 따로 연결한다
         var existingExec = !localExec ? _preloadedExecFilename : null;
 
@@ -373,10 +400,16 @@
                         + ' — 버튼을 다시 누르면 연결부터 다시 시도합니다.');
                 });
             } else {
-                var msg = '서버 오류 (' + xhr.status + ')';
-                try { msg = JSON.parse(xhr.responseText).message || msg; }
+                var msg = '서버 오류 (' + xhr.status + ')', body = null;
+                try { body = JSON.parse(xhr.responseText); msg = body.message || msg; }
                 catch (e) { ignored('오류 응답이 JSON 이 아님 — HTTP 상태 문구를 쓴다', e); }
-                uploadFailed(msg);
+                if (xhr.status !== 409) { uploadFailed(msg); return; }
+                // 확인과 저장 사이에 같은 이름이 생겼거나, 크기만 같고 내용이 다른 실행 파일이다
+                var isExec = !!body && body.field === 'exec';
+                UploadName.askAfterConflict(isExec ? execName : coreName, body, { cancelLabel: '취소' }).then(function (newName) {
+                    if (!newName) { uploadFailed(msg); return; }
+                    sendUpload(core, isExec ? coreName : newName, exec, isExec ? newName : execName);
+                });
             }
         };
         xhr.onerror = function () { uploadFailed('네트워크 오류로 업로드에 실패했습니다.'); };

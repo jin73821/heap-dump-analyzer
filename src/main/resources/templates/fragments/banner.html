@@ -335,7 +335,7 @@ body.banner-no-transition .gb-nav-sub { transition: none !important; }
         </div>
         <div class="gb-header-text">
             <div class="gb-header-title">Heap Dump Analyzer</div>
-            <div class="gb-header-sub">v2.8.0 · MAT CLI</div>
+            <div class="gb-header-sub">v2.8.1 · MAT CLI</div>
         </div>
     </a>
 
@@ -1066,6 +1066,8 @@ function setDbDown(down, detail) {
     var since = document.getElementById('gbDbSince');
     if (since) since.textContent = down && _gbDbSince ? '(' + _gbDbSince.toTimeString().slice(0, 8) + ' 부터)' : '';
     strip.classList.toggle('on', !!down);
+    /* 설정 화면의 하단 저장 바(save-bar.css)가 이 띠에 가리지 않게 높이를 알린다 */
+    document.documentElement.style.setProperty('--db-strip-h', strip.offsetHeight + 'px');
 }
 document.addEventListener('db:unavailable', function(e) { setDbDown(true, e && e.detail ? e.detail.error : null); });
 document.addEventListener('db:available', function() { setDbDown(false); });

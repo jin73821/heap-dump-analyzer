@@ -1,10 +1,10 @@
 # RAG 검색 품질 기준선
 
-`python3 /opt/chroma/app/evaluate.py --k 10` 으로 재현한다.
+`python3 /opt/genspark/webapp_dump/bin/chroma/app/evaluate.py --k 10` 으로 재현한다.
 
 ## 2026-08-31 — 학습 코퍼스 84→204행 반영 / 956청크(485 문서)
 
-`python3 /opt/chroma/app/evaluate.py --k 10` (앱과 **동일한 필터**: `synthetic` 제외 + `ai_chat` 제외)
+`python3 /opt/genspark/webapp_dump/bin/chroma/app/evaluate.py --k 10` (앱과 **동일한 필터**: `synthetic` 제외 + `ai_chat` 제외)
 
 | k | Recall@1 | Recall@k | MRR |
 |---:|---:|---:|---:|

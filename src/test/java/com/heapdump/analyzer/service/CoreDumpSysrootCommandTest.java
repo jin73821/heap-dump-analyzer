@@ -35,11 +35,11 @@ class CoreDumpSysrootCommandTest {
                 mock(CoreDumpAnalysisRepository.class), new ObjectMapper(),
                 mock(HeapDumpAnalyzerService.class), mock(LlmConfigService.class),
                 mock(AiInsightManager.class), mock(CoreDumpSysrootService.class));
-        core = new File("/opt/coredumps/tmp/core.1234/core.1234");
-        exec = new File("/opt/coredumps/tmp/core.1234/myapp") {
+        core = new File("/opt/genspark/webapp_dump/data/coredumps/tmp/core.1234/core.1234");
+        exec = new File("/opt/genspark/webapp_dump/data/coredumps/tmp/core.1234/myapp") {
             @Override public boolean exists() { return true; }
         };
-        sysroot = new File("/opt/coredumps/sysroots/core.1234");
+        sysroot = new File("/opt/genspark/webapp_dump/data/coredumps/sysroots/core.1234");
     }
 
     @Test
@@ -94,7 +94,7 @@ class CoreDumpSysrootCommandTest {
 
     @Test
     void solibSearchPathFollowsSysrootAsIex() {
-        String sp = "/opt/coredumps/sysroots/core.1234:/opt/coredumps/sysroots/core.1234/lib64";
+        String sp = "/opt/genspark/webapp_dump/data/coredumps/sysroots/core.1234:/opt/genspark/webapp_dump/data/coredumps/sysroots/core.1234/lib64";
         List<String> cmd = service.buildGdbCommand(core, exec, sysroot, sp);
         int sysIdx = cmd.indexOf("set sysroot " + sysroot.getAbsolutePath());
         int spIdx = cmd.indexOf("set solib-search-path " + sp);

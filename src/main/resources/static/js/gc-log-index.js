@@ -202,11 +202,23 @@
         var inst = ((document.getElementById('gcInstanceName') || {}).value || '').trim();
         _uploading = true;
         hideError();
+        document.getElementById('uploadBtn').disabled = true;
+        // 같은 이름이 있으면 전송 전에 묻는다 — 건너뛴 파일은 빼고 올린다
+        UploadName.resolve(_files.map(function (f) { return { type: 'gclog', name: f.name, size: f.size }; })).then(function (names) {
+            var jobs = [];
+            _files.forEach(function (f, i) { if (!names[i].skip) jobs.push({ file: f, name: names[i].name }); });
+            if (!jobs.length) { _uploading = false; syncCta(); return; }
+            runUpload(jobs, host, inst);
+        });
+    }
+
+    /** jobs = [{file, name}] — name 은 저장할 이름(중복이면 시각을 붙인 이름). */
+    function runUpload(jobs, host, inst) {
         var btn = document.getElementById('uploadBtn');
         var fill = document.getElementById('uploadProgressFill');
         var status = document.getElementById('uploadStatus');
         btn.disabled = true;
-        var total = _files.reduce(function (a, f) { return a + f.size; }, 0);
+        var total = jobs.reduce(function (a, j) { return a + j.file.size; }, 0);
         var done = 0, okNames = [], failures = [];
 
         function finish() {
@@ -222,11 +234,11 @@
         }
 
         function next(i) {
-            if (i >= _files.length) { finish(); return; }
-            var f = _files[i];
-            if (status) status.textContent = '업로드 중 (' + (i + 1) + '/' + _files.length + ') ' + f.name;
+            if (i >= jobs.length) { finish(); return; }
+            var job = jobs[i], f = job.file;
+            if (status) status.textContent = '업로드 중 (' + (i + 1) + '/' + jobs.length + ') ' + job.name;
             var fd = new FormData();
-            fd.append('gcLogFile', f, f.name);
+            fd.append('gcLogFile', f, job.name);
             fd.append('serverName', host);
             if (inst) fd.append('instanceName', inst);
             var xhr = new XMLHttpRequest();
@@ -243,7 +255,16 @@
             xhr.addEventListener('load', function () {
                 var d = readJsonSafe(xhr, xhr.status);
                 if (xhr.status >= 200 && xhr.status < 300 && d.success) okNames.push(d.filename);
-                else failures.push(f.name + ': ' + (d.error || d.message || httpMsg(xhr.status)));
+                else if (xhr.status === 409) {
+                    UploadName.askAfterConflict(job.name, d).then(function (name) {
+                        if (name) { job.name = name; next(i); return; }   // 새 이름으로 이 파일만 다시 보낸다
+                        failures.push(job.name + ': ' + (d.error || httpMsg(xhr.status)));
+                        done += f.size;
+                        next(i + 1);
+                    });
+                    return;
+                }
+                else failures.push(job.name + ': ' + (d.error || d.message || httpMsg(xhr.status)));
                 done += f.size;
                 next(i + 1);
             });

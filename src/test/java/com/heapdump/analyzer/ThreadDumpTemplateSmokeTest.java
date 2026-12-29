@@ -503,7 +503,7 @@ class ThreadDumpTemplateSmokeTest {
         assertTrue(js.contains("rememberOpen([d.representative]);") && js.contains("rememberOpen(reps);"),
                 "이어 붙인 직후(목록 이어 붙이기·업로드 제안) 목록에서 그 묶음의 서랍을 열어 두지 않는다");
         String tpl = resource("/templates/thread-dump/index.html");
-        assertTrue(tpl.contains("/js/thread-dump-index.js?v=2026-12-03") && tpl.contains("/css/thread-dump.css?v=2026-12-03"), "캐시 키를 올리지 않았다");
+        assertTrue(tpl.contains("/js/thread-dump-index.js?v=2026-12-23c") && tpl.contains("/css/thread-dump.css?v=2026-12-03"), "캐시 키를 올리지 않았다");
     }
 
     @Test
