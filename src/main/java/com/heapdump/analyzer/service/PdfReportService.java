@@ -97,7 +97,7 @@ public class PdfReportService {
             b.run();
             return os.toByteArray();
         } catch (Exception e) {
-            throw new IOException("PDF 생성 실패: " + e.getMessage(), e);
+            throw new IOException("PDF 생성 실패", e);
         }
     }
 

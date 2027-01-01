@@ -119,7 +119,7 @@ class ThreadDumpEndpointTest {
         Mockito.when(service.storeUpload(anyString(), anyLong(), any(), anyString(), any())).thenThrow(new IOException("No space left on device"));
         mvc.perform(multipart("/api/thread-dump/upload").file(new MockMultipartFile("threadDumpFile", "a.txt", "text/plain", "x".getBytes())).principal(user))
                 .andExpect(status().isInternalServerError()).andExpect(jsonPath("$.code").value("IO_ERROR"))
-                .andExpect(jsonPath("$.error").value(containsString("No space left")));
+                .andExpect(jsonPath("$.error").value(containsString("디스크 공간이 부족")));
     }
 
     // ── 분석 ────────────────────────────────────────────────────

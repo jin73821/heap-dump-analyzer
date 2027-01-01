@@ -60,7 +60,7 @@ public final class SafeArchive {
     public record Limits(long maxBytes, int maxEntries, long maxFileBytes, int xzMemoryKb, int maxIndex) {}
 
     /** 총량·엔트리 수 상한 초과. */
-    public static class LimitExceededException extends IOException {
+    public static class LimitExceededException extends IOException implements UserFacing {
         public LimitExceededException(String message) { super(message); }
     }
 

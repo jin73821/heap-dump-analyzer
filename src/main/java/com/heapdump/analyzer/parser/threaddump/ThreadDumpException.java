@@ -6,7 +6,7 @@ package com.heapdump.analyzer.parser.threaddump;
  * <p>코드: {@code NOT_THREAD_DUMP}·{@code UNSUPPORTED_FORMAT}·{@code EMPTY}·{@code TOO_LARGE}·{@code TIMEOUT}·
  * {@code CANCELLED}·{@code FILE_MISSING}·{@code IO_ERROR}·{@code OUT_OF_MEMORY}·{@code INTERNAL}·{@code INTERRUPTED}.
  */
-public final class ThreadDumpException extends RuntimeException {
+public final class ThreadDumpException extends RuntimeException implements com.heapdump.analyzer.util.UserFacing {
     private final String code;
 
     public ThreadDumpException(String code, String message) {

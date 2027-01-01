@@ -50,6 +50,9 @@ class SettingsSecretMaskRoleTest {
         llmConfig = Mockito.mock(LlmConfigService.class);
         ragConfig = Mockito.mock(RagConfigService.class);
 
+        Mockito.when(analyzer.getMatCliPath()).thenReturn("/opt/mat/ParseHeapDump.sh");
+        Mockito.when(analyzer.getMatCliStatusMessage()).thenReturn("not found at: /opt/mat/ParseHeapDump.sh");
+        Mockito.when(llmConfig.getLlmApiUrl()).thenReturn("https://llm.internal/v1");
         Mockito.when(llmConfig.isLlmApiKeySet()).thenReturn(true);
         Mockito.when(llmConfig.isLlmApiKeyHealthy()).thenReturn(true);
         Mockito.when(llmConfig.getLlmApiKeyMasked()).thenReturn("****LLMK");
@@ -75,6 +78,9 @@ class SettingsSecretMaskRoleTest {
                 Mockito.mock(com.heapdump.analyzer.service.llmguard.LlmGuardService.class),
                 new com.heapdump.analyzer.service.promptsecurity.PromptSecurityService(new com.heapdump.analyzer.config.HeapDumpConfig(), null));
 
+        com.heapdump.analyzer.service.DbHealthService dbHealth = Mockito.mock(com.heapdump.analyzer.service.DbHealthService.class);
+        Mockito.when(dbHealth.snapshot()).thenReturn(new com.heapdump.analyzer.service.DbHealthService.Snapshot(
+                false, "Connection refused: 10.0.0.9:3306", java.time.Instant.now(), java.time.Instant.now()));
         systemController = new HeapSystemApiController(
                 analyzer, llmConfig, Mockito.mock(LlmRateLimitService.class), Mockito.mock(HeapDumpConfig.class),
                 Mockito.mock(org.springframework.boot.jdbc.autoconfigure.DataSourceProperties.class),
@@ -84,7 +90,7 @@ class SettingsSecretMaskRoleTest {
                 Mockito.mock(com.heapdump.analyzer.service.AccountLockPolicyConfigService.class),
                 Mockito.mock(com.heapdump.analyzer.service.ClientIpConfigService.class),
                 Mockito.mock(com.heapdump.analyzer.service.ConcurrentLoginConfigService.class),
-                Mockito.mock(com.heapdump.analyzer.service.DbHealthService.class),
+                dbHealth,
                 Mockito.mock(com.heapdump.analyzer.service.SessionTimeoutEnforcer.class));
     }
 
@@ -136,5 +142,35 @@ class SettingsSecretMaskRoleTest {
         Map<String, Object> res = aiController.getRagSettings(null).getBody();
         assertFalse(res.containsKey("apiKeyMasked"));
         assertTrue(res.containsKey("apiKeySet"));
+    }
+
+    @Test
+    @DisplayName("일반 설정 — 주소·경로·계정·버전·2차 인증 정책은 ADMIN 응답에만(S6-009)")
+    void generalSettingsHideInternalsFromUser() {
+        Map<String, Object> user = systemController.getSettings(auth("USER")).getBody();
+        for (String k : List.of("heapDumpDirectory", "twoFactor")) assertFalse(user.containsKey(k), k);
+        for (String k : List.of("host", "port", "database", "username", "version")) assertFalse(sub(user, "database").containsKey(k), k);
+        assertTrue(sub(user, "database").containsKey("connected"));
+        assertFalse(sub(user, "system").containsKey("javaVersion"));
+        assertFalse(sub(user, "llm").containsKey("apiUrl"));
+        assertEquals("Not available", sub(user, "mat").get("statusMessage"));
+        assertFalse(String.valueOf(user).contains("/opt/mat"), String.valueOf(user));
+        assertFalse(String.valueOf(systemController.getSettings(null).getBody()).contains("llm.internal"));
+
+        Map<String, Object> admin = systemController.getSettings(auth("ADMIN")).getBody();
+        for (String k : List.of("heapDumpDirectory", "twoFactor")) assertTrue(admin.containsKey(k), k);
+        assertTrue(sub(admin, "database").containsKey("username"));
+        assertTrue(sub(admin, "system").containsKey("javaVersion"));
+        assertEquals("/opt/mat/ParseHeapDump.sh", sub(admin, "mat").get("path"));
+        assertEquals("https://llm.internal/v1", sub(admin, "llm").get("apiUrl"));
+    }
+
+    @Test
+    @DisplayName("상태 API — DB 오류 원문은 ADMIN 에게만, USER 는 끊김 여부만(S6-009)")
+    void statusHidesDbErrorFromUser() {
+        Map<String, Object> user = systemController.getSystemStatus(auth("USER")).getBody();
+        assertEquals(false, user.get("dbUp"));
+        assertFalse(user.containsKey("dbError"));
+        assertTrue(String.valueOf(systemController.getSystemStatus(auth("ADMIN")).getBody().get("dbError")).contains("10.0.0.9"));
     }
 }

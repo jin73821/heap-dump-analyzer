@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.UserFacingIOException;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.CoreDumpAnalysisResult;
 import com.heapdump.analyzer.model.GdbSharedLib;
@@ -108,7 +109,14 @@ public class CoreDumpSysrootService {
     }
 
     public void deleteBundle(String coreFilename) {
-        deleteDirectoryQuietly(sysrootDir(coreFilename));
+        com.heapdump.analyzer.util.FileDeletes del = new com.heapdump.analyzer.util.FileDeletes(logger, "CoreDump");
+        deleteBundle(coreFilename, del);
+        del.requireAllDeleted("번들 일부가 남아 있습니다.");
+    }
+
+    /** 다른 삭제와 묶어서 — 지우지 못한 것은 {@code del} 에 모인다. */
+    void deleteBundle(String coreFilename, com.heapdump.analyzer.util.FileDeletes del) {
+        del.tree(sysrootDir(coreFilename));
     }
 
     // ── 출처 서버 역추적 ──────────────────────────────────────────
@@ -249,7 +257,7 @@ public class CoreDumpSysrootService {
      */
     public UploadResult ingestUploads(List<UploadItem> items, String coreFilename) throws IOException {
         if (items == null || items.isEmpty())
-            throw new IOException("업로드된 파일이 없습니다.");
+            throw new UserFacingIOException("업로드된 파일이 없습니다.");
 
         File dest = sysrootDir(coreFilename);
         File staging = newStagingDir();
@@ -288,7 +296,7 @@ public class CoreDumpSysrootService {
                     entriesLeft -= (r.extracted() + r.skippedLinks());
                     if (bytesLeft <= 0 || entriesLeft <= 0) {
                         abortExtract(staging);
-                        throw new IOException("업로드 총량 상한 초과 ("
+                        throw new UserFacingIOException("업로드 총량 상한 초과 ("
                                 + (MAX_BUNDLE_BYTES / 1024 / 1024) + "MB / " + MAX_BUNDLE_ENTRIES + "개)");
                     }
                 } finally {
@@ -298,7 +306,7 @@ public class CoreDumpSysrootService {
             }
 
             if (extracted == 0) {
-                throw new IOException("업로드에서 사용할 파일을 찾지 못했습니다 — 아카이브(tar/tar.gz/tgz/tar.bz2/tar.xz/zip) "
+                throw new UserFacingIOException("업로드에서 사용할 파일을 찾지 못했습니다 — 아카이브(tar/tar.gz/tgz/tar.bz2/tar.xz/zip) "
                         + "또는 라이브러리 파일(.so)을 올려 주세요.");
             }
             mergeInto(staging, dest);
@@ -375,7 +383,7 @@ public class CoreDumpSysrootService {
             while ((n = in.read(buf)) != -1) {
                 total += n;
                 if (total > maxBytes) {
-                    throw new IOException("압축 해제 용량 초과 ("
+                    throw new UserFacingIOException("압축 해제 용량 초과 ("
                             + (maxBytes / 1024 / 1024) + "MB 상한) — 압축 폭탄일 수 있습니다.");
                 }
                 os.write(buf, 0, n);
@@ -402,14 +410,14 @@ public class CoreDumpSysrootService {
             throws IOException {
         if (src.length() > maxBytes) {
             abortExtract(destDir);
-            throw new IOException("번들 용량 초과 (" + (maxBytes / 1024 / 1024) + "MB 상한): " + name);
+            throw new UserFacingIOException("번들 용량 초과 (" + (maxBytes / 1024 / 1024) + "MB 상한): " + name);
         }
         Path destRoot = destDir.toPath().toAbsolutePath().normalize();
         Files.createDirectories(destRoot);
         Path target = destRoot.resolve(name).normalize();
         if (!target.startsWith(destRoot) || target.equals(destRoot)) {
             abortExtract(destDir);
-            throw new IOException("유효하지 않은 파일명: " + name);
+            throw new UserFacingIOException("유효하지 않은 파일명: " + name);
         }
         Files.copy(src.toPath(), target, StandardCopyOption.REPLACE_EXISTING);
         return new ExtractResult(1, 0, src.length());
@@ -548,17 +556,17 @@ public class CoreDumpSysrootService {
                                   boolean isDirectory, boolean isSpecial) throws IOException {
         if (++ctx.entries > ctx.maxEntries) {
             abortExtract(ctx.destDir);
-            throw new IOException("번들 엔트리 수 초과 (" + ctx.maxEntries + "개 상한)");
+            throw new UserFacingIOException("번들 엔트리 수 초과 (" + ctx.maxEntries + "개 상한)");
         }
         if (name == null || name.isEmpty() || name.contains("\0")
                 || name.startsWith("/") || name.contains(":\\") || hasDotDotSegment(name)) {
             abortExtract(ctx.destDir);
-            throw new IOException("유효하지 않은 번들 엔트리 경로: " + name);
+            throw new UserFacingIOException("유효하지 않은 번들 엔트리 경로: " + name);
         }
         Path target = ctx.destRoot.resolve(name).normalize();
         if (!target.startsWith(ctx.destRoot)) {
             abortExtract(ctx.destDir);
-            throw new IOException("번들 엔트리가 해제 디렉토리를 벗어납니다: " + name);
+            throw new UserFacingIOException("번들 엔트리가 해제 디렉토리를 벗어납니다: " + name);
         }
         if (isDirectory) {
             Files.createDirectories(target);
@@ -577,7 +585,7 @@ public class CoreDumpSysrootService {
                 if (ctx.total > ctx.maxBytes) {
                     out.close();
                     abortExtract(ctx.destDir);
-                    throw new IOException("번들 용량 초과 (" + (ctx.maxBytes / 1024 / 1024) + "MB 상한)");
+                    throw new UserFacingIOException("번들 용량 초과 (" + (ctx.maxBytes / 1024 / 1024) + "MB 상한)");
                 }
                 out.write(buf, 0, n);
             }

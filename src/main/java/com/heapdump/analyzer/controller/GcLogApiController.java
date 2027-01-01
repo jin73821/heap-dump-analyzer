@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import java.nio.file.FileAlreadyExistsException;
 import java.util.UUID;
 import java.time.LocalDateTime;
@@ -74,9 +75,16 @@ public class GcLogApiController {
         return m;
     }
 
+    /** 일부를 지우지 못한 삭제 등 — 문구가 사용자용이다(S6-005). */
+    @ExceptionHandler(com.heapdump.analyzer.util.UserFacingException.class)
+    public ResponseEntity<Map<String, Object>> userFacing(com.heapdump.analyzer.util.UserFacingException e) {
+        logger.warn("[GcLog] action=request-failed — {}", e.getMessage());
+        return ResponseEntity.internalServerError().body(err("FAILED", e.getMessage()));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, Object>> badRequest(IllegalArgumentException e) {
-        return ResponseEntity.badRequest().body(err("BAD_REQUEST", e.getMessage()));
+        return ResponseEntity.badRequest().body(err("BAD_REQUEST", PublicErrors.only(logger, "요청이 올바르지 않습니다", e)));
     }
 
     /** 호스트네임 없이 분석을 시작하려 했다 — 화면이 입력 칸을 펼칠 수 있게 전용 코드로 내린다. */
@@ -135,7 +143,7 @@ public class GcLogApiController {
             return duplicateName(safe, dir, principal);
         } catch (IOException e) {
             logger.error("[GcLog] 업로드 I/O 실패 file={} by={} — {}", safe, who(principal), e.getMessage());
-            return ResponseEntity.internalServerError().body(err("IO_ERROR", "파일 저장 중 오류: " + e.getMessage()));
+            return ResponseEntity.internalServerError().body(err("IO_ERROR", PublicErrors.text(logger, "파일 저장 중 오류", e)));
         } finally {
             if (tmp.exists() && !tmp.delete()) logger.warn("[GcLog] 임시 파일 삭제 실패: {}", tmp);
             if (placed && !registered && dest.exists() && !dest.delete()) {
@@ -613,7 +621,7 @@ public class GcLogApiController {
             } catch (Exception ex) {
                 logger.error("[GcLog-AI] action=analyze 저장 실패 file={} — {}", safe, ex.getMessage());
                 result.put("saved", false);
-                result.put("saveError", ex.getMessage());
+                result.put("saveError", PublicErrors.only(logger, "저장하지 못했습니다", ex));
                 result.put("saveErrorCode", "SAVE_FAILED");
                 result.put("retryPayload", toStore);
             }

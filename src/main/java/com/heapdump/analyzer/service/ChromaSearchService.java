@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -122,7 +123,7 @@ public class ChromaSearchService {
             return result;
         } catch (Exception e) {
             logger.warn("[Chroma] 검색 실패: {}", e.toString());
-            return fail(result, "Chroma 검색 실패: " + e.getMessage());
+            return fail(result, PublicErrors.forViewer(logger, "Chroma 검색 실패", e));
         }
     }
 
@@ -262,7 +263,7 @@ public class ChromaSearchService {
             return result;
         } catch (Exception e) {
             logger.warn("[Chroma] 연결 테스트 실패: {}", e.toString());
-            return fail(result, "Chroma 연결 실패: " + e.getMessage());
+            return fail(result, PublicErrors.forViewer(logger, "Chroma 연결 실패", e));
         }
     }
 
@@ -344,7 +345,7 @@ public class ChromaSearchService {
         } catch (Exception e) {
             // 어떤 경로로 새더라도 상태 패널은 "점검 실패"만 보여야 한다.
             logger.warn("[Chroma] 연동 상태 집계 실패: {}", e.toString());
-            res.put("error", "상태 집계 실패: " + e.getMessage());
+            res.put("error", PublicErrors.forViewer(logger, "상태 집계 실패", e));
             res.putIfAbsent("warnings", List.of());
         }
         return res;
@@ -490,7 +491,7 @@ public class ChromaSearchService {
         } catch (Exception e) {
             logger.warn("[Chroma] 색인 현황 집계 실패: {}", e.toString());
             res.put("success", false);
-            res.put("error", "색인 현황 조회 실패: " + e.getMessage());
+            res.put("error", PublicErrors.forViewer(logger, "색인 현황 조회 실패", e));
         }
         return res;
     }

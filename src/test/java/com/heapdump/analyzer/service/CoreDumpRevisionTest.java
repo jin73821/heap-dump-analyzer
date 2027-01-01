@@ -178,4 +178,22 @@ class CoreDumpRevisionTest {
         service.deleteHistoryOnly(core);
         assertFalse(service.dataDir(core).exists(), "data 디렉토리 통째 삭제 → 리비전도 정리");
     }
+
+    @Test
+    @DisplayName("삭제: 코어 원본을 못 지우면 결과를 남기고 던진다 — 이력에 '파일 삭제됨' 을 적지 않는다(S6-005)")
+    void deleteDumpFailsWhenCoreRemains() throws Exception {
+        String core = "stuck.core";
+        seedResult(core, null, "SIGSEGV");
+        File stuck = new File(service.dumpFilesDir(), core);   // 비어 있지 않은 디렉토리 = 지워지지 않는 파일
+        assertTrue(new File(stuck, "x").mkdirs());
+        assertThrows(com.heapdump.analyzer.util.UserFacingException.class, () -> service.deleteDump(core));
+        assertTrue(service.resultJsonFile(core).exists());
+
+        // 원본은 지워졌고 실행 파일만 남으면 — 나머지는 정리하고 알린다
+        assertTrue(new File(stuck, "x").delete() && stuck.delete());
+        assertTrue(new File(service.dumpFilesDir(), core + ".exec/x").mkdirs());
+        var e = assertThrows(com.heapdump.analyzer.util.UserFacingException.class, () -> service.deleteDump(core));
+        assertTrue(e.getMessage().contains("stuck.core.exec") && e.getMessage().contains("원본은 지웠습니다"), e.getMessage());
+        assertFalse(service.dataDir(core).exists());
+    }
 }

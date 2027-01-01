@@ -1,5 +1,8 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
+import com.heapdump.analyzer.util.StreamCancelledException;
+import com.heapdump.analyzer.service.llmguard.InputVerdict;
 import tools.jackson.databind.ObjectMapper;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.service.llmguard.LlmGuardService;
@@ -574,7 +577,12 @@ public class LlmConfigService {
             onError.accept(code, msg);
             guard.recordOutput(user, masker.result());
         };
-        call.run(guard.decorateSystemPrompt(systemPrompt), wChunk, wDone, wError);
+        try {
+            call.run(guard.decorateSystemPrompt(systemPrompt), wChunk, wDone, wError);
+        } catch (StreamCancelledException gone) {
+            guard.recordOutput(user, masker.result());   // 끊기기 전까지 가린 것은 기록에 남긴다
+            throw gone;
+        }
     }
 
     // ── Prompt Security(사내 PS) ─────────────────────────────────
@@ -600,8 +608,8 @@ public class LlmConfigService {
         final StringBuilder buf = new StringBuilder();
         java.util.function.Consumer<String> wChunk = chunk -> {
             if (chunk == null || chunk.isEmpty()) return;
-            if (buffer) buf.append(chunk);
-            else onChunk.accept(chunk);
+            if (buffer || detect) buf.append(chunk);
+            if (!buffer) onChunk.accept(chunk);
         };
         java.util.function.BiConsumer<String, Long> wDone = (rawFullText, latencyMs) -> {
             Map<String, Object> signal = psSignal != null ? new LinkedHashMap<>(psSignal) : null;
@@ -627,7 +635,12 @@ public class LlmConfigService {
             LlmGuardContext.setLastPromptSecurity(signal);
             onDone.accept(out, latencyMs);
         };
-        call.run(guard.decorateSystemPrompt(systemPrompt), wChunk, wDone, onError);
+        try {
+            call.run(guard.decorateSystemPrompt(systemPrompt), wChunk, wDone, onError);
+        } catch (StreamCancelledException gone) {
+            if (detect && buf.length() > 0) promptSecurity.detectResponse(user, buf.toString());   // 중간에 끊어 검사를 피하지 못하게
+            throw gone;
+        }
     }
 
     /** 게이트의 메시지 목록 프롬프트 검사 결과. */
@@ -1061,7 +1074,7 @@ public class LlmConfigService {
                     fallback.put("rootCause", "AI 응답을 JSON으로 파싱하지 못했습니다. 위 요약에서 원문을 확인하세요.");
                     fallback.put("recommendations", "-");
                     fallback.put("severity", "Unknown");
-                    fallback.put("severityDesc", "파싱 오류: " + parseErr.getMessage());
+                    fallback.put("severityDesc", "AI 응답이 JSON 형식이 아닙니다.");
                     result.put("data", fallback);
                 }
             } else {
@@ -1095,19 +1108,19 @@ public class LlmConfigService {
             logger.error("[AI-Insight] 서버 연결 실패 — url={}, msg={}", llmApiUrl, e.getMessage());
             result.put("success", false);
             result.put("errorCode", "CONNECT_FAILED");
-            result.put("error", "LLM 서버에 연결할 수 없습니다. API URL(" + llmApiUrl + ")을 확인하세요: " + e.getMessage());
+            result.put("error", "LLM 서버에 연결할 수 없습니다." + viewerDetail(e));
         } catch (java.net.UnknownHostException e) {
             logger.error("[AI-Insight] 알 수 없는 호스트 — url={}, msg={}", llmApiUrl, e.getMessage());
             result.put("success", false);
             result.put("errorCode", "UNKNOWN_HOST");
-            result.put("error", "API URL의 호스트를 찾을 수 없습니다: " + e.getMessage() + ". URL(" + llmApiUrl + ")을 확인하세요.");
+            result.put("error", "LLM API URL의 호스트를 찾을 수 없습니다." + viewerDetail(e));
         } catch (Exception e) {
             long elapsed = System.currentTimeMillis() - startTime;
             logger.error("[AI-Insight] 예외 발생 — type={}, msg={}, elapsed={}ms",
                 e.getClass().getSimpleName(), e.getMessage(), elapsed, e);
             result.put("success", false);
             result.put("errorCode", "INTERNAL_ERROR");
-            result.put("error", "[" + e.getClass().getSimpleName() + "] " + e.getMessage());
+            result.put("error", PublicErrors.forViewer(logger, "AI 요청을 처리하지 못했습니다", e));
         }
         return result;
     }
@@ -1157,19 +1170,12 @@ public class LlmConfigService {
             llmProvider, llmModel, messages.size());
 
         try {
-            int maxChars = llmMaxInputTokens * 4;
-            int totalChars = messages.stream().mapToInt(m -> {
-                String c = m.get("content");
-                return c != null ? c.length() : 0;
-            }).sum();
-            List<Map<String, String>> effectiveMessages = new ArrayList<>(messages);
-            if (totalChars > maxChars && effectiveMessages.size() > 1) {
-                while (totalChars > maxChars && effectiveMessages.size() > 1) {
-                    Map<String, String> removed = effectiveMessages.remove(0);
-                    String rc = removed.get("content");
-                    totalChars -= (rc != null ? rc.length() : 0);
-                }
-                logger.warn("[AI-Chat] 메시지 truncation — 남은 메시지 수={}", effectiveMessages.size());
+            List<Map<String, String>> effectiveMessages = fitToInputLimit(messages, systemPrompt);
+            if (effectiveMessages == null) {
+                result.put("success", false);
+                result.put("errorCode", InputVerdict.CODE_TOO_LONG);
+                result.put("error", inputTooLongMessage());
+                return result;
             }
 
             int effectiveMaxOutputTokens = LlmModelCatalog.effectiveMaxOutputTokens(llmModel, llmMaxOutputTokens);
@@ -1279,18 +1285,18 @@ public class LlmConfigService {
             logger.error("[AI-Chat] 서버 연결 실패 — url={}, msg={}", llmApiUrl, e.getMessage());
             result.put("success", false);
             result.put("errorCode", "CONNECT_FAILED");
-            result.put("error", "LLM 서버에 연결할 수 없습니다: " + e.getMessage());
+            result.put("error", "LLM 서버에 연결할 수 없습니다." + viewerDetail(e));
         } catch (java.net.UnknownHostException e) {
             logger.error("[AI-Chat] 알 수 없는 호스트 — url={}, msg={}", llmApiUrl, e.getMessage());
             result.put("success", false);
             result.put("errorCode", "UNKNOWN_HOST");
-            result.put("error", "API URL의 호스트를 찾을 수 없습니다: " + e.getMessage());
+            result.put("error", "LLM API URL의 호스트를 찾을 수 없습니다." + viewerDetail(e));
         } catch (javax.net.ssl.SSLException e) {
             logger.error("[AI-Chat] SSL 오류 — url={}, sslVerify={}, type={}, msg={}",
                 llmApiUrl, llmSslVerify, e.getClass().getSimpleName(), e.getMessage(), e);
             result.put("success", false);
             result.put("errorCode", "SSL_ERROR");
-            result.put("error", "SSL 핸드셰이크 실패: " + e.getMessage()
+            result.put("error", "SSL 핸드셰이크 실패" + viewerDetail(e)
                 + " (사내 사설 CA 라면 'SSL 검증' OFF 또는 truststore 설정 필요)");
         } catch (Exception e) {
             long elapsed = System.currentTimeMillis() - startTime;
@@ -1298,7 +1304,7 @@ public class LlmConfigService {
                 e.getClass().getSimpleName(), e.getMessage(), elapsed, e);
             result.put("success", false);
             result.put("errorCode", "INTERNAL_ERROR");
-            result.put("error", "[" + e.getClass().getSimpleName() + "] " + e.getMessage());
+            result.put("error", PublicErrors.forViewer(logger, "AI 요청을 처리하지 못했습니다", e));
         }
         return result;
     }
@@ -1348,19 +1354,8 @@ public class LlmConfigService {
             llmProvider, llmModel, messages.size());
 
         try {
-            int maxChars = llmMaxInputTokens * 4;
-            int totalChars = messages.stream().mapToInt(m -> {
-                String c = m.get("content");
-                return c != null ? c.length() : 0;
-            }).sum();
-            List<Map<String, String>> effectiveMessages = new ArrayList<>(messages);
-            if (totalChars > maxChars && effectiveMessages.size() > 1) {
-                while (totalChars > maxChars && effectiveMessages.size() > 1) {
-                    Map<String, String> removed = effectiveMessages.remove(0);
-                    String rc = removed.get("content");
-                    totalChars -= (rc != null ? rc.length() : 0);
-                }
-            }
+            List<Map<String, String>> effectiveMessages = fitToInputLimit(messages, systemPrompt);
+            if (effectiveMessages == null) { onError.accept(InputVerdict.CODE_TOO_LONG, inputTooLongMessage()); return; }
 
             int effectiveMaxOutputTokens = LlmModelCatalog.effectiveMaxOutputTokens(llmModel, llmMaxOutputTokens);
 
@@ -1417,47 +1412,11 @@ public class LlmConfigService {
 
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
-                StringBuilder fullText = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(
-                        new InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        if (!line.startsWith("data: ")) continue;
-                        String data = line.substring(6).trim();
-                        if ("[DONE]".equals(data)) break;
-
-                        try {
-                            Map<String, Object> chunk = objectMapper.readValue(data, Map.class);
-                            String text = null;
-
-                            if (isClaude) {
-                                String type = String.valueOf(chunk.get("type"));
-                                if ("content_block_delta".equals(type)) {
-                                    Map<String, Object> delta = (Map<String, Object>) chunk.get("delta");
-                                    if (delta != null) text = (String) delta.get("text");
-                                }
-                            } else {
-                                List<Map<String, Object>> choices = (List<Map<String, Object>>) chunk.get("choices");
-                                if (choices != null && !choices.isEmpty()) {
-                                    Map<String, Object> delta = (Map<String, Object>) choices.get(0).get("delta");
-                                    if (delta != null) text = (String) delta.get("content");
-                                }
-                            }
-
-                            if (text != null && !text.isEmpty()) {
-                                fullText.append(text);
-                                onChunk.accept(text);
-                            }
-                        } catch (Exception parseErr) {
-                            // 개별 청크 파싱 오류는 건너뛰고 스트림을 계속 읽는다
-                            logger.debug("[LLM-Stream] 청크 파싱 실패 — 건너뜀: {}", parseErr.toString());
-                        }
-                    }
-                }
+                String fullText = readStream(conn, isClaude, onChunk);
                 long elapsed = System.currentTimeMillis() - startTime;
                 logger.info("[AI-Chat-Stream] 스트리밍 완료 — model={}, latency={}ms, textLen={}",
                     llmModel, elapsed, fullText.length());
-                onDone.accept(fullText.toString(), elapsed);
+                onDone.accept(fullText, elapsed);
             } else {
                 StringBuilder errSb = new StringBuilder();
                 InputStream errStream = conn.getErrorStream();
@@ -1475,6 +1434,8 @@ public class LlmConfigService {
                 onError.accept(errorCode, buildHttpErrorMessage(code, errBody));
             }
             conn.disconnect();
+        } catch (StreamCancelledException gone) {
+            throw gone;
         } catch (java.net.SocketTimeoutException e) {
             long elapsed = System.currentTimeMillis() - startTime;
             logger.error("[AI-Chat-Stream] 타임아웃 — url={}, connectTimeout={}s, readTimeout={}s, elapsed={}ms",
@@ -1482,20 +1443,122 @@ public class LlmConfigService {
             onError.accept("TIMEOUT", "LLM 응답 대기 시간이 초과되었습니다 (" + elapsed / 1000 + "초).");
         } catch (java.net.ConnectException e) {
             logger.error("[AI-Chat-Stream] 서버 연결 실패 — url={}, msg={}", llmApiUrl, e.getMessage());
-            onError.accept("CONNECT_FAILED", "LLM 서버에 연결할 수 없습니다: " + e.getMessage());
+            onError.accept("CONNECT_FAILED", "LLM 서버에 연결할 수 없습니다." + viewerDetail(e));
         } catch (java.net.UnknownHostException e) {
             logger.error("[AI-Chat-Stream] 알 수 없는 호스트 — url={}, msg={}", llmApiUrl, e.getMessage());
-            onError.accept("UNKNOWN_HOST", "API URL의 호스트를 찾을 수 없습니다: " + e.getMessage());
+            onError.accept("UNKNOWN_HOST", "LLM API URL의 호스트를 찾을 수 없습니다." + viewerDetail(e));
         } catch (javax.net.ssl.SSLException e) {
             logger.error("[AI-Chat-Stream] SSL 오류 — url={}, sslVerify={}, type={}, msg={}",
                 llmApiUrl, llmSslVerify, e.getClass().getSimpleName(), e.getMessage(), e);
-            onError.accept("SSL_ERROR", "SSL 핸드셰이크 실패: " + e.getMessage()
+            onError.accept("SSL_ERROR", "SSL 핸드셰이크 실패" + viewerDetail(e)
                 + " (사내 사설 CA 라면 'SSL 검증' OFF 또는 truststore 설정 필요)");
         } catch (Exception e) {
             logger.error("[AI-Chat-Stream] 예외 — url={}, type={}, msg={}",
                 llmApiUrl, e.getClass().getSimpleName(), e.getMessage(), e);
-            onError.accept("INTERNAL_ERROR", "[" + e.getClass().getSimpleName() + "] " + e.getMessage());
+            onError.accept("INTERNAL_ERROR", PublicErrors.forViewer(logger, "AI 요청을 처리하지 못했습니다", e));
         }
+    }
+
+    /**
+     * provider 의 SSE 응답을 읽어 조각마다 onChunk 를 부르고 전문을 돌려준다. 조각 파싱 실패는 건너뛰지만,
+     * onChunk 의 예외는 삼키지 않는다 — {@link StreamCancelledException} 이면 업스트림을 끊고 그대로 던진다(S8-005, 함정 154).
+     */
+    private String readStream(java.net.HttpURLConnection conn, boolean isClaude,
+                              java.util.function.Consumer<String> onChunk) throws java.io.IOException {
+        StringBuilder fullText = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (!line.startsWith("data: ")) continue;
+                String data = line.substring(6).trim();
+                if ("[DONE]".equals(data)) break;
+                String text = streamDelta(data, isClaude);
+                if (text == null || text.isEmpty()) continue;
+                fullText.append(text);
+                try {
+                    onChunk.accept(text);
+                } catch (StreamCancelledException gone) {
+                    conn.disconnect();   // 닫기보다 먼저 — 남은 응답을 읽어 들이지 않게
+                    throw gone;
+                }
+            }
+        }
+        return fullText.toString();
+    }
+
+    /** SSE 한 줄의 본문 조각. 본문이 없거나 읽을 수 없으면 null. */
+    @SuppressWarnings("unchecked")
+    private String streamDelta(String data, boolean isClaude) {
+        try {
+            Map<String, Object> chunk = objectMapper.readValue(data, Map.class);
+            if (isClaude) {
+                if (!"content_block_delta".equals(String.valueOf(chunk.get("type")))) return null;
+                Map<String, Object> delta = (Map<String, Object>) chunk.get("delta");
+                return delta != null ? (String) delta.get("text") : null;
+            }
+            List<Map<String, Object>> choices = (List<Map<String, Object>>) chunk.get("choices");
+            if (choices == null || choices.isEmpty()) return null;
+            Map<String, Object> delta = (Map<String, Object>) choices.get(0).get("delta");
+            return delta != null ? (String) delta.get("content") : null;
+        } catch (Exception parseErr) {
+            // 개별 청크 파싱 오류는 건너뛰고 스트림을 계속 읽는다
+            logger.debug("[LLM-Stream] 청크 파싱 실패 — 건너뜀: {}", parseErr.toString());
+            return null;
+        }
+    }
+
+    // ── 입력 총량 ────────────────────────────────────────────────
+
+    /** 최대 입력 토큰을 글자 수로 어림한 값(토큰당 4자). 0 이하로 설정되면 제한하지 않는다. */
+    private long maxInputChars() {
+        return llmMaxInputTokens > 0 ? llmMaxInputTokens * 4L : Long.MAX_VALUE;
+    }
+
+    private static int len(String s) { return s == null ? 0 : s.length(); }
+
+    /**
+     * 시스템 프롬프트(화면 context·RAG·OOM 포함)와 메시지를 합쳐 상한에 맞춘다 — 넘으면 이력을 앞에서부터 버리고,
+     * 시스템 프롬프트와 마지막 메시지만으로도 넘으면 null(거부). 마지막 메시지는 자르지 않는다(함정 146·154).
+     */
+    private List<Map<String, String>> fitToInputLimit(List<Map<String, String>> messages, String systemPrompt) {
+        long max = maxInputChars();
+        long total = len(systemPrompt);
+        for (Map<String, String> m : messages) total += len(m.get("content"));
+        List<Map<String, String>> out = new ArrayList<>(messages);
+        while (out.size() > 1 && (total > max || out.size() < messages.size() && !"user".equals(out.get(0).get("role")))) {
+            total -= len(out.remove(0).get("content"));   // 버리기 시작했으면 남은 이력도 user 부터 시작하게 한다
+        }
+        if (out.size() < messages.size()) {
+            logger.warn("[AI-Chat] 입력 상한({}자) 초과 — 이력 {}개 중 {}개만 전송", max, messages.size(), out.size());
+        }
+        if (total > max) {
+            logger.warn("[AI-Chat] action=reject reason=INPUT_TOO_LONG chars={} limit={}", total, max);
+            return null;
+        }
+        return out;
+    }
+
+    /**
+     * 이력을 모두 버려도 상한을 넘는가. 컨트롤러가 저장·RAG·호출량 차감보다 <b>앞에서</b> 부르고,
+     * 서버가 덧붙이는 RAG·OOM 단락을 실을 자리가 있는지도 이것으로 본다(없으면 그 단락만 뺀다).
+     */
+    public boolean exceedsInputBudget(String systemPrompt, String lastMessage, List<Map<String, Object>> attachments) {
+        long max = maxInputChars();
+        long total = (long) len(guard.decorateSystemPrompt(systemPrompt)) + len(lastMessage);
+        if (attachments != null) {
+            for (Map<String, Object> att : attachments) {
+                if (total > max) return true;
+                if (String.valueOf(att.get("mediaType")).startsWith("image/")) continue;
+                total += len(decodeAttachmentText((String) att.get("data"))) + len((String) att.get("name")) + 30;   // 30 = 접어 넣을 때의 머리말
+            }
+        }
+        return total > max;
+    }
+
+    public String inputTooLongMessage() {
+        return "질문·첨부와 화면의 분석 내용을 합친 길이가 입력 상한(약 " + String.format("%,d", maxInputChars())
+                + "자)을 넘어 보내지 않았습니다. 내용을 줄이거나 관리자에게 LLM 설정의 최대 입력 토큰을 늘려 달라고 요청하세요.";
     }
 
     // ── Vision(파일 첨부) overload ────────────────────────────────
@@ -1590,6 +1653,9 @@ public class LlmConfigService {
             llmProvider, llmModel, messages.size(), attachments.size(), approxAttachBytes);
 
         try {
+            List<Map<String, String>> effectiveMessages = fitToInputLimit(messages, systemPrompt);
+            if (effectiveMessages == null) { onError.accept(InputVerdict.CODE_TOO_LONG, inputTooLongMessage()); return; }
+
             int effectiveMaxOutputTokens = LlmModelCatalog.effectiveMaxOutputTokens(llmModel, llmMaxOutputTokens);
 
             java.net.URL url = new java.net.URL(normalizeChatCompletionsUrl(apiUrl));
@@ -1603,7 +1669,7 @@ public class LlmConfigService {
             conn.setReadTimeout(llmTimeoutReadSeconds * 1000);
             conn.setRequestProperty("Content-Type", "application/json");
 
-            List<Map<String, Object>> msgList = buildMsgListWithAttachments(messages, attachments);
+            List<Map<String, Object>> msgList = buildMsgListWithAttachments(effectiveMessages, attachments);
 
             String body;
             boolean isClaude = "claude".equals(llmProvider);
@@ -1639,47 +1705,11 @@ public class LlmConfigService {
 
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
-                StringBuilder fullText = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(
-                        new InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        if (!line.startsWith("data: ")) continue;
-                        String data = line.substring(6).trim();
-                        if ("[DONE]".equals(data)) break;
-                        try {
-                            @SuppressWarnings("unchecked")
-                            Map<String, Object> chunk = objectMapper.readValue(data, Map.class);
-                            String text = null;
-                            if (isClaude) {
-                                String type = String.valueOf(chunk.get("type"));
-                                if ("content_block_delta".equals(type)) {
-                                    @SuppressWarnings("unchecked")
-                                    Map<String, Object> delta = (Map<String, Object>) chunk.get("delta");
-                                    if (delta != null) text = (String) delta.get("text");
-                                }
-                            } else {
-                                @SuppressWarnings("unchecked")
-                                List<Map<String, Object>> choices = (List<Map<String, Object>>) chunk.get("choices");
-                                if (choices != null && !choices.isEmpty()) {
-                                    @SuppressWarnings("unchecked")
-                                    Map<String, Object> delta = (Map<String, Object>) choices.get(0).get("delta");
-                                    if (delta != null) text = (String) delta.get("content");
-                                }
-                            }
-                            if (text != null && !text.isEmpty()) {
-                                fullText.append(text);
-                                onChunk.accept(text);
-                            }
-                        } catch (Exception parseErr) {
-                            logger.debug("[LLM-Stream] 청크 파싱 실패 — 건너뜀: {}", parseErr.toString());
-                        }
-                    }
-                }
+                String fullText = readStream(conn, isClaude, onChunk);
                 long elapsed = System.currentTimeMillis() - startTime;
                 logger.info("[AI-Chat-Stream] 스트리밍 완료(Vision) — model={}, latency={}ms, textLen={}",
                     llmModel, elapsed, fullText.length());
-                onDone.accept(fullText.toString(), elapsed);
+                onDone.accept(fullText, elapsed);
             } else {
                 StringBuilder errSb = new StringBuilder();
                 InputStream errStream = conn.getErrorStream();
@@ -1697,19 +1727,21 @@ public class LlmConfigService {
                 onError.accept(errorCode, buildHttpErrorMessage(code, errBody));
             }
             conn.disconnect();
+        } catch (StreamCancelledException gone) {
+            throw gone;
         } catch (java.net.SocketTimeoutException e) {
             long elapsed = System.currentTimeMillis() - startTime;
             onError.accept("TIMEOUT", "LLM 응답 대기 시간이 초과되었습니다 (" + elapsed / 1000 + "초).");
         } catch (java.net.ConnectException e) {
-            onError.accept("CONNECT_FAILED", "LLM 서버에 연결할 수 없습니다: " + e.getMessage());
+            onError.accept("CONNECT_FAILED", "LLM 서버에 연결할 수 없습니다." + viewerDetail(e));
         } catch (java.net.UnknownHostException e) {
-            onError.accept("UNKNOWN_HOST", "API URL의 호스트를 찾을 수 없습니다: " + e.getMessage());
+            onError.accept("UNKNOWN_HOST", "LLM API URL의 호스트를 찾을 수 없습니다." + viewerDetail(e));
         } catch (javax.net.ssl.SSLException e) {
-            onError.accept("SSL_ERROR", "SSL 핸드셰이크 실패: " + e.getMessage()
+            onError.accept("SSL_ERROR", "SSL 핸드셰이크 실패" + viewerDetail(e)
                 + " (사내 사설 CA 라면 'SSL 검증' OFF 또는 truststore 설정 필요)");
         } catch (Exception e) {
             logger.error("[AI-Chat-Stream] 예외(Vision) — type={}, msg={}", e.getClass().getSimpleName(), e.getMessage(), e);
-            onError.accept("INTERNAL_ERROR", "[" + e.getClass().getSimpleName() + "] " + e.getMessage());
+            onError.accept("INTERNAL_ERROR", PublicErrors.forViewer(logger, "AI 요청을 처리하지 못했습니다", e));
         }
     }
 
@@ -1821,6 +1853,11 @@ public class LlmConfigService {
         return "HTTP_" + code;
     }
 
+    /** 내부 주소가 든 연결 오류의 원인은 ADMIN 에게만 덧붙인다(S6-006). 원문은 호출부가 로그에 남긴다. */
+    private static String viewerDetail(Exception e) {
+        return PublicErrors.viewerIsAdmin() ? " 상세: " + e.getMessage() : "";
+    }
+
     private String buildHttpErrorMessage(int code, String body) {
         String base;
         switch (code) {
@@ -1836,7 +1873,7 @@ public class LlmConfigService {
                 base = "LLM 서버 내부 오류(" + code + "). 잠시 후 다시 시도하세요."; break;
             default:  base = "HTTP " + code + " 오류가 발생했습니다.";
         }
-        if (body != null && !body.isEmpty() && body.length() < 300) {
+        if (body != null && !body.isEmpty() && body.length() < 300 && PublicErrors.viewerIsAdmin()) {   // 게이트웨이 내부 정보가 섞인다(S6-006)
             base += " 상세: " + body;
         }
         return base;

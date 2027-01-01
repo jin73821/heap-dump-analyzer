@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import java.time.LocalDateTime;
 import com.heapdump.analyzer.util.UniqueNames;
 import com.heapdump.analyzer.model.ThreadDumpResult;
@@ -71,9 +72,16 @@ public class ThreadDumpApiController {
         return m;
     }
 
+    /** 일부를 지우지 못한 삭제 등 — 문구가 사용자용이다(S6-005). */
+    @ExceptionHandler(com.heapdump.analyzer.util.UserFacingException.class)
+    public ResponseEntity<Map<String, Object>> userFacing(com.heapdump.analyzer.util.UserFacingException e) {
+        logger.warn("[ThreadDump] action=request-failed — {}", e.getMessage());
+        return ResponseEntity.internalServerError().body(err("FAILED", e.getMessage()));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, Object>> badRequest(IllegalArgumentException e) {
-        return ResponseEntity.badRequest().body(err("BAD_REQUEST", e.getMessage()));
+        return ResponseEntity.badRequest().body(err("BAD_REQUEST", PublicErrors.only(logger, "요청이 올바르지 않습니다", e)));
     }
 
     /** 지금 상태로는 할 수 없는 요청(분석 중인 파일을 묶기 등). 예상 못 한 IllegalStateException 은 여전히 500(내용 숨김)이다. */
@@ -114,7 +122,7 @@ public class ThreadDumpApiController {
             int status = er.getStatusCode().value();
             logger.warn("[ThreadDump] action=request-rejected status={} — {}", status, e.getMessage());
             return ResponseEntity.status(status).body(err(status == 413 ? "TOO_LARGE" : "BAD_REQUEST",
-                    status == 413 ? "업로드 크기 상한을 넘는 파일입니다." : "요청을 처리할 수 없습니다: " + e.getMessage()));
+                    status == 413 ? "업로드 크기 상한을 넘는 파일입니다." : "요청을 처리할 수 없습니다 (HTTP " + status + ")"));
         }
         if (DbOutageDetector.isDbOutage(e)) {
             // DB 장애는 화면이 전용 배너로 알린다 — 전역 계약(503 + Retry-After + DB_UNAVAILABLE)을 그대로 지킨다
@@ -157,7 +165,7 @@ public class ThreadDumpApiController {
             return ResponseEntity.status(ex.httpStatus()).body(body);
         } catch (IOException ex) {
             logger.error("[ThreadDump] action=upload-failed file={} reason=IO_ERROR by={} — {}", AuthUtil.logSafe(name), who, ex.getMessage(), ex);
-            return ResponseEntity.internalServerError().body(err("IO_ERROR", "파일 저장 중 오류: " + ex.getMessage()));
+            return ResponseEntity.internalServerError().body(err("IO_ERROR", PublicErrors.text(logger, "파일 저장 중 오류", ex)));
         }
     }
 
@@ -330,7 +338,7 @@ public class ThreadDumpApiController {
             Map<String, Object> e = new LinkedHashMap<>();
             e.put("success", false);
             e.put("errorCode", "AI_ERROR");
-            e.put("error", "AI 분석 중 오류가 발생했습니다: " + ex.getMessage());
+            e.put("error", PublicErrors.text(logger, "AI 분석 중 오류가 발생했습니다", ex));
             return ResponseEntity.ok(e);
         }
         long elapsed = System.currentTimeMillis() - t0;
@@ -356,7 +364,7 @@ public class ThreadDumpApiController {
                 // 해석은 얻었다 — 저장만 실패했으므로 화면에는 보여 주고 다시 저장할 수 있게 원본을 돌려준다
                 logger.error("[ThreadDump-AI] action=analyze result=SAVE_FAILED file={} by={} — {}", safe, who, ex.getMessage(), ex);
                 result.put("saved", false);
-                result.put("saveError", ex.getMessage());
+                result.put("saveError", PublicErrors.only(logger, "저장하지 못했습니다", ex));
                 result.put("saveErrorCode", "SAVE_FAILED");
                 result.put("retryPayload", toStore);
             }
@@ -619,7 +627,7 @@ public class ThreadDumpApiController {
             Map<String, Object> e = new LinkedHashMap<>();
             e.put("success", false);
             e.put("errorCode", "AI_ERROR");
-            e.put("error", "AI 분석 중 오류가 발생했습니다: " + ex.getMessage());
+            e.put("error", PublicErrors.text(logger, "AI 분석 중 오류가 발생했습니다", ex));
             return ResponseEntity.ok(e);
         }
         if (result == null) result = new LinkedHashMap<>(Map.of("success", false, "errorCode", "AI_ERROR", "error", "AI 응답이 비어 있습니다."));
@@ -635,7 +643,7 @@ public class ThreadDumpApiController {
             } catch (Exception ex) {
                 logger.error("[HeapThreads-AI] action=analyze result=SAVE_FAILED file={} by={} — {}", safe, who, ex.getMessage(), ex);
                 result.put("saved", false);
-                result.put("saveError", ex.getMessage());
+                result.put("saveError", PublicErrors.only(logger, "저장하지 못했습니다", ex));
                 result.put("saveErrorCode", "SAVE_FAILED");
                 result.put("retryPayload", toStore);
             }

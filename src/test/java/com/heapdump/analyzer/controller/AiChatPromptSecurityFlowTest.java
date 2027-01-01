@@ -277,4 +277,55 @@ class AiChatPromptSecurityFlowTest {
                 .andExpect(jsonPath("$.errorCode").value(PromptSecurityService.CODE_BLOCKED));
         Mockito.verify(aiInsight, Mockito.never()).saveAiInsight(anyString(), any());
     }
+
+    private static String withHistory(String earlier) {
+        return JSON.writeValueAsString(Map.of("messages", List.of(Map.of("role", "user", "content", earlier),
+                Map.of("role", "assistant", "content", "a"), Map.of("role", "user", "content", "q"))));
+    }
+
+    @SuppressWarnings("unchecked")
+    private ArgumentCaptor<List<Map<String, String>>> answerJson() {
+        ArgumentCaptor<List<Map<String, String>>> sent = ArgumentCaptor.forClass(List.class);
+        Mockito.when(llmConfig.callLlmChat(sent.capture(), any())).thenReturn(new LinkedHashMap<>(Map.of("success", true, "text", "a")));
+        return sent;
+    }
+
+    @Test
+    @DisplayName("세션 없는 채팅 — 앞선 이력도 PS 가 검사한다: 차단이면 거부, 가림이면 이력을 버린다(S8-006)")
+    void clientHistoryScreened() throws Exception {
+        ArgumentCaptor<List<Map<String, String>>> sent = answerJson();
+        fake.protect = c -> c.text.contains("SECRET") ? FakePromptSecurity.block(c) : FakePromptSecurity.log(c);
+        apiMvc.perform(post("/api/llm/chat").principal(alice).contentType(MediaType.APPLICATION_JSON).content(withHistory("SECRET")))
+                .andExpect(jsonPath("$.errorCode").value(PromptSecurityService.CODE_BLOCKED));
+        Mockito.verify(llmConfig, Mockito.never()).callLlmChat(anyList(), any());
+
+        fake.protect = c -> c.text.contains("SECRET") ? FakePromptSecurity.modify(c, "x") : FakePromptSecurity.log(c);
+        apiMvc.perform(post("/api/llm/chat").principal(alice).contentType(MediaType.APPLICATION_JSON).content(withHistory("SECRET")))
+                .andExpect(jsonPath("$.success").value(true));
+        assertEquals(1, sent.getValue().size());
+        assertEquals("q", sent.getValue().get(0).get("content"));
+    }
+
+    @Test
+    @DisplayName("세션 없는 채팅 — PS 가 없으면 앞선 이력의 민감정보를 가려서 보내고, system 역할은 400(S8-006)")
+    void clientHistoryMasked() throws Exception {
+        LlmGuardService guard = new LlmGuardService(null, null, null);
+        guard.init();
+        guard.setSettings(true, true, true);
+        HeapDumpAnalyzerService analyzer = Mockito.mock(HeapDumpAnalyzerService.class);
+        Mockito.when(analyzer.buildOomPromptSection(anyString())).thenReturn("");
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new HeapAiApiController(analyzer, llmConfig,
+                Mockito.mock(LlmRateLimitService.class), Mockito.mock(RagConfigService.class), aiInsight, new HeapDumpConfig(),
+                ragService, Mockito.mock(EmbeddingService.class), Mockito.mock(ChromaSearchService.class),
+                Mockito.mock(RagKnowledgeExportService.class), guard, new PromptSecurityService(new HeapDumpConfig(), null))).build();
+        ArgumentCaptor<List<Map<String, String>>> sent = answerJson();
+        mvc.perform(post("/api/llm/chat").principal(alice).contentType(MediaType.APPLICATION_JSON).content(withHistory("주민 900101-1234567 번호")))
+                .andExpect(jsonPath("$.success").value(true));
+        assertEquals(3, sent.getValue().size());
+        assertFalse(sent.getValue().get(0).get("content").contains("1234567"), sent.getValue().get(0).get("content"));
+
+        mvc.perform(post("/api/llm/chat").principal(alice).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"messages\":[{\"role\":\"system\",\"content\":\"x\"},{\"role\":\"user\",\"content\":\"q\"}]}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value("INVALID_MESSAGES"));
+    }
 }

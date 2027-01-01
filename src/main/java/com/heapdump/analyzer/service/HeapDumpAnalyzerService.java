@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import tools.jackson.databind.ObjectMapper;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.*;
@@ -19,6 +20,7 @@ import com.heapdump.analyzer.repository.DominatorRefsRepository;
 import com.heapdump.analyzer.repository.DumpTransferLogRepository;
 import com.heapdump.analyzer.repository.TargetServerRepository;
 import com.heapdump.analyzer.util.MatErrorHint;
+import com.heapdump.analyzer.util.FileDeletes;
 import com.heapdump.analyzer.util.FormatUtils;
 import com.heapdump.analyzer.util.WasInstanceName;
 import org.slf4j.Logger;
@@ -2543,7 +2545,7 @@ public class HeapDumpAnalyzerService {
     private void writeIniJvmArg(String prefix, String newVal) throws IOException {
         File iniFile = getMatIniFile();
         if (iniFile == null || !iniFile.exists()) {
-            throw new FileNotFoundException("MemoryAnalyzer.ini not found");
+            throw new com.heapdump.analyzer.util.UserFacingIOException("MemoryAnalyzer.ini not found");
         }
         List<String> lines = Files.readAllLines(iniFile.toPath());
         boolean found = false;
@@ -2720,94 +2722,61 @@ public class HeapDumpAnalyzerService {
         String safe = new File(filename).getName();
         logger.info("[DeleteHistory] Started: filename={}, deleteHeapDump={}", safe, deleteHeapDump);
 
-        if (deleteHeapDump) {
-            // 1) 힙덤프 파일 삭제 (존재하면)
-            File file = new File(config.getDumpFilesDirectory(), safe);
-            if (file.exists() && file.isFile()) {
-                long fileSize = file.length();
-                if (file.delete()) {
-                    logger.info("[DeleteHistory] Heap dump deleted: {}, size={}", safe, formatBytes(fileSize));
-                }
-            }
-
-            // tmp 파일 삭제
-            File tmpFile = new File(tmpDirectory(), safe);
-            if (tmpFile.exists()) {
-                tmpFile.delete();
-            }
-
-            // .gz 압축 파일 삭제
-            File gzFile = new File(config.getDumpFilesDirectory(), safe + ".gz");
-            if (gzFile.exists()) {
-                gzFile.delete();
+        // ⚠ 순서가 계약이다(보안 조치 S6-005, 함정 151): DB 를 먼저 지우고 flush → 파일. 어느 쪽이든 실패하면 던져서 DB 를 되돌린다.
+        //   종전엔 파일을 먼저 지우고 DB 예외를 WARN 으로 삼켜, 덤프가 남아도 "삭제 완료" 였고 DB 오류는 파일이 사라진 뒤 500 이었다.
+        // 1) DB 레코드 (analysis_history + analysis_result_detail + refs + ai_insights + 선택: 채팅)
+        analysisHistoryRepository.deleteByFilename(safe);
+        resultDetailRepository.deleteByFilename(safe);
+        dominatorRefsRepository.deleteByFilename(safe);
+        aiInsightRepository.deleteByFilename(safe);
+        if (deleteAiChat) {
+            if (chatOwner == null) {
+                aiChatMessageRepository.deleteByFilename(safe);
+                aiChatSessionRepository.deleteByFilename(safe);
+                logger.info("[DeleteHistory] DB ai_chat_messages/sessions deleted: {} scope=all-users", safe);
+            } else {
+                aiChatMessageRepository.deleteByFilenameAndUsername(safe, chatOwner);
+                int sessions = aiChatSessionRepository.deleteByFilenameAndUsername(safe, chatOwner);
+                logger.info("[DeleteHistory] DB ai_chat_messages/sessions deleted: {} scope=owner({}) sessions={}",
+                        safe, chatOwner, sessions);
             }
         }
+        analysisHistoryRepository.flush();   // 파생 delete 는 flush 때 실행된다 — DB 오류를 파일을 지우기 전에 드러낸다
 
-        // 2) MAT 인덱스 파일 삭제 (baseName.*.index, baseName.threads 등)
+        FileDeletes del = new FileDeletes(logger, "DeleteHistory");
+        if (deleteHeapDump) {
+            // 2) 힙덤프 원본·압축본·작업 복사본 — 셋 다 덤프 내용이다
+            File file = new File(config.getDumpFilesDirectory(), safe);
+            if (file.isFile()) {
+                long fileSize = file.length();
+                if (del.file(file)) logger.info("[DeleteHistory] Heap dump deleted: {}, size={}", safe, formatBytes(fileSize));
+            }
+            del.file(new File(tmpDirectory(), safe));
+            del.file(new File(config.getDumpFilesDirectory(), safe + ".gz"));
+            del.requireAllDeleted("분석 결과와 기록은 그대로 두었습니다.");
+        }
+
+        // 3) MAT 인덱스 파일 삭제 (baseName.*.index, baseName.threads 등)
         //    보안 조사 S3-008: MAT 산출물 이름만 지운다. 종전 '{base}.' 접두 일치는 deleteHeapDump=true 일 때
-        //    이름 앞부분이 같은 다른 덤프(app.prod.hprof 등)까지 지웠다. 이 덤프 자체와 .gz 는 1) 에서 지운다.
+        //    이름 앞부분이 같은 다른 덤프(app.prod.hprof 등)까지 지웠다. 이 덤프 자체와 .gz 는 2) 에서 지운다.
         String baseName = stripExtension(safe);
-        File parentDir = dumpFilesDirectory();
-        File[] relatedFiles = parentDir.listFiles((dir, name) -> FileManagementService.isMatArtifactOf(baseName, name));
+        File[] relatedFiles = dumpFilesDirectory().listFiles((dir, name) -> FileManagementService.isMatArtifactOf(baseName, name));
         if (relatedFiles != null) {
             for (File related : relatedFiles) {
-                if (related.isFile()) {
-                    related.delete();
-                }
+                if (related.isFile()) del.file(related);
             }
         }
 
-        // 3) 분석 결과 디렉토리 삭제 (result.json, mat.log, ZIPs 등)
+        // 4) 분석 결과 디렉토리 삭제 (mat.log, ZIPs 등)
         File resultDir = resultDirectory(safe);
-        if (resultDir.exists() && resultDir.isDirectory()) {
-            deleteDirectoryRecursively(resultDir);
+        if (resultDir.isDirectory() && del.tree(resultDir)) {
             logger.info("[DeleteHistory] Result directory deleted: {}", resultDir.getAbsolutePath());
         }
+        del.requireAllDeleted("분석 기록은 그대로 두었습니다.");
 
-        // 4) 메모리 캐시 제거
+        // 5) 메모리 캐시 제거
         resultCache.remove(safe);
-
-        // 5) DB 레코드 삭제 (analysis_history + analysis_result_detail + ai_insights)
-        try {
-            analysisHistoryRepository.deleteByFilename(safe);
-            logger.info("[DeleteHistory] DB analysis_history record deleted: {}", safe);
-        } catch (Exception e) {
-            logger.warn("[DeleteHistory] Failed to delete DB analysis_history for '{}': {}", safe, e.getMessage());
-        }
-        try {
-            resultDetailRepository.deleteByFilename(safe);
-            logger.info("[DeleteHistory] DB analysis_result_detail record deleted: {}", safe);
-        } catch (Exception e) {
-            logger.warn("[DeleteHistory] Failed to delete DB analysis_result_detail for '{}': {}", safe, e.getMessage());
-        }
-        try {
-            dominatorRefsRepository.deleteByFilename(safe);
-            logger.info("[DeleteHistory] DB analysis_dominator_refs record deleted: {}", safe);
-        } catch (Exception e) {
-            logger.warn("[DeleteHistory] Failed to delete DB analysis_dominator_refs for '{}': {}", safe, e.getMessage());
-        }
-        try {
-            aiInsightRepository.deleteByFilename(safe);
-            logger.info("[DeleteHistory] DB ai_insights record deleted: {}", safe);
-        } catch (Exception e) {
-            logger.warn("[DeleteHistory] Failed to delete DB ai_insights for '{}': {}", safe, e.getMessage());
-        }
-        if (deleteAiChat) {
-            try {
-                if (chatOwner == null) {
-                    aiChatMessageRepository.deleteByFilename(safe);
-                    aiChatSessionRepository.deleteByFilename(safe);
-                    logger.info("[DeleteHistory] DB ai_chat_messages/sessions deleted: {} scope=all-users", safe);
-                } else {
-                    aiChatMessageRepository.deleteByFilenameAndUsername(safe, chatOwner);
-                    int sessions = aiChatSessionRepository.deleteByFilenameAndUsername(safe, chatOwner);
-                    logger.info("[DeleteHistory] DB ai_chat_messages/sessions deleted: {} scope=owner({}) sessions={}",
-                            safe, chatOwner, sessions);
-                }
-            } catch (Exception e) {
-                logger.warn("[DeleteHistory] Failed to delete AI chat data for '{}': {}", safe, e.getMessage());
-            }
-        }
+        domRefSidecarCache.remove(safe);
 
         logger.info("[DeleteHistory] Completed: filename='{}', heapDumpDeleted={}", safe, deleteHeapDump);
     }
@@ -2846,19 +2815,22 @@ public class HeapDumpAnalyzerService {
         }
     }
 
-    public void clearCache(String filename) {
+    /** @return 결과 디렉토리까지 모두 지웠으면 true. 못 지운 것이 있어도 DB·메모리의 결과는 지운다(S6-005). */
+    public boolean clearCache(String filename) {
         String safe = new File(filename).getName();
         resultCache.remove(safe);
         domRefSidecarCache.remove(safe);
         File resultDir = resultDirectory(safe);
+        boolean filesCleared = true;
         if (resultDir.exists() && resultDir.isDirectory()) {
-            deleteDirectoryRecursively(resultDir);
-            logger.info("Result directory deleted: {}", resultDir.getAbsolutePath());
+            filesCleared = new FileDeletes(logger, "ClearCache").tree(resultDir);
+            if (filesCleared) logger.info("Result directory deleted: {}", resultDir.getAbsolutePath());
         }
         // 상세 결과·refs 는 DB 가 원본 — 함께 지우지 않으면 재분석 직전 조회에서 옛 결과가 되살아난다.
         deleteResultDetailFromDb(safe);
         deleteDominatorRefsFromDb(safe);
-        logger.info("Cache cleared: {}", safe);
+        logger.info("Cache cleared: {} filesCleared={}", safe, filesCleared);
+        return filesCleared;
     }
 
     private void deleteDirectoryRecursively(File dir) {
@@ -2867,12 +2839,12 @@ public class HeapDumpAnalyzerService {
             for (File f : files) {
                 if (f.isDirectory()) {
                     deleteDirectoryRecursively(f);
-                } else {
-                    f.delete();
+                } else if (!f.delete()) {
+                    logger.warn("[FileCleanup] 삭제 실패: {}", f.getAbsolutePath());
                 }
             }
         }
-        dir.delete();
+        if (!dir.delete()) logger.warn("[FileCleanup] 디렉토리 삭제 실패: {}", dir.getAbsolutePath());
     }
 
     // ── SSE 기반 비동기 분석 ─────────────────────────────────────
@@ -3211,10 +3183,7 @@ public class HeapDumpAnalyzerService {
                     logger.info("[Analysis] Interrupted during processing: {}", safe);
                 } else {
                     logger.error("[Analysis] Failed for {}", safe, e);
-                    // e.getMessage()가 null인 예외(NPE, StackOverflowError 등)는 클래스명으로 대체
-                    String errMsg = (e.getMessage() != null && !e.getMessage().isEmpty())
-                            ? e.getMessage()
-                            : e.getClass().getSimpleName() + " (no message)";
+                    String errMsg = PublicErrors.only(logger, "분석하지 못했습니다", e);   // DB·SSE 로 나간다(S6-006)
                     sendProgress(emitter, AnalysisProgress.error(safe, errMsg));
 
                     // 분석 실패 결과를 resultCache + 디스크에 저장 (파일 삭제 전까지 유지)
@@ -3251,7 +3220,7 @@ public class HeapDumpAnalyzerService {
                         analysisSuccess = true; // tmp 파일 삭제 방지 (이미 이동 완료)
                         logger.info("[Analysis] Error result saved for: {}", safe);
                     } catch (Exception saveEx) {
-                        String saveErrMsg = saveEx.getMessage() != null ? saveEx.getMessage() : saveEx.getClass().getSimpleName();
+                        String saveErrMsg = saveEx.toString();   // 로그 전용
                         logger.warn("[Analysis] Failed to save error result for {}: {}", safe, saveErrMsg);
                     }
                 }
@@ -3420,7 +3389,7 @@ public class HeapDumpAnalyzerService {
 
         if (!finished) {
             logger.error("[MAT CLI] Process timed out after {} minutes for file: {}", matTimeout, filename);
-            throw new RuntimeException("MAT CLI가 " + matTimeout + "분 제한 시간을 초과했습니다. "
+            throw new com.heapdump.analyzer.util.UserFacingException("MAT CLI가 " + matTimeout + "분 제한 시간을 초과했습니다. "
                     + "힙 덤프 파일이 너무 크거나 시스템 메모리가 부족할 수 있습니다.");
         }
 
@@ -3437,7 +3406,7 @@ public class HeapDumpAnalyzerService {
             // MAT CLI 실패 시 즉시 예외 발생 — 잘못된 파일의 분석 성공 방지
             String errorMsg = !errorHint.isEmpty() ? errorHint
                     : "MAT CLI가 오류 코드 " + exitCode + "로 종료되었습니다. 유효한 힙 덤프 파일인지 확인하세요.";
-            throw new RuntimeException(errorMsg);
+            throw new com.heapdump.analyzer.util.UserFacingException(errorMsg);
         } else {
             logger.info("[MAT CLI] Completed successfully for file: {} (exit=0)", filename);
         }
@@ -3536,7 +3505,7 @@ public class HeapDumpAnalyzerService {
                     1000L, "mat-lazy " + queryWithArgs);
 
             if (!finished) {
-                throw new RuntimeException("MAT 쿼리 타임아웃 (" + timeoutSeconds + "s): " + queryWithArgs);
+                throw new com.heapdump.analyzer.util.UserFacingException("MAT 쿼리 타임아웃 (" + timeoutSeconds + "s)");
             }
             int exitCode = process.exitValue();
             if (exitCode != 0) {
@@ -4132,8 +4101,7 @@ public class HeapDumpAnalyzerService {
                 } catch (Exception e) {
                     logger.warn("[DomRefs] precompute failed for {}: {}", safe,
                             e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
-                    finishPrecomputeStatus(safe, "failed",
-                            e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+                    finishPrecomputeStatus(safe, "failed", PublicErrors.only(logger, "사전 계산에 실패했습니다", e));
                 }
             });
         } catch (RejectedExecutionException e) {

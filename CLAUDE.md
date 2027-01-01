@@ -31,8 +31,8 @@ Always respond in Korean (한국어). Code and technical identifiers remain in E
 |---|---|
 | `FRONTEND.md` | 4 · 6 · 7 · 8 · 11 · 12 · 13 · 14 · 17 · 18 · 19 · 22 · 23 · 26 · 30 · 33 · 35 · 36 · 59 · 65 · 92 · 96 · 97 · 102 · 111 · 112 · 116 · 119 · 123 · 136 · 149 |
 | `AUTH_SECURITY.md` | 1 · 2 · 3 · 15 · 21 · 27 · 38 · 47 · 69 · 70 · 93 · 99 · 104 · 105 · 106 · 108 · 120 · 122 · 129 · 130 · 132 · 135 |
-| `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 · 98 · 100 · 101 · 103 · 107 · 109 · 113 · 114 · 115 · 117 · 118 · 133 · 134 · 144 · 145 |
-| `LLM_RAG.md` | 31 · 32 · 39 · 40 · 41 · 42 · 43 · 44 · 81 · 82 · 83 · 84 · 85 · 86 · 87 · 88 · 89 · 94 · 110 · 124 · 125 · 126 · 127 · 128 · 131 · 146 · 147 · 148 · 150 |
+| `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 · 98 · 100 · 101 · 103 · 107 · 109 · 113 · 114 · 115 · 117 · 118 · 133 · 134 · 144 · 145 · 151 · 152 · 153 |
+| `LLM_RAG.md` | 31 · 32 · 39 · 40 · 41 · 42 · 43 · 44 · 81 · 82 · 83 · 84 · 85 · 86 · 87 · 88 · 89 · 94 · 110 · 124 · 125 · 126 · 127 · 128 · 131 · 146 · 147 · 148 · 150 · 154 · 155 |
 | `GC_LOG.md` | 49 · 50 · 51 · 52 · 53 · 54 · 55 · 57 · 58 · 60 · 61 · 62 · 63 · 64 · 66 · 67 · 68 · 121 |
 | `THREAD_DUMP.md` | 72 · 73 · 74 · 75 · 76 · 77 · 78 · 79 · 80 · 90 · 91 · 95 |
 | `SOSREPORT.md` | 137 · 138 · 139 · 140 · 141 · 142 · 143 |
@@ -59,11 +59,11 @@ Java Spring Boot **4.1.3** + Java **17** (런타임 OpenJDK 21) 웹앱. 분석 �
 
 ```bash
 mvn clean package -DskipTests           # 빌드 (10~13초)
-mvn test                                 # 단위 테스트 전체 2044건 (라이브 4건·PS 가이드 원본 샘플 1건 기본 skip, 약 80초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
+mvn test                                 # 단위 테스트 전체 2076건 (라이브 4건·PS 가이드 원본 샘플 1건 기본 skip, 약 80초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
 mvn test -Dtest=HttpHeaderValuesTest     # 단일 클래스
 mvn test -Dtest='HttpHeaderValuesTest#메서드명'   # 단일 메서드
 mvn test -Dtest=ChromaLiveIntegrationTest -Dchroma.live=true   # Chroma 라이브 통합 (실행 중인 Chroma 스택 필요)
-java -jar target/heap-analyzer-2.8.1.jar   # 버전은 pom.xml <version>과 항상 일치
+java -jar target/heap-analyzer-2.8.2.jar   # 버전은 pom.xml <version>과 항상 일치
 bash restart.sh                          # 운영(18080) 재기동
 ```
 
@@ -119,6 +119,9 @@ Spring MVC + JPA + MariaDB. **하이브리드 저장**: 메타데이터 + 분석
 - **클라이언트 IP 는 `ClientIp.resolve(req)` 로만 얻는다.** `X-Forwarded-For` 를 직접 읽지 말 것. 프록시 뒤 배포는 계정 관리 → 설정 → "Client IP (Proxy)" 에서 프록시 IP 사용을 켜고 프록시 주소를 넣는다(기본 OFF).
 - **파일 조작(업로드·삭제·다운로드·분류·페어링·전송·분석 시작/취소) 핸들러는 `Authentication`/`Principal` 을 받아 `by=AuthUtil.who(…)` 를 남긴다.** 별도 스레드에서 끝나는 작업은 요청 스레드에서 수행자를 잡아 넘긴다. `FileOpAuditActorTest` 가 파일 컨트롤러 7종의 POST/DELETE·다운로드 핸들러를 검사한다.
 - **`/settings/llm`·`/settings/rag` 에 저장 버튼이나 입력칸을 더하면 `SettingsDirty.watch` 단위에 넣고, 불러온 뒤·저장 성공 뒤 `mark` 한다.** 빠뜨리면 이탈 경고가 안 뜨거나 저장했는데도 뜬다 (함정 149).
+- **예외 문구를 응답에 직접 싣지 않는다.** `PublicErrors.text/only/forViewer` 를 쓰고, 사용자에게 보일 문구는 `UserFacingException`/`UserFacingIOException` 으로 던진다 (함정 152).
+- **사용자가 요청한 삭제는 `util/FileDeletes` 로 지우고 실패를 알린다.** 원본이 남았는데 기록만 지우거나 성공으로 답하지 않는다 (함정 151).
+- **USER 도 읽는 설정·상태 API 에 주소·경로·계정·버전을 더할 땐 ADMIN 응답에만 싣는다** (함정 153).
 - **빈 catch 금지.** JS 는 `Common.logIgnored`/`logError`, Java 는 `logger.debug`/`warn` 을 쓴다.
 - **인라인 `onclick="…"` 의 JS 문자열에 값을 이어 붙이지 않는다.** `escHtml` 은 JS 문자열을 지키지 못한다 — 값은 `data-*`(escHtml)에 두고 `this.dataset` 으로 읽는다 (함정 112).
 - **런타임 설정 추가는 5곳 동기화** (`HeapDumpConfig` `@Value` · `init()` · 3-hook). 변경은 `HeapDumpAnalyzerService` setter 를 거친다 (함정 40). `application.properties` 에 기본값 줄도 넣는다 — 동기화는 있는 줄만 바꾼다. setter 는 저장 결과(boolean)를 돌려주고 컨트롤러는 `PersistOutcome.put` 으로 응답에 싣는다 — 저장 실패를 성공으로 보이지 않게(함정 133·136).
@@ -130,7 +133,7 @@ Spring MVC + JPA + MariaDB. **하이브리드 저장**: 메타데이터 + 분석
 - **내부망 프록시는 `/dump` 접두사를 떼고 넘긴다.** 프록시가 보정하지 않는 새 화면 경로(현재 `/thread-dump`)는 JS 이동을 `Common.appPath` 로 감싸고, 서버 리다이렉트는 상대 경로로 보낸다 (함정 92).
 - **원격(ssh·scp) 명령은 `buildSshCommandString`/`scpCommandString` 으로만 만든다.** 원격 명령은 작은따옴표로 감싸이고 host·sshUser 는 `validateSshTarget` 을 거친다. 로컬 셸 문자열에 값을 넣을 땐 `shellSingleQuote` 를 쓴다 (함정 100). 원격 프로그램에 경로를 인자로 넘길 땐 `--` 뒤에 두고 `-` 로 시작하는 조각을 거부한다 — 따옴표는 옵션 해석을 막지 못한다 (함정 109).
 - **새 시크릿 필드는 `SecretValue` + `putSecret()` 패턴을 쓴다.** 화면 마스킹은 `SecretMask` 로 하고, 마스킹 문자열은 ADMIN 응답에만 싣는다(BACKEND_NOTES.md 'AES 암호화', S5-006). 암호화 키는 **`security/encryption.key`**(`bash security/create_key.sh` 로 생성, 디렉토리 700·파일 600, `.gitignore` 대상 — `env.sh` 가 `HEAP_ANALYZER_ENCRYPTION_KEY` 로 읽는다). 바꿀 때는 `create_key.sh --rotate`(옛 키 → `encryption.key.old`) 후 재기동한다(자동 재봉인, BACKEND_NOTES.md 'AES 암호화'·함정 103). **이 저장소는 public 이다 — 키 파일을 어디에도 커밋·복사하지 말 것.**
-- **사용자가 입력한 내용을 LLM 에 보내는 새 경로는 저장·RAG·게이트보다 앞에서 `LlmGuardService.checkInput` 을 거친다** (함정 85). 점검 없이 저장하는 값은 `exceedsInputLimit` 으로 길이를 먼저 본다 (함정 146).
+- **사용자가 입력한 내용을 LLM 에 보내는 새 경로는 저장·RAG·게이트보다 앞에서 `LlmGuardService.checkInput` 을 거친다** (함정 85). 점검 없이 저장하는 값은 `exceedsInputLimit` 으로 길이를 먼저 본다 (함정 146). 채팅 `messages` 는 그보다 앞에서 `ChatMessages.parse`, 첨부는 `ChatAttachments.parse` 를 거친다 (함정 154·155).
 - **LLM 프롬프트에 명령줄·인자·로그 줄을 실을 땐 `util/CommandLineSecrets.mask` 를 거친다** (함정 147).
 - **LLM 출력은 `LlmConfigService` 게이트 지점이 가린다 — 결과를 따로 저장·조회하는 우회 경로를 만들지 말고, 만들면 다시 가린다** (함정 81·89).
 - **사내 Prompt Security 검사도 같은 게이트 지점에 있다.** 사용자 입력을 저장하는 새 채팅 경로는 `checkInput` 바로 뒤에서 `PromptSecurityService.screenChatInput` 을 부르고 가린 문구를 저장한다 (함정 125). 새 결과 저장 API 는 `screenResponse`/`screenResponseJson` 을 거친다. APP-ID·검사 본문은 로그·문서에 남기지 않는다.

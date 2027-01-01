@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -302,7 +303,7 @@ public class RagService {
             } catch (Exception qbe) {
                 logger.warn("[RAG] 쿼리 본문 생성 실패 — mode={}: {}", mode, qbe.getMessage());
                 result.put("success", false);
-                result.put("error", "쿼리 생성 실패: " + qbe.getMessage());
+                result.put("error", PublicErrors.forViewer(logger, "쿼리 생성 실패", qbe));
                 return result;
             }
 
@@ -355,7 +356,7 @@ public class RagService {
         } catch (Exception e) {
             logger.error("[RAG] 검색 예외 — {}: {}", e.getClass().getSimpleName(), e.getMessage());
             result.put("success", false);
-            result.put("error", "[" + e.getClass().getSimpleName() + "] " + e.getMessage());
+            result.put("error", PublicErrors.forViewer(logger, "Elasticsearch 연결 실패", e));
             return result;
         }
     }
@@ -430,7 +431,7 @@ public class RagService {
         } catch (Exception e) {
             logger.error("[RAG] 연결 테스트 예외 — {}: {}", e.getClass().getSimpleName(), e.getMessage());
             result.put("success", false);
-            result.put("error", "[" + e.getClass().getSimpleName() + "] " + e.getMessage());
+            result.put("error", PublicErrors.forViewer(logger, "Elasticsearch 연결 실패", e));
             return result;
         }
     }

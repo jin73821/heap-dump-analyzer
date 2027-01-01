@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.ThreadDumpResult;
 import com.heapdump.analyzer.model.entity.AnalysisHistoryEntity;
@@ -137,7 +138,7 @@ public class HeapThreadService {
             return new ExportSource(safe, base, x.dumpText(), x.threads().size(), e.getServerName());
         } catch (IOException ex) {
             logger.error("[HeapThreads] action=export-source result=FAIL file={} code=IO_ERROR — {}", safe, ex.getMessage(), ex);
-            throw new ThreadDumpException("IO_ERROR", "힙 덤프 산출물을 읽지 못했습니다 (" + ex.getMessage() + ")");
+            throw new ThreadDumpException("IO_ERROR", PublicErrors.text(logger, "힙 덤프 산출물을 읽지 못했습니다", ex));
         }
     }
 
@@ -163,7 +164,7 @@ public class HeapThreadService {
             m.put("derived", true);
             return m;
         } catch (IOException e) {
-            throw new ThreadDumpException("IO_ERROR", "변환한 스레드 정보를 읽지 못했습니다 (" + e.getMessage() + ")");
+            throw new ThreadDumpException("IO_ERROR", PublicErrors.text(logger, "변환한 스레드 정보를 읽지 못했습니다", e));
         }
     }
 
@@ -182,7 +183,7 @@ public class HeapThreadService {
             m.put("eof", r.eof());
             return m;
         } catch (IOException e) {
-            throw new ThreadDumpException("IO_ERROR", "변환한 스레드 정보를 읽지 못했습니다 (" + e.getMessage() + ")");
+            throw new ThreadDumpException("IO_ERROR", PublicErrors.text(logger, "변환한 스레드 정보를 읽지 못했습니다", e));
         }
     }
 
@@ -219,10 +220,10 @@ public class HeapThreadService {
             throw ex;
         } catch (IOException ex) {
             logger.error("[HeapThreads] action=extract result=FAIL file={} code=IO_ERROR — {}", safe, ex.getMessage(), ex);
-            throw new ThreadDumpException("IO_ERROR", "힙 덤프 산출물을 읽지 못했습니다 (" + ex.getMessage() + ")");
+            throw new ThreadDumpException("IO_ERROR", PublicErrors.text(logger, "힙 덤프 산출물을 읽지 못했습니다", ex));
         } catch (RuntimeException ex) {
             logger.error("[HeapThreads] action=extract result=FAIL file={} code=INTERNAL — {}", safe, ex.toString(), ex);
-            throw new ThreadDumpException("INTERNAL", "스레드 정보를 만들지 못했습니다 (" + ex.getClass().getSimpleName() + ": " + ex.getMessage() + ")");
+            throw new ThreadDumpException("INTERNAL", PublicErrors.text(logger, "스레드 정보를 만들지 못했습니다", ex));
         }
     }
 

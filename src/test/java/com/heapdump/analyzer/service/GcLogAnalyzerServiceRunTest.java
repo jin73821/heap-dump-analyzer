@@ -190,13 +190,14 @@ class GcLogAnalyzerServiceRunTest {
         assertTrue(done.getErrorMessage().startsWith("NOT_GC_LOG:"), done.getErrorMessage());
 
         write("boom.log", unified(true));
-        Mockito.when(detailRepo.save(Mockito.any(GcLogResultDetailEntity.class))).thenThrow(new IllegalStateException("db down"));
+        Mockito.when(detailRepo.save(Mockito.any(GcLogResultDetailEntity.class))).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("insert into gc_log_result_detail"));
         stored.set(null);
         storedDetail.set(null);
         GcLogAnalysisEntity b = new GcLogAnalysisEntity();
         b.setFilename("boom.log");
         GcLogAnalysisEntity failed = runToEnd(b);
         assertEquals(GcLogAnalysisEntity.STATUS_ERROR, failed.getStatus());
-        assertTrue(failed.getErrorMessage().startsWith("내부 오류로 분석하지 못했습니다 (IllegalStateException: db down)"), failed.getErrorMessage());
+        assertTrue(failed.getErrorMessage().startsWith("내부 오류로 분석하지 못했습니다 (오류 번호 "), failed.getErrorMessage());
+        org.junit.jupiter.api.Assertions.assertFalse(failed.getErrorMessage().contains("insert into"), "DB 오류 원문은 로그에만(S6-006)");
     }
 }

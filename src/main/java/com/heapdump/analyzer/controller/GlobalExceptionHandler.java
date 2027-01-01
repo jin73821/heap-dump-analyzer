@@ -1,5 +1,7 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
+import com.heapdump.analyzer.util.UserFacingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -38,8 +40,22 @@ public class GlobalExceptionHandler {
         }
 
         Map<String, String> body = new LinkedHashMap<>();
-        body.put("error", e.getMessage());
+        body.put("error", PublicErrors.only(logger, "요청이 올바르지 않습니다", e));
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body);
+    }
+
+    /** 사용자에게 보여 줄 문구를 담은 실패(삭제 실패 등, S6-005) — 500. 화면마다 {@code error}·{@code message} 를 달리 읽어 둘 다 싣는다. */
+    @ExceptionHandler(UserFacingException.class)
+    public ResponseEntity<Map<String, Object>> handleUserFacing(UserFacingException e, HttpServletRequest request) {
+        logger.warn("[Error] {} {} — {}", request.getMethod(), request.getRequestURI(), e.getMessage());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", false);
+        body.put("status", "error");
+        body.put("error", e.getMessage());
+        body.put("message", e.getMessage());
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body);
     }

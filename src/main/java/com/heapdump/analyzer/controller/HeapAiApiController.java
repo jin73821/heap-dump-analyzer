@@ -1,5 +1,8 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.ChatMessages;
+import com.heapdump.analyzer.util.StreamCancelledException;
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.service.AiInsightManager;
 import com.heapdump.analyzer.service.ChromaSearchService;
@@ -40,6 +43,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -324,7 +328,7 @@ public class HeapAiApiController {
                 logger.error("[AI-Insight][SAVE] 저장 실패 — file='{}', type={}, msg={}",
                     filename, saveEx.getClass().getSimpleName(), saveEx.getMessage());
                 result.put("saved", false);
-                result.put("saveError", saveEx.getMessage());
+                result.put("saveError", PublicErrors.only(logger, "저장하지 못했습니다", saveEx));
                 result.put("saveErrorCode", "SAVE_FAILED");
                 result.put("retryPayload", toStore);
             }
@@ -404,7 +408,7 @@ public class HeapAiApiController {
                 filename, e.getClass().getSimpleName(), e.getMessage());
             resp.put("success", false);
             resp.put("errorCode", "SAVE_FAILED");
-            resp.put("error", e.getMessage());
+            resp.put("error", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
             return ResponseEntity.status(500).body(resp);
         }
     }
@@ -531,7 +535,7 @@ public class HeapAiApiController {
             } catch (Exception saveEx) {
                 logger.error("[AI-Compare][SAVE] 저장 실패 — key='{}', msg={}", key, saveEx.getMessage());
                 result.put("saved", false);
-                result.put("saveError", saveEx.getMessage());
+                result.put("saveError", PublicErrors.only(logger, "저장하지 못했습니다", saveEx));
                 result.put("saveErrorCode", "SAVE_FAILED");
                 result.put("retryPayload", toStore);
             }
@@ -643,27 +647,66 @@ public class HeapAiApiController {
 
     // ── AI Chat ───────────────────────────────────────────────────
 
+    private static Map<String, Object> chatError(String code, String error) {
+        Map<String, Object> err = new LinkedHashMap<>();
+        err.put("success", false);
+        err.put("errorCode", code);
+        err.put("error", error);
+        return err;
+    }
+
+    /** {@code code} 가 null 이면 통과. */
+    private record HistoryCheck(List<Map<String, String>> messages, String code, String error) {}
+
+    /**
+     * 세션 없는 채팅의 앞선 이력 점검 (S8-006). 세션 채팅과 달리 대조할 DB 이력이 없어, 클라이언트가 지어낸 이력에
+     * 민감정보를 숨길 수 있다. 매 턴 확인 창을 띄우지 않으려고 거부 대신 <b>가려서</b> 보낸다. Prompt Security 가 켜져 있으면
+     * 이력을 한 번에 검사해 차단이면 거부하고, 가림이면 어느 메시지인지 알 수 없으므로 이력을 버린다.
+     * 화면은 늘 세션을 만들어 쓰므로 이 경로로 이력이 오는 것은 API 를 직접 부르는 경우다.
+     */
+    private HistoryCheck checkClientHistory(List<Map<String, String>> messages, String who) {
+        int last = messages.size() - 1;
+        if (last == 0) return new HistoryCheck(messages, null, null);
+        List<String> texts = new ArrayList<>();
+        for (Map<String, String> m : messages.subList(0, last)) texts.add(m.get("content"));
+        if (com.heapdump.analyzer.service.llmguard.LlmGuardService.exceedsInputLimit(texts)) {
+            return new HistoryCheck(null, InputVerdict.CODE_TOO_LONG, llmConfig.inputTooLongMessage());
+        }
+        PromptSecurityService.Decision d = promptSecurity.screenPrompt(who, String.join("\n\n", texts));
+        if (d.denied()) return new HistoryCheck(null, d.code, d.message);
+        List<Map<String, String>> out = new ArrayList<>();
+        if (!d.modified()) {
+            for (int i = 0; i < last; i++) {
+                Map<String, String> m = new LinkedHashMap<>(messages.get(i));
+                m.put("content", guard.maskInputText(texts.get(i)));
+                out.add(m);
+            }
+        } else {
+            logger.info("[AI-Chat] action=drop-history reason=PROMPT_SECURITY_MODIFIED count={} by={}", last, who);
+        }
+        out.add(messages.get(last));
+        return new HistoryCheck(out, null, null);
+    }
+
     @SuppressWarnings("unchecked")
     @PostMapping("/api/llm/chat")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> aiChat(@RequestBody Map<String, Object> body,
                                                       Authentication authentication) {
-        List<Map<String, String>> messages = (List<Map<String, String>>) body.get("messages");
         String context = body.get("context") != null ? String.valueOf(body.get("context")) : "";
         String filename = body.get("filename") != null ? String.valueOf(body.get("filename")) : "";
 
-        if (messages == null || messages.isEmpty()) {
-            Map<String, Object> err = new LinkedHashMap<>();
-            err.put("success", false);
-            err.put("errorCode", "EMPTY_MESSAGES");
-            err.put("error", "메시지가 비어있습니다.");
-            return ResponseEntity.badRequest().body(err);
-        }
+        ChatMessages.Parsed parsed = ChatMessages.parse(body.get("messages"));
+        if (!parsed.ok()) return ResponseEntity.badRequest().body(chatError(parsed.code(), parsed.error()));
+        List<Map<String, String>> messages = parsed.messages();
 
         // 민감정보 입력 점검 — RAG·호출량 게이트보다 앞. 비-레이트리밋 코드는 200 유지 규약.
         String sensitiveAck = body.get("sensitiveAck") instanceof String ? (String) body.get("sensitiveAck") : null;
         InputVerdict verdict = guard.checkInput(AuthUtil.who(authentication), messages, null, sensitiveAck);
         if (!verdict.passes()) return ResponseEntity.ok(verdict.toJsonError());
+        HistoryCheck hist = checkClientHistory(messages, AuthUtil.who(authentication));
+        if (hist.code() != null) return ResponseEntity.ok(chatError(hist.code(), hist.error()));
+        messages = hist.messages();
 
         // 사내 Prompt Security — RAG·게이트보다 앞. 거부도 비-레이트리밋 코드라 200.
         PromptSecurityService.ChatScreen psScreen =
@@ -686,12 +729,15 @@ public class HeapAiApiController {
                 + "이 데이터를 참고하여 질문에 답하세요:\n\n" + context;
         }
         Map<String, String> lastMsg = messages.get(messages.size() - 1);
+        if (llmConfig.exceedsInputBudget(systemPrompt, lastMsg.get("content"), null)) {
+            return ResponseEntity.ok(chatError(InputVerdict.CODE_TOO_LONG, llmConfig.inputTooLongMessage()));
+        }
         if (lastMsg != null && "user".equals(lastMsg.get("role"))) {
             String ragContext = ragService.fetchContextForLlm(lastMsg.get("content"));
-            if (!ragContext.isEmpty()) systemPrompt += ragContext;
+            if (!ragContext.isEmpty() && !llmConfig.exceedsInputBudget(systemPrompt + ragContext, lastMsg.get("content"), null)) systemPrompt += ragContext;
         }
         String oomChatSection = analyzerService.buildOomPromptSection(filename);
-        if (!oomChatSection.isEmpty()) {
+        if (!oomChatSection.isEmpty() && !llmConfig.exceedsInputBudget(systemPrompt + "\n\n" + oomChatSection, lastMsg.get("content"), null)) {
             systemPrompt += "\n\n" + oomChatSection;
             logger.info("[AI-Chat] OOM context injected: {} char(s)", oomChatSection.length());
         }
@@ -717,16 +763,17 @@ public class HeapAiApiController {
     @PostMapping(value = "/api/llm/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @ResponseBody
     public SseEmitter aiChatStream(@RequestBody Map<String, Object> body, Authentication authentication) {
-        List<Map<String, String>> messages = (List<Map<String, String>>) body.get("messages");
         String context = body.get("context") != null ? String.valueOf(body.get("context")) : "";
         String filename = body.get("filename") != null ? String.valueOf(body.get("filename")) : "";
 
         SseEmitter emitter = new SseEmitter(config.getSseEmitterTimeoutMinutes() * 60L * 1000);
 
-        if (messages == null || messages.isEmpty()) {
-            SseJson.sendError(emitter, "EMPTY_MESSAGES", "메시지가 비어있습니다.");
+        ChatMessages.Parsed parsed = ChatMessages.parse(body.get("messages"));
+        if (!parsed.ok()) {
+            SseJson.sendError(emitter, parsed.code(), parsed.error());
             return emitter;
         }
+        List<Map<String, String>> messages = parsed.messages();
 
         // 민감정보 입력 점검 — RAG·호출량 게이트보다 앞
         String sensitiveAck = body.get("sensitiveAck") instanceof String ? (String) body.get("sensitiveAck") : null;
@@ -735,6 +782,12 @@ public class HeapAiApiController {
             SseJson.sendGuard(emitter, verdict);
             return emitter;
         }
+        HistoryCheck hist = checkClientHistory(messages, AuthUtil.who(authentication));
+        if (hist.code() != null) {
+            SseJson.sendError(emitter, hist.code(), hist.error());
+            return emitter;
+        }
+        messages = hist.messages();
 
         // 사내 Prompt Security — RAG·게이트보다 앞. 통과하면 같은 요청의 게이트가 다시 보지 않도록 표지가 남는다.
         PromptSecurityService.ChatScreen psScreen =
@@ -755,12 +808,16 @@ public class HeapAiApiController {
                 + "이 데이터를 참고하여 질문에 답하세요:\n\n" + context;
         }
         Map<String, String> lastStreamMsg = messages.get(messages.size() - 1);
+        if (llmConfig.exceedsInputBudget(systemPrompt, lastStreamMsg.get("content"), null)) {
+            SseJson.sendError(emitter, InputVerdict.CODE_TOO_LONG, llmConfig.inputTooLongMessage());
+            return emitter;
+        }
         if (lastStreamMsg != null && "user".equals(lastStreamMsg.get("role"))) {
             String ragContext = ragService.fetchContextForLlm(lastStreamMsg.get("content"));
-            if (!ragContext.isEmpty()) systemPrompt += ragContext;
+            if (!ragContext.isEmpty() && !llmConfig.exceedsInputBudget(systemPrompt + ragContext, lastStreamMsg.get("content"), null)) systemPrompt += ragContext;
         }
         String oomStreamSection = analyzerService.buildOomPromptSection(filename);
-        if (!oomStreamSection.isEmpty()) {
+        if (!oomStreamSection.isEmpty() && !llmConfig.exceedsInputBudget(systemPrompt + "\n\n" + oomStreamSection, lastStreamMsg.get("content"), null)) {
             systemPrompt += "\n\n" + oomStreamSection;
             logger.info("[AI-Chat-Stream] OOM context injected: {} char(s)", oomStreamSection.length());
         }
@@ -784,7 +841,7 @@ public class HeapAiApiController {
                         try {
                             emitter.send(SseEmitter.event().name("chunk").data(SseJson.chunk(chunk)));
                         } catch (Exception e) {
-                            logger.debug("[AI-Chat SSE] chunk 전송 실패(클라이언트 disconnect 추정): {}", e.toString());
+                            throw new StreamCancelledException(e);   // 받을 사람이 없다 — LLM 연결까지 끊는다(S8-005)
                         }
                     },
                     (fullText, latencyMs) -> {
@@ -799,8 +856,10 @@ public class HeapAiApiController {
                     },
                     (errorCode, errorMsg) -> SseJson.sendError(emitter, errorCode, errorMsg)
                 );
+            } catch (StreamCancelledException gone) {
+                logger.info("[AI-Chat-Stream] action=cancelled reason=client-disconnect file='{}'", AuthUtil.logSafe(filename));
             } catch (Exception e) {
-                SseJson.sendError(emitter, "INTERNAL_ERROR", e.getMessage());
+                SseJson.sendError(emitter, "INTERNAL_ERROR", PublicErrors.only(logger, "AI 응답을 처리하지 못했습니다", e));
             } finally {
                 LlmGuardContext.clear();
             }
@@ -1066,7 +1125,7 @@ public class HeapAiApiController {
             logger.error("[RAG] action=toggle failed enabled={}->{} by={}",
                     before, requested, who(authentication), e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(ragError("RAG_TOGGLE_FAILED", "RAG 설정을 변경하지 못했습니다: " + e.getMessage()));
+                    .body(ragError("RAG_TOGGLE_FAILED", PublicErrors.text(logger, "RAG 설정을 변경하지 못했습니다", e)));
         }
 
         boolean after = ragConfig.isRagEnabled();

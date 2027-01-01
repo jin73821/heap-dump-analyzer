@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.util.StoreFiles;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.SosReportResult;
@@ -110,7 +111,7 @@ public class SosReportAnalyzerService {
     }
 
     /** 업로드 거부 — 컨트롤러가 {@code {success:false, code, error}} 와 HTTP 상태로 바꾼다. */
-    public static class UploadRejectedException extends RuntimeException {
+    public static class UploadRejectedException extends RuntimeException implements com.heapdump.analyzer.util.UserFacing {
         private final String code;
         private final int httpStatus;
         public UploadRejectedException(String code, int httpStatus, String message) {
@@ -123,7 +124,7 @@ public class SosReportAnalyzerService {
     }
 
     /** 지금은 처리할 수 없는 요청(찾기가 이미 돌고 있음 등) — API 는 409/429 로 답한다. */
-    public static class BusyException extends RuntimeException {
+    public static class BusyException extends RuntimeException implements com.heapdump.analyzer.util.UserFacing {
         public BusyException(String message) { super(message); }
     }
 
@@ -477,7 +478,7 @@ public class SosReportAnalyzerService {
         } catch (IOException ex) {
             boolean cancelled = Thread.interrupted();
             if (cancelled) fail(filename, "CANCELLED", "분석이 취소되었습니다.", p, t0, who, null);
-            else fail(filename, "IO_ERROR", "아카이브를 읽지 못했습니다 (" + ex.getMessage() + ")", p, t0, who, ex);
+            else fail(filename, "IO_ERROR", PublicErrors.text(logger, "아카이브를 읽지 못했습니다", ex), p, t0, who, ex);
         } catch (OutOfMemoryError ex) {
             resultCache.clear();
             indexCache.clear();
@@ -486,7 +487,7 @@ public class SosReportAnalyzerService {
         } catch (Throwable ex) {
             boolean cancelled = Thread.interrupted();
             if (cancelled) fail(filename, "CANCELLED", "분석이 취소되었습니다.", p, t0, who, null);
-            else fail(filename, "INTERNAL", "내부 오류로 분석하지 못했습니다 (" + ex.getClass().getSimpleName() + ": " + ex.getMessage() + ")", p, t0, who, ex);
+            else fail(filename, "INTERNAL", PublicErrors.text(logger, "내부 오류로 분석하지 못했습니다", ex), p, t0, who, ex);
         } finally {
             // 푼 트리는 어떤 경우에도 남기지 않는다
             boolean wasInterrupted = Thread.interrupted();
@@ -668,14 +669,19 @@ public class SosReportAnalyzerService {
     public void delete(String safeFilename, boolean deleteFile, String who) {
         JobProgress p = jobs.remove(safeFilename);
         if (p != null && p.future != null) p.future.cancel(true);
+        // 원본부터 지운다 — 못 지우면 기록·결과를 그대로 두고 던진다(보안 조치 S6-005, 함정 151)
+        if (deleteFile) {
+            com.heapdump.analyzer.util.FileDeletes del = new com.heapdump.analyzer.util.FileDeletes(logger, "SosReport");
+            File f = fileOf(safeFilename);
+            if (f.isFile()) del.file(f);
+            del.requireAllDeleted("분석 결과와 기록은 그대로 두었습니다.");
+        }
         resultCache.remove(safeFilename);
         indexCache.remove(safeFilename);
         detailRepository.deleteByFilename(safeFilename);
         aiInsight.deleteAiInsight(insightKey(safeFilename));
         Optional<SosReportAnalysisEntity> e = repository.findByFilename(safeFilename);
         if (deleteFile) {
-            File f = fileOf(safeFilename);
-            if (f.isFile() && !f.delete()) logger.warn("[SosReport] 파일 삭제 실패: {}", f);
             e.ifPresent(repository::delete);
         } else {
             e.ifPresent(x -> {

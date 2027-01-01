@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.util.StoreFiles;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.ThreadDumpResult;
@@ -82,11 +83,11 @@ public class ThreadDumpAnalyzerService {
     static final int COMBINE_MAX = 20;
 
     /** 지금 상태로는 할 수 없는 요청(분석 중인 파일을 묶거나 푸는 것) — API 는 409 로 답한다. 예상 못 한 IllegalStateException(500)과 구분한다. */
-    public static class BusyException extends RuntimeException {
+    public static class BusyException extends RuntimeException implements com.heapdump.analyzer.util.UserFacing {
         public BusyException(String message) { super(message); }
     }
     /** 힙 덤프에서 내보낼 이름의 파일이 이미 있다 — 화면이 "목록에서 보기 / 새 이름으로" 를 고르게 이름을 싣는다(409). */
-    public static class ExportExistsException extends RuntimeException {
+    public static class ExportExistsException extends RuntimeException implements com.heapdump.analyzer.util.UserFacing {
         private final String filename;
         public ExportExistsException(String filename) {
             super("이미 내보낸 스레드 덤프 파일이 있습니다: " + filename);
@@ -122,7 +123,7 @@ public class ThreadDumpAnalyzerService {
     }
 
     /** 업로드 거부 — 컨트롤러가 {@code {success:false, code, error}} 와 HTTP 상태로 바꾼다. */
-    public static class UploadRejectedException extends RuntimeException {
+    public static class UploadRejectedException extends RuntimeException implements com.heapdump.analyzer.util.UserFacing {
         private final String code;
         private final int httpStatus;
         public UploadRejectedException(String code, int httpStatus, String message) {
@@ -604,7 +605,7 @@ public class ThreadDumpAnalyzerService {
         } catch (IOException ex) {
             boolean cancelled = Thread.interrupted();
             if (cancelled) fail(filename, "CANCELLED", "분석이 취소되었습니다.", p, t0, who, null);
-            else fail(filename, "IO_ERROR", "파일을 읽지 못했습니다 (" + ex.getMessage() + ")", p, t0, who, ex);
+            else fail(filename, "IO_ERROR", PublicErrors.text(logger, "파일을 읽지 못했습니다", ex), p, t0, who, ex);
         } catch (OutOfMemoryError ex) {
             resultCache.clear();     // 가장 큰 덩어리부터 놓는다
             Thread.interrupted();
@@ -613,7 +614,7 @@ public class ThreadDumpAnalyzerService {
         } catch (Throwable ex) {
             boolean cancelled = Thread.interrupted();
             if (cancelled) fail(filename, "CANCELLED", "분석이 취소되었습니다.", p, t0, who, null);
-            else fail(filename, "INTERNAL", "내부 오류로 분석하지 못했습니다 (" + ex.getClass().getSimpleName() + ": " + ex.getMessage() + ")", p, t0, who, ex);
+            else fail(filename, "INTERNAL", PublicErrors.text(logger, "내부 오류로 분석하지 못했습니다", ex), p, t0, who, ex);
         } finally {
             jobs.remove(filename, p);
         }
@@ -758,16 +759,21 @@ public class ThreadDumpAnalyzerService {
     // ── 삭제·수정 ───────────────────────────────────────────────
 
     public void delete(String safeFilename, boolean deleteFile, String who) {
-        if (deleteFile) detachFromGroup(safeFilename, "delete");
         JobProgress p = jobs.remove(safeFilename);
         if (p != null && p.future != null) p.future.cancel(true);
+        // 원본부터 지운다 — 못 지우면 기록·결과를 그대로 두고 던진다(보안 조치 S6-005, 함정 151)
+        if (deleteFile) {
+            com.heapdump.analyzer.util.FileDeletes del = new com.heapdump.analyzer.util.FileDeletes(logger, "ThreadDump");
+            File f = fileOf(safeFilename);
+            if (f.isFile()) del.file(f);
+            del.requireAllDeleted("분석 결과와 기록은 그대로 두었습니다.");
+        }
+        if (deleteFile) detachFromGroup(safeFilename, "delete");
         resultCache.remove(safeFilename);
         detailRepository.deleteByFilename(safeFilename);
         aiInsight.deleteAiInsight(insightKey(safeFilename));
         Optional<ThreadDumpAnalysisEntity> e = repository.findByFilename(safeFilename);
         if (deleteFile) {
-            File f = fileOf(safeFilename);
-            if (f.isFile() && !f.delete()) logger.warn("[ThreadDump] 파일 삭제 실패: {}", f);
             e.ifPresent(repository::delete);
         } else {
             e.ifPresent(x -> {
@@ -824,7 +830,7 @@ public class ThreadDumpAnalyzerService {
             m.put("limitHit", p.limitHit());
             return m;
         } catch (IOException e) {
-            throw new ThreadDumpException("IO_ERROR", "원본 파일을 읽지 못했습니다 (" + e.getMessage() + ")");
+            throw new ThreadDumpException("IO_ERROR", PublicErrors.text(logger, "원본 파일을 읽지 못했습니다", e));
         }
     }
 
@@ -844,7 +850,7 @@ public class ThreadDumpAnalyzerService {
             m.put("eof", r.eof());
             return m;
         } catch (IOException e) {
-            throw new ThreadDumpException("IO_ERROR", "원본 파일을 읽지 못했습니다 (" + e.getMessage() + ")");
+            throw new ThreadDumpException("IO_ERROR", PublicErrors.text(logger, "원본 파일을 읽지 못했습니다", e));
         }
     }
 

@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.model.HeapAnalysisResult;
 import com.heapdump.analyzer.model.HeapDumpFile;
 import com.heapdump.analyzer.model.LeakSuspect;
@@ -167,7 +168,7 @@ public class HeapHistoryApiController {
                 success++;
             } catch (Exception e) {
                 failed++;
-                errors.add(raw + ": " + e.getMessage());
+                errors.add(raw + ": " + PublicErrors.only(logger, "삭제하지 못했습니다", e));
                 logger.warn("[BulkDeleteHistory] action=delete FAILED file='{}' by={} — {}", raw, by, e.getMessage());
             }
         }
@@ -467,15 +468,17 @@ public class HeapHistoryApiController {
     @ResponseBody
     public ResponseEntity<Map<String, Object>> clearAllResults(Authentication auth) {
         Set<String> keys = new HashSet<>(analyzerService.getCacheKeys());
-        int cleared = 0;
+        int cleared = 0, failed = 0;
         for (String key : keys) {
-            analyzerService.clearCache(key);
-            cleared++;
+            if (analyzerService.clearCache(key)) cleared++;
+            else failed++;
         }
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("cleared", cleared);
-        resp.put("message", "Cleared results for " + cleared + " files");
-        logger.info("[ClearResults] action=clear-all-results cleared={} files by={}", cleared, who(auth));
+        resp.put("failed", failed);
+        resp.put("message", "Cleared results for " + cleared + " files"
+                + (failed > 0 ? " — " + failed + "건은 결과 파일을 모두 지우지 못했습니다. 관리자 로그를 확인하세요." : ""));
+        logger.info("[ClearResults] action=clear-all-results cleared={} failed={} by={}", cleared, failed, who(auth));
         return ResponseEntity.ok(resp);
     }
 
@@ -539,7 +542,7 @@ public class HeapHistoryApiController {
         } catch (Exception ex) {
             logger.error("[CompareData] 비교 데이터 구성 실패 base={} target={}: {}", base, target, ex.getMessage(), ex);
             resp.put("success", false);
-            resp.put("error", "비교 데이터 구성 중 오류가 발생했습니다: " + ex.getMessage());
+            resp.put("error", PublicErrors.text(logger, "비교 데이터 구성 중 오류가 발생했습니다", ex));
             return ResponseEntity.status(500).body(resp);
         }
         return ResponseEntity.ok(resp);

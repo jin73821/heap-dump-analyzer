@@ -924,8 +924,8 @@ function loadAllData(showToast) {
         _xmxBytes = d.mat.heapBytes || -1;
 
         // Storage
-        document.getElementById('sDumpDir').textContent = d.heapDumpDirectory;
-        document.getElementById('sDumpDir').title = d.heapDumpDirectory;
+        document.getElementById('sDumpDir').textContent = d.heapDumpDirectory || '-';
+        document.getElementById('sDumpDir').title = d.heapDumpDirectory || '';
         document.getElementById('sCachedResults').textContent = d.cachedResults;
         if (d.files) {
             document.getElementById('sTotalFiles').textContent = d.files.totalFiles;

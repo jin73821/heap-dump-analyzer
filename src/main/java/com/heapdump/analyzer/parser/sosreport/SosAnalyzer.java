@@ -93,7 +93,7 @@ public final class SosAnalyzer {
         } catch (SosException e) {
             throw e;
         } catch (RuntimeException | StackOverflowError e) {
-            r.getDiagnostics().getRuleFailures().add(name + ": " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            r.getDiagnostics().getRuleFailures().add(name + ": " + e.getClass().getSimpleName());
             logger.warn("[SosReport] action=rule-failed rule={} — {}", name, e.toString(), e);
         }
     }

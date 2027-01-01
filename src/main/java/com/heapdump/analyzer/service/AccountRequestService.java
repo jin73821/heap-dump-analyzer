@@ -41,7 +41,7 @@ public class AccountRequestService {
     public static final int MAX_REASON = 500;
 
     /** 대기 신청이 상한에 닿아 받지 않음 — 컨트롤러가 429 로 바꾼다. 사용자명과 무관한 응답이라 계정 존재를 드러내지 않는다. */
-    public static class PendingLimitException extends RuntimeException {
+    public static class PendingLimitException extends RuntimeException implements com.heapdump.analyzer.util.UserFacing {
         public PendingLimitException() { super("pending-limit"); }
     }
 

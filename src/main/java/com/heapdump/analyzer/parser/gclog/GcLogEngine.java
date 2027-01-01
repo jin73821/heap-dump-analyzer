@@ -37,7 +37,7 @@ public final class GcLogEngine {
     }
 
     /** 형식 판별 불가·상한 초과 등 분석 자체의 실패. 메시지는 사용자에게 그대로 보여도 되는 한국어. */
-    public static final class GcLogException extends RuntimeException {
+    public static final class GcLogException extends RuntimeException implements com.heapdump.analyzer.util.UserFacing {
         private final String code;
         public GcLogException(String code, String message) { super(message); this.code = code; }
         public String code() { return code; }

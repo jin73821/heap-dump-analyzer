@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.model.entity.AnalysisHistoryEntity;
 import com.heapdump.analyzer.model.entity.DumpTransferLog;
 import com.heapdump.analyzer.model.entity.TargetServer;
@@ -426,7 +427,7 @@ public class ServerController {
                 logger.warn("[Transfer] action=transfer FAILED server='{}' remotePath={} by={} — {}", server.getName(), remotePath, by, e.getMessage());
                 Map<String, Object> err = new LinkedHashMap<>();
                 err.put("success", false);
-                err.put("message", e.getMessage() != null ? e.getMessage() : "전송 오류");
+                err.put("message", PublicErrors.only(logger, "전송 오류", e));
                 try {
                     emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter
                             .event().name("done").data(err));
@@ -745,7 +746,7 @@ public class ServerController {
     private static ResponseEntity<Map<String, Object>> fail(Exception e) {
         Map<String, Object> result = new HashMap<>();
         result.put("success", false);
-        result.put("message", e.getMessage());
+        result.put("message", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
         return ResponseEntity.badRequest().body(result);
     }
 
@@ -879,18 +880,17 @@ public class ServerController {
                     logger.debug("[LocalPubkey] 퍼블릭키 조회 성공 (user='{}', file='{}')", localUser, f.getAbsolutePath());
                     result.put("found", true);
                     result.put("pubkey", pubkey);
-                    result.put("keyFile", f.getAbsolutePath());
+                    result.put("keyFile", "~/.ssh/" + keyFile);   // 서버 절대경로는 싣지 않는다(S6-006)
                     return ResponseEntity.ok(result);
                 }
             }
             logger.warn("[LocalPubkey] 퍼블릭키 파일 없음 (user='{}', sshDir='{}/.ssh/')", localUser, homeDir);
             result.put("found", false);
-            result.put("message", homeDir + "/.ssh/ 에서 퍼블릭키 파일을 찾을 수 없습니다.");
+            result.put("message", "~/.ssh/ 에서 퍼블릭키 파일을 찾을 수 없습니다.");
         } catch (Exception e) {
-            String errMsg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            logger.warn("[LocalPubkey] 퍼블릭키 조회 중 예외 발생 (user='{}'): {}", localUser, errMsg, e);
+            logger.warn("[LocalPubkey] 퍼블릭키 조회 중 예외 발생 (user='{}')", localUser);
             result.put("found", false);
-            result.put("message", "퍼블릭키 조회 실패: " + errMsg);
+            result.put("message", PublicErrors.text(logger, "퍼블릭키 조회 실패", e));
         }
         return ResponseEntity.ok(result);
     }

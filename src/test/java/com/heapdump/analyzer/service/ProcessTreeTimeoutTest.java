@@ -150,7 +150,7 @@ class ProcessTreeTimeoutTest {
             String script = "sleep 177 & echo $! > '" + pidFile + "'; wait; :";
             RuntimeException e = assertThrows(RuntimeException.class,
                     () -> svc.executeCommand(new String[]{"bash", "-c", script}, 1));
-            assertTrue(e.getMessage().contains("timed out"), e.getMessage());
+            assertTrue(e.getMessage().contains("초 안에 끝나지 않았습니다"), e.getMessage());
             long pid = Long.parseLong(Files.readString(pidFile).trim());
             Optional<ProcessHandle> h = ProcessHandle.of(pid);
             h.ifPresent(spawned::add);

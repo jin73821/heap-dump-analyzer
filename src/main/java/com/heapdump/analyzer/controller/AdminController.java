@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.model.entity.LoginHistory;
 import com.heapdump.analyzer.model.entity.User;
 import com.heapdump.analyzer.repository.LoginHistoryRepository;
@@ -238,7 +239,7 @@ public class AdminController {
             logger.warn("[User] action=create FAILED target={} by={} — {}",
                     com.heapdump.analyzer.util.AuthUtil.logSafe(body.get("username")), who(auth), failReason(e));
             result.put("success", false);
-            result.put("message", e.getMessage());
+            result.put("message", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
             return ResponseEntity.badRequest().body(result);
         }
     }
@@ -282,7 +283,7 @@ public class AdminController {
         } catch (Exception e) {
             logger.warn("[User] action=update FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
-            result.put("message", e.getMessage());
+            result.put("message", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
             return ResponseEntity.badRequest().body(result);
         }
     }
@@ -307,7 +308,7 @@ public class AdminController {
         } catch (Exception e) {
             logger.warn("[User] action=password-set FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
-            result.put("message", e.getMessage());
+            result.put("message", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
             return ResponseEntity.badRequest().body(result);
         }
     }
@@ -333,7 +334,7 @@ public class AdminController {
         } catch (Exception e) {
             logger.warn("[User] action=password-reset-required FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
-            result.put("message", e.getMessage());
+            result.put("message", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
             return ResponseEntity.badRequest().body(result);
         }
     }
@@ -353,7 +354,7 @@ public class AdminController {
         } catch (Exception e) {
             logger.warn("[User] action=unlock FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
-            result.put("message", e.getMessage());
+            result.put("message", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
             return ResponseEntity.badRequest().body(result);
         }
     }
@@ -375,7 +376,7 @@ public class AdminController {
         } catch (Exception e) {
             logger.warn("[User] action=otp-reset FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
-            result.put("message", e.getMessage());
+            result.put("message", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
             return ResponseEntity.badRequest().body(result);
         }
     }
@@ -398,7 +399,7 @@ public class AdminController {
         } catch (Exception e) {
             logger.warn("[User] action=delete FAILED id={} by={} — {}", id, who(auth), failReason(e));
             result.put("success", false);
-            result.put("message", e.getMessage());
+            result.put("message", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
             return ResponseEntity.badRequest().body(result);
         }
     }
@@ -544,7 +545,7 @@ public class AdminController {
             logger.warn("[Session] action=terminate FAILED handle={} by={} — {}",
                     com.heapdump.analyzer.util.AuthUtil.logSafe(handle), who(auth), failReason(e));
             result.put("success", false);
-            result.put("message", e.getMessage());
+            result.put("message", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
             return ResponseEntity.badRequest().body(result);
         }
     }

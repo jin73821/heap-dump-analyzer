@@ -1580,7 +1580,11 @@ function submitBulkDelete() {
             var fn = g.name;
             return Common.fetchJSON(g.api + encodeURIComponent(fn) + '?deleteFile=true', { method: 'DELETE' })
                 .then(function() { return { ok: true }; })
-                .catch(function(e) { return { ok: false, error: fn + ': ' + ((e && e.message) || '삭제 실패') }; });
+                .catch(function(e) {
+                    var msg = (e && e.message) || '삭제 실패';
+                    try { var b = JSON.parse(e.body); if (b && b.error) msg = b.error; } catch (x) { Common.logIgnored('[Files] 일괄 삭제 오류 본문 파싱', x); }
+                    return { ok: false, error: fn + ': ' + msg };
+                });
         })).then(function(rs) {
             return { success: rs.filter(function(x) { return x.ok; }).length, failed: rs.filter(function(x) { return !x.ok; }).length,
                      errors: rs.filter(function(x) { return !x.ok; }).map(function(x) { return x.error; }) };

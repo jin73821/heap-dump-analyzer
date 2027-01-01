@@ -1,5 +1,19 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2027-01-01] 보안 조치 — 삭제 실패 표시 · 예외 문구 · 설정 조회 범위 · 채팅 입력 상한과 역할 검사 (S6-005 · S6-006 · S6-009 · S8-005 · S8-006)
+
+**요청:** "S6-005·006·009, S8-005·006 개선 진행하세요."
+
+**버전:** 2.8.2 · **2027-01-01 13:07 운영 반영** · `mvn test` 2076건(새 32건, skip 5) — 반영 전 실행은 실패 0, 2.8.2 소스로 다시 돌린 실행은 **1건 실패**: 가끔 실패하는 `ProcessTreeTimeoutTest.destroyTreeKillsChildren`(12-24·12-29 기록과 같은 시험)이고 단독 2회는 모두 통과
+
+- **삭제 실패(S6-005):** 원본 파일을 지우지 못하면 "삭제 완료" 대신 남은 파일 이름을 알리고 기록을 그대로 둔다. 힙·코어·GC 로그·스레드 덤프·sosreport 와 Files 일괄 삭제에 적용했다. 힙 기록 삭제 중 DB 오류가 나면 파일을 지우지 않는다.
+- **오류 문구(S6-006):** 서버 경로·SQL·내부 주소가 든 예외 문구 대신 고정 문구와 `오류 번호` 를 보인다. 원문은 로그에서 `ref=번호` 로 찾는다. 디스크 부족은 그대로 알린다. LLM·RAG 연결 오류의 원인은 관리자에게만 보인다.
+- **설정 조회(S6-009):** 일반 사용자에게 DB 접속 정보·덤프 디렉터리·MAT 경로·JDK 버전·LLM 주소·2차 인증 설정을 주지 않는다. 설정 화면의 해당 칸은 `-` 로 보인다.
+- **채팅 입력(S8-005):** 질문·첨부·화면의 분석 내용을 합쳐 상한(최대 입력 토큰 × 4자, 현재 32,000자)을 넘으면 보내지 않고 안내한다. 이력은 앞에서부터 줄인다. 첨부는 실제 크기로 검사한다(개당 5MB · 합계 20MB · 10개). 브라우저를 닫으면 LLM 응답 수신을 멈추고 받은 데까지 저장한다 — **종전에는 창을 닫아도 답을 끝까지 받아 저장했다.**
+- **채팅 역할(S8-006):** `user`·`assistant` 만 받고, 세션 채팅의 앞 이력은 서버가 DB 에서 읽는다.
+- **대상 파일:** 신규 `util/{UserFacing,UserFacingException,UserFacingIOException,PublicErrors,FileDeletes,ChatMessages,ChatAttachments,StreamCancelledException}` · 컨트롤러 15종 · `LlmConfigService` · `LlmGuardService` · 힙·코어·GC·스레드·sosreport·원격·RAG 서비스 · `settings.html` · `files.html` · `gc-log-index.js` · 테스트 신규 5종·수정 10종 · 가이드·보안 문서
+- **확인:** 단위 테스트와 가짜 LLM 서버로 확인했다. 운영 화면·실제 LLM 호출로는 확인하지 않았다.
+
 ## [2026-12-29] Prompt Security 동작 모드(Detect · Protect)를 application.properties 전용으로 변경
 
 **요청:** "Detect, Protect 모드는 properties 파일을 통해서 설정하도록 하세요. 웹페이지에서는 현재 모드가 무엇인지만 표시하세요."

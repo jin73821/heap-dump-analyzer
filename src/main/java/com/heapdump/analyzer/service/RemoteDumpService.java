@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.util.UniqueNames;
 import com.heapdump.analyzer.util.StoreFiles;
 import com.heapdump.analyzer.config.HeapDumpConfig;
@@ -288,7 +289,7 @@ public class RemoteDumpService {
                         server.getName(), target, pr.exitCode, code, reason);
             }
         } catch (Exception e) {
-            String errMsg = "SSH 연결 오류: " + e.getMessage();
+            String errMsg = PublicErrors.text(logger, "SSH 연결 오류", e);
             result.put("success", false);
             result.put("errorCode", "TEST_EXCEPTION");
             result.put("message", errMsg);
@@ -440,13 +441,14 @@ public class RemoteDumpService {
                     }
                 }
             } catch (Exception e) {
+                String scanError = failPrefix + PublicErrors.only(logger, "스캔하지 못했습니다", e);
                 Map<String, Object> err = new HashMap<>();
                 err.put("dumpPath", dumpPath);
                 err.put("errorCode", "SCAN_EXCEPTION");
-                err.put("error", failPrefix + e.getMessage());
+                err.put("error", scanError);
                 pathErrors.add(err);
                 if (acc.firstFatalError == null) {
-                    acc.firstFatalError = failPrefix + e.getMessage();
+                    acc.firstFatalError = scanError;
                     acc.firstFatalCode = "SCAN_EXCEPTION";
                 }
                 logger.error(failLogFormat, server.getName(), dumpPath, e.getMessage());
@@ -1263,7 +1265,7 @@ public class RemoteDumpService {
             cleanupTempFile(tempFile);
             String err = cleanSshError(pr.stderr);
             if (err.isEmpty()) err = "라이브러리 번들 수신 실패 (exit " + pr.exitCode + ")";
-            throw new RuntimeException(err);
+            throw new com.heapdump.analyzer.util.UserFacingException(err);
         }
         if (pr.exitCode != 0) {
             logger.warn("[RemoteDump] Lib bundle partial (exit {}): server={}, stderr={}",
@@ -1365,7 +1367,7 @@ public class RemoteDumpService {
             logger.warn("[JvmHeap] capture failed server={} — {}", server.getName(), e.getMessage());
             JvmHeapCapture.Capture failed = new JvmHeapCapture.Capture(JvmHeapCapture.SCHEMA,
                     System.currentTimeMillis() / 1000L, null, 0, 0, -1, true, null,
-                    java.util.List.of(), null, null, java.util.List.of(), "수집 실패: " + e.getMessage());
+                    java.util.List.of(), null, null, java.util.List.of(), PublicErrors.text(logger, "수집 실패", e));
             return JvmHeapCapture.toJson(failed);
         }
     }
@@ -1469,7 +1471,7 @@ public class RemoteDumpService {
             boolean finished = process.waitFor(timeoutSec, TimeUnit.SECONDS);
             if (!finished) {
                 killProcessTree(process, "scp-timeout");
-                throw new RuntimeException("Command timed out after " + timeoutSec + " seconds");
+                throw new com.heapdump.analyzer.util.UserFacingException("원격 명령이 " + timeoutSec + "초 안에 끝나지 않았습니다");
             }
             ProcessTrees.joinQuietly(outReader, 5000);
             ProcessTrees.joinQuietly(errReader, 5000);
@@ -1535,8 +1537,9 @@ public class RemoteDumpService {
                     }
                 }
             } catch (Exception e) {
-                lastAutoScanErrors.put(server.getId(), "자동 탐지 오류: " + e.getMessage());
-                updateServerStatus(server, "FAIL", "자동 탐지 오류: " + e.getMessage());
+                String scanError = PublicErrors.text(logger, "자동 탐지 오류", e);
+                lastAutoScanErrors.put(server.getId(), scanError);
+                updateServerStatus(server, "FAIL", scanError);
                 logger.warn("[AutoDetect] Error scanning server {}: {}", server.getName(), e.getMessage());
             }
         }
@@ -1714,7 +1717,7 @@ public class RemoteDumpService {
             boolean finished = process.waitFor(timeoutSec, TimeUnit.SECONDS);
             if (!finished) {
                 killProcessTree(process, "command-timeout");
-                throw new RuntimeException("Command timed out after " + timeoutSec + " seconds");
+                throw new com.heapdump.analyzer.util.UserFacingException("원격 명령이 " + timeoutSec + "초 안에 끝나지 않았습니다");
             }
 
             ProcessTrees.joinQuietly(outReader, 5000);

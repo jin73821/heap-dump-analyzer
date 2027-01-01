@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import java.time.LocalDateTime;
 import com.heapdump.analyzer.util.UniqueNames;
 import com.heapdump.analyzer.config.HeapDumpConfig;
@@ -149,11 +150,11 @@ public class CoreDumpApiController {
             logger.error("[CoreDump] 업로드 I/O 실패: filename='{}', by={}, reason={}",
                     safe, who, e.getMessage(), e);
             return ResponseEntity.internalServerError().body(Map.of("status", "error",
-                    "message", "파일 저장 중 오류가 발생했습니다: " + e.getMessage()));
+                    "message", PublicErrors.text(logger, "파일 저장 중 오류가 발생했습니다", e)));
         } catch (Exception e) {
             logger.error("[CoreDump] 업로드 실패: filename='{}', by={}", safe, who, e);
             return ResponseEntity.internalServerError().body(Map.of("status", "error",
-                    "message", "업로드 중 오류가 발생했습니다: " + e.getMessage()));
+                    "message", PublicErrors.text(logger, "업로드 중 오류가 발생했습니다", e)));
         } finally {
             deleteTemp(coreTemp);
             deleteTemp(execTemp);
@@ -326,7 +327,7 @@ public class CoreDumpApiController {
             logger.error("[CoreDump] 삭제 실패: filename={}, deleteFile={}, by={}, reason={}",
                     safe, deleteFile, who, e.getMessage(), e);
             return ResponseEntity.internalServerError().body(Map.of("status", "error",
-                    "message", "삭제 중 오류가 발생했습니다: " + e.getMessage()));
+                    "message", PublicErrors.text(logger, "삭제 중 오류가 발생했습니다", e)));
         }
     }
 
@@ -381,7 +382,7 @@ public class CoreDumpApiController {
             logger.error("[CoreDump] 기존 결과 보존 실패 — 재분석 중단: filename={}, by={}, reason={}",
                     safe, who, e.getMessage(), e);
             return ResponseEntity.internalServerError().body(Map.of("status", "error",
-                    "message", "기존 분석 결과를 보존하지 못해 재분석을 중단했습니다: " + e.getMessage()));
+                    "message", PublicErrors.text(logger, "기존 분석 결과를 보존하지 못해 재분석을 중단했습니다", e)));
         }
 
         logger.info("[CoreDump] action=reanalyze, filename={}, archivedRevision={}, by={}",
@@ -475,7 +476,7 @@ public class CoreDumpApiController {
         } catch (Exception e) {
             logger.error("[CoreDump] exec 첨부 실패: filename={}, by={}", safe, who, e);
             return ResponseEntity.internalServerError().body(Map.of("status", "error",
-                    "message", "실행 파일 연결 중 오류가 발생했습니다: " + e.getMessage()));
+                    "message", PublicErrors.text(logger, "실행 파일 연결 중 오류가 발생했습니다", e)));
         } finally {
             deleteTemp(execTemp);
         }
@@ -501,7 +502,7 @@ public class CoreDumpApiController {
         } catch (java.io.IOException e) {
             logger.error("[CoreDump] exec 페어링 해제 실패: filename={}, by={}, reason={}", safe, who, e.getMessage());
             return ResponseEntity.internalServerError().body(
-                    Map.of("status", "error", "message", "페어링 해제 실패: " + e.getMessage()));
+                    Map.of("status", "error", "message", PublicErrors.text(logger, "페어링 해제 실패", e)));
         }
     }
 
@@ -570,7 +571,7 @@ public class CoreDumpApiController {
             logger.error("[CoreDump] action=collect-libs 실패: filename={}, by={}, reason={}",
                     safe, who, e.getMessage(), e);
             return ResponseEntity.internalServerError().body(Map.of("status", "error", "code", "SSH_FAIL",
-                    "message", "라이브러리 수집 실패: " + e.getMessage()));
+                    "message", PublicErrors.text(logger, "라이브러리 수집 실패", e)));
         }
     }
 
@@ -632,11 +633,11 @@ public class CoreDumpApiController {
             logger.warn("[CoreDump] action=upload-libs 실패: filename={}, by={}, reason={}",
                     safe, who, e.getMessage());
             return ResponseEntity.badRequest().body(Map.of("status", "error",
-                    "message", "번들 처리 실패: " + e.getMessage()));
+                    "message", PublicErrors.text(logger, "번들 처리 실패", e)));
         } catch (Exception e) {
             logger.error("[CoreDump] action=upload-libs 오류: filename={}, by={}", safe, who, e);
             return ResponseEntity.internalServerError().body(Map.of("status", "error",
-                    "message", "번들 업로드 중 오류가 발생했습니다: " + e.getMessage()));
+                    "message", PublicErrors.text(logger, "번들 업로드 중 오류가 발생했습니다", e)));
         } finally {
             for (File t : temps) {
                 if (t.exists() && !t.delete())
@@ -718,7 +719,7 @@ public class CoreDumpApiController {
             } catch (Exception saveEx) {
                 logger.error("[CoreDump-AI] action=analyze 저장 실패 — filename={}, msg={}", safe, saveEx.getMessage());
                 result.put("saved", false);
-                result.put("saveError", saveEx.getMessage());
+                result.put("saveError", PublicErrors.only(logger, "저장하지 못했습니다", saveEx));
                 result.put("saveErrorCode", "SAVE_FAILED");
                 result.put("retryPayload", toStore);
             }

@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.model.entity.RagKnowledgeDoc;
 import com.heapdump.analyzer.model.entity.RagLearningDoc;
 import com.heapdump.analyzer.service.ChromaSearchService;
@@ -77,7 +78,7 @@ public class RagCorpusController {
                                                              jakarta.servlet.http.HttpServletRequest req,
                                                              Authentication auth) {
         logger.warn("[RagCorpus] action=rejected uri={} by={} reason={}", req.getRequestURI(), who(auth), e.getMessage());
-        return bad(e.getMessage() == null ? "요청이 올바르지 않습니다" : e.getMessage());
+        return bad(PublicErrors.only(logger, "요청이 올바르지 않습니다", e));
     }
 
     @ExceptionHandler(Exception.class)
@@ -95,7 +96,7 @@ public class RagCorpusController {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("success", false);
             m.put("code", "BAD_REQUEST");
-            m.put("error", "요청이 올바르지 않습니다: " + e.getMessage());
+            m.put("error", "요청이 올바르지 않습니다 (HTTP " + sc.value() + ")");
             return ResponseEntity.status(sc).body(m);
         }
         logger.error("[RagCorpus] action=error uri={} by={} type={} msg={}",
@@ -103,9 +104,8 @@ public class RagCorpusController {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("success", false);
         m.put("code", "RAG_CORPUS_ERROR");
-        // 원인 유형까지만 노출한다 — 스택/SQL 은 로그에만 남긴다.
-        m.put("error", "요청을 처리하지 못했습니다 (" + e.getClass().getSimpleName() + ")"
-                + (e.getMessage() == null ? "" : ": " + e.getMessage()));
+        // SQL·경로가 든 예외 문구는 로그에만 남긴다(S6-006).
+        m.put("error", PublicErrors.only(logger, "요청을 처리하지 못했습니다", e));
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(m);
     }
 
@@ -320,7 +320,7 @@ public class RagCorpusController {
                         FileResult fr = new FileResult();
                         fr.filename = name;
                         fr.ok = false;
-                        fr.errors.add(Map.of("row", 0, "error", String.valueOf(ze.getMessage())));
+                        fr.errors.add(Map.of("row", 0, "error", PublicErrors.only(logger, "압축 파일을 읽지 못했습니다", ze)));
                         results.add(fr);
                     }
                     continue;
@@ -330,7 +330,7 @@ public class RagCorpusController {
             }
         } catch (Exception e) {
             logger.error("[RagCorpus] action=import kind={} 파일 읽기 실패 by={} — {}", kind, who(auth), e.toString(), e);
-            return bad("파일을 읽지 못했습니다: " + e.getMessage());
+            return bad(PublicErrors.text(logger, "파일을 읽지 못했습니다", e));
         } finally {
             for (File t : temps) { if (!t.delete()) logger.warn("[RagCorpus] 임시 파일 삭제 실패: {}", t); }
         }

@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.config.SessionTimeoutPolicy;
 import com.heapdump.analyzer.model.HeapAnalysisResult;
@@ -420,7 +421,7 @@ public class HeapSystemApiController {
             }
         } catch (Exception e) {
             resp.put("success", false);
-            resp.put("message", "연결 실패: " + e.getMessage());
+            resp.put("message", PublicErrors.forViewer(logger, "연결 실패", e));
         }
         // 폼에 입력한 임의 주소로 나가는 요청이라 대상을 남긴다(계정·비밀번호는 남기지 않는다)
         logger.info("[Settings] action=database-test host={} port={} db={} success={} by={}",
@@ -517,7 +518,7 @@ public class HeapSystemApiController {
         } catch (Exception e) {
             logger.warn("[Settings] action=database FAILED by={} — {}", AuthUtil.who(principal), AuthUtil.logSafe(e.getMessage()));
             resp.put("success", false);
-            resp.put("message", "설정 파일 저장 실패: " + e.getMessage());
+            resp.put("message", PublicErrors.text(logger, "설정 파일 저장 실패", e));
         }
         return ResponseEntity.ok(resp);
     }
@@ -647,13 +648,18 @@ public class HeapSystemApiController {
         return ResponseEntity.ok(resp);
     }
 
+    /** MAT 상태 문구에는 설치 경로가 들어 있다 — ADMIN 이 아니면 상태만(S6-009). */
+    private static String matStatusFor(org.springframework.security.core.Authentication auth, boolean ready, String message) {
+        return AuthUtil.isAdmin(auth) ? message : ready ? "Ready" : "Not available";
+    }
+
     @GetMapping("/api/system/status")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> getSystemStatus(org.springframework.security.core.Authentication auth) {
         Map<String, Object> resp = new LinkedHashMap<>();
 
         resp.put("matCliReady", config.isMatCliReady());
-        resp.put("matCliStatus", config.getMatCliStatusMessage());
+        resp.put("matCliStatus", matStatusFor(auth, config.isMatCliReady(), config.getMatCliStatusMessage()));
 
         File dumpDir = new File(analyzerService.getHeapDumpDirectory());
         if (dumpDir.exists() && dumpDir.getTotalSpace() > 0) {
@@ -679,7 +685,7 @@ public class HeapSystemApiController {
         // /error 의 503 DB_UNAVAILABLE 이 나가므로 배너는 둘 다 본다(docs/DB_OUTAGE_DISPLAY_PLAN.md ①·④)
         com.heapdump.analyzer.service.DbHealthService.Snapshot db = dbHealth.snapshot();
         resp.put("dbUp", db.up());
-        resp.put("dbError", db.error());
+        if (AuthUtil.isAdmin(auth)) resp.put("dbError", db.error());   // 드라이버 문구에 주소·계정이 들어간다(S6-009)
         resp.put("dbDownSince", db.downSince() != null ? db.downSince().toString() : null);
 
         // 관리자가 이 계정의 비밀번호를 초기화했으면 배너가 변경 모달(현재 + 새 + 확인)을 띄운다(2026-11-27).
@@ -750,7 +756,7 @@ public class HeapSystemApiController {
             resp.put("heapSize", size);
             return ResponseEntity.ok(resp);
         } catch (IOException e) {
-            resp.put("error", "설정 변경 실패: " + e.getMessage());
+            resp.put("error", PublicErrors.text(logger, "설정 변경 실패", e));
             logger.error("[Settings] action=mat-heap FAILED type={} value={} by={} — {}",
                     "xms".equalsIgnoreCase(type) ? "xms" : "xmx", size, AuthUtil.who(principal), e.getMessage());
             return ResponseEntity.status(500).body(resp);
@@ -873,9 +879,11 @@ public class HeapSystemApiController {
     @GetMapping("/api/settings")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> getSettings(org.springframework.security.core.Authentication authentication) {
+        // USER 도 읽는 API 다 — 주소·경로·계정·버전은 ADMIN 응답에만 싣는다(S5-006·S6-009, 함정 153)
+        final boolean admin = AuthUtil.isAdmin(authentication);
         Map<String, Object> settings = new LinkedHashMap<>();
         settings.put("keepUnreachableObjects", analyzerService.isKeepUnreachableObjects());
-        settings.put("heapDumpDirectory",      analyzerService.getHeapDumpDirectory());
+        if (admin) settings.put("heapDumpDirectory", analyzerService.getHeapDumpDirectory());
         settings.put("cachedResults",          analyzerService.getCachedResultCount());
         settings.put("allowAllExtensions",     analyzerService.isAllowAllExtensions());
         settings.put("sessionTimeoutMinutes",  analyzerService.getSessionTimeoutMinutes());
@@ -892,7 +900,7 @@ public class HeapSystemApiController {
 
         // System info (JVM runtime only — no OS/vendor details)
         Map<String, Object> system = new LinkedHashMap<>();
-        system.put("javaVersion",  System.getProperty("java.version"));
+        if (admin) system.put("javaVersion", System.getProperty("java.version"));
         Runtime rt = Runtime.getRuntime();
         system.put("jvmMaxMemory",     FormatUtils.formatBytes(rt.maxMemory()));
         system.put("jvmTotalMemory",   FormatUtils.formatBytes(rt.totalMemory()));
@@ -915,11 +923,11 @@ public class HeapSystemApiController {
         }
         settings.put("disk", disk);
 
-        // MAT CLI status (ready/status only — no path or file permission details)
+        // MAT CLI status (ready/status only — path 는 ADMIN 만)
         Map<String, Object> mat = new LinkedHashMap<>();
-        mat.put("path",       analyzerService.getMatCliPath());
+        if (admin) mat.put("path", analyzerService.getMatCliPath());
         mat.put("ready",      analyzerService.isMatCliReady());
-        mat.put("statusMessage", analyzerService.getMatCliStatusMessage());
+        mat.put("statusMessage", matStatusFor(authentication, analyzerService.isMatCliReady(), analyzerService.getMatCliStatusMessage()));
         String matHeapStr = analyzerService.getMatHeapSizeString();
         long matHeapBytes = analyzerService.getMatHeapSize();
         mat.put("heapSize", matHeapStr != null ? matHeapStr : "unknown");
@@ -951,10 +959,10 @@ public class HeapSystemApiController {
         Map<String, Object> llm = new LinkedHashMap<>();
         llm.put("enabled", llmConfig.isLlmEnabled());
         llm.put("provider", llmConfig.getLlmProvider());
-        llm.put("apiUrl", llmConfig.getLlmApiUrl());
+        if (admin) llm.put("apiUrl", llmConfig.getLlmApiUrl());
         llm.put("model", llmConfig.getLlmModel());
         llm.put("apiKeySet", llmConfig.isLlmApiKeySet());
-        if (AuthUtil.isAdmin(authentication)) llm.put("apiKeyMasked", llmConfig.getLlmApiKeyMasked());
+        if (admin) llm.put("apiKeyMasked", llmConfig.getLlmApiKeyMasked());
         llm.put("apiKeyHealthy", llmConfig.isLlmApiKeyHealthy());
         llm.put("apiKeyIssue", llmConfig.getLlmApiKeyIssue());
         llm.put("maxInputTokens", llmConfig.getLlmMaxInputTokens());
@@ -987,10 +995,12 @@ public class HeapSystemApiController {
                 if (m.group(2) != null) dbPort = m.group(2);
                 dbName = m.group(3);
             }
-            db.put("host", dbHost);
-            db.put("port", dbPort);
-            db.put("database", dbName);
-            db.put("username", dbUser);
+            if (admin) {
+                db.put("host", dbHost);
+                db.put("port", dbPort);
+                db.put("database", dbName);
+                db.put("username", dbUser);
+            }
             boolean connected = false;
             String dbVersion = "-";
             long historyCount = 0;
@@ -1003,15 +1013,16 @@ public class HeapSystemApiController {
                 dbVersion = "Connection failed";
             }
             db.put("connected", connected);
-            db.put("version", dbVersion);
+            if (admin) db.put("version", dbVersion);
             db.put("historyCount", historyCount);
         } catch (Exception e) {
             db.put("connected", false);
-            db.put("version", "Error");
+            if (admin) db.put("version", "Error");
         }
         settings.put("database", db);
 
-        // 로그인 2차인증 설정 (secret 값 미노출)
+        // 로그인 2차인증 설정 (secret 값 미노출) — 관리자 OTP 정책·SSO 주소가 들어 있어 ADMIN 만(S6-009)
+        if (!admin) return ResponseEntity.ok(settings);
         Map<String, Object> twoFactor = new LinkedHashMap<>();
         twoFactor.put("mode", twoFactorConfig.getTwoFactorMode());
         twoFactor.put("adminPolicy", twoFactorConfig.getTwoFactorAdminPolicy());

@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.util.CommandLineSecrets;
 import com.heapdump.analyzer.util.StoreFiles;
 import tools.jackson.databind.ObjectMapper;
@@ -537,32 +538,40 @@ public class CoreDumpAnalyzerService {
 
     // ── 삭제 ──────────────────────────────────────────────────────
 
+    /**
+     * 원본·실행 파일·결과·번들을 지우고 이력에 '파일 삭제됨' 을 남긴다. 원본을 못 지우면 아무것도 바꾸지 않고 던진다.
+     * 원본은 지웠는데 나머지가 남으면 이력에 표시한 뒤 던진다 — 실제 상태와 이력이 어긋나지 않게(보안 조치 S6-005, 함정 151).
+     */
     public void deleteDump(String filename) {
         // filename은 호출자(컨트롤러)에서 이미 validateCoreDumpFilename()을 거친 값
+        com.heapdump.analyzer.util.FileDeletes del = new com.heapdump.analyzer.util.FileDeletes(logger, "CoreDump");
+        del.file(new File(dumpFilesDir(), filename));
+        del.requireAllDeleted("실행 파일·분석 결과·이력은 그대로 두었습니다.");
         // 페어링된 exec 파일 삭제 (원본명 + 레거시 .exec 모두)
         String execFn = getExecFilename(filename);
-        if (execFn != null) deleteQuietly(new File(dumpFilesDir(), execFn));
-        deleteQuietly(new File(dumpFilesDir(), filename + ".exec")); // 레거시 폴백
+        if (execFn != null) del.file(new File(dumpFilesDir(), execFn));
+        del.file(new File(dumpFilesDir(), filename + ".exec")); // 레거시 폴백
         try { heapFacade.removeCoreExecPairing(filename); } catch (IOException e) {
             logger.warn("[CoreDump] 페어링 정보 삭제 실패 (무시): {}", e.getMessage());
         }
-        File dumpFile = new File(dumpFilesDir(), filename);
-        deleteQuietly(dumpFile);
         // 데이터 디렉토리 삭제
-        deleteDirectoryQuietly(dataDir(filename));
+        del.tree(dataDir(filename));
         // sysroot 라이브러리 번들 동반 삭제 (exec 와 동일한 입력물 시맨틱 — 이력만 삭제 시에는 보존)
-        sysrootService.deleteBundle(filename);
+        sysrootService.deleteBundle(filename, del);
         // DB 플래그
         repository.findByFilename(filename).ifPresent(e -> {
             e.setFileDeleted(true);
             repository.save(e);
         });
+        del.requireAllDeleted("코어 덤프 원본은 지웠습니다.");
         logger.info("[CoreDump] 삭제 완료: {}", filename);
     }
 
     /** 분석 이력(결과 디렉토리 + DB 행)만 삭제하고 원본 파일은 보존. */
     public void deleteHistoryOnly(String filename) {
-        deleteDirectoryQuietly(dataDir(filename));
+        com.heapdump.analyzer.util.FileDeletes del = new com.heapdump.analyzer.util.FileDeletes(logger, "CoreDump");
+        del.tree(dataDir(filename));
+        del.requireAllDeleted("분석 이력은 그대로 두었습니다.");
         deleteAiInsight(coreInsightKey(filename));
         // DB 이력 행을 완전히 제거 → "분석 이력" 목록에서 사라짐.
         // (기존엔 status 를 NOT_ANALYZED 로 리셋만 해 행이 미분석 상태로 잔존했음.)
@@ -760,7 +769,7 @@ public class CoreDumpAnalyzerService {
 
         } catch (Exception e) {
             long elapsed = System.currentTimeMillis() - startTime;
-            String errMsg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            String errMsg = PublicErrors.only(logger, "분석하지 못했습니다", e);   // DB·SSE 로 나간다(S6-006)
             if (errMsg.contains("시간 초과")) {
                 logger.error("[CoreDump] 분석 타임아웃: {} (경과: {}ms) — {}",
                         filename, elapsed, errMsg);
@@ -824,7 +833,7 @@ public class CoreDumpAnalyzerService {
             // S4-006: 시간 초과 경로는 자손까지 정리한다(gdb 는 직접 실행이지만 셸 명령 등으로 자식을 둘 수 있다)
             com.heapdump.analyzer.util.ProcessTrees.destroyTree(process, logger, "gdb-timeout " + corePath.getName());
             reader.join(3000);
-            throw new RuntimeException("GDB 분석 시간 초과 ("
+            throw new com.heapdump.analyzer.util.UserFacingException("GDB 분석 시간 초과 ("
                     + config.getCoreDumpTimeoutMinutes() + "분, file=" + corePath.getName() + ")");
         }
         reader.join(5000);
@@ -1742,7 +1751,7 @@ public class CoreDumpAnalyzerService {
         try {
             allLines = Files.readAllLines(path, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            return Map.of("error", "소스 파일 읽기 실패: " + e.getMessage());
+            return Map.of("error", PublicErrors.text(logger, "소스 파일 읽기 실패", e));
         }
 
         if (targetLine > allLines.size())

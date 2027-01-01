@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.repository.RagLearningDocRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -255,7 +256,7 @@ public class RagIndexRunner {
                     sourcesArg, state, exitCode, System.currentTimeMillis() - t0, who);
         } catch (Exception e) {
             this.state = "failed";
-            this.message = "색인 실행 실패: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            this.message = PublicErrors.text(logger, "색인 실행 실패", e);
             logger.error("[RagIndex] action=run-error sources={} — {}", sourcesArg, e.toString());
         } finally {
             // ⚠ 정리 실패가 실행 플래그 반납을 막으면 안 된다 — 이후 모든 실행이 영구히 409 가 된다.

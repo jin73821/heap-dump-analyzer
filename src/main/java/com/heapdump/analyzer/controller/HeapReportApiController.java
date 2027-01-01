@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.model.ComponentDetailParsed;
 import com.heapdump.analyzer.model.HeapAnalysisResult;
 import com.heapdump.analyzer.service.HeapDumpAnalyzerService;
@@ -653,7 +654,7 @@ public class HeapReportApiController {
             } catch (Exception e) {
                 logger.error("[Dominator Refs SSE] 추출 실패 (filename={}, addr={}): {}",
                         filename, addrFinal, e.getMessage(), e);
-                sendDomRefError(emitter, "참조 추출 실패: " + e.getMessage());   // 전송 실패는 헬퍼가 흡수·기록한다
+                sendDomRefError(emitter, PublicErrors.text(logger, "참조 추출 실패", e));   // 전송 실패는 헬퍼가 흡수·기록한다
             } finally {
                 cleanup.run();
             }
@@ -827,7 +828,7 @@ public class HeapReportApiController {
             } catch (Exception e) {
                 logger.error("[ClassLoader Classes SSE] 실패 (filename={}, addr={}): {}",
                         filename, addrFinal, e.getMessage(), e);
-                sendClError(emitter, "클래스 목록 조회 실패: " + e.getMessage());   // 전송 실패는 헬퍼가 흡수·기록한다
+                sendClError(emitter, PublicErrors.text(logger, "클래스 목록 조회 실패", e));   // 전송 실패는 헬퍼가 흡수·기록한다
             } finally {
                 cleanup.run();
             }
@@ -977,7 +978,7 @@ public class HeapReportApiController {
             } catch (Exception e) {
                 logger.error("[ClassInst SSE] 실패 (filename={}, class={}): {}",
                         filename, classNameFinal, e.getMessage(), e);
-                sendInstError(emitter, "인스턴스 조회 실패: " + e.getMessage());   // 전송 실패는 헬퍼가 흡수·기록한다
+                sendInstError(emitter, PublicErrors.text(logger, "인스턴스 조회 실패", e));   // 전송 실패는 헬퍼가 흡수·기록한다
             } finally {
                 cleanup.run();
             }

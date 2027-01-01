@@ -103,7 +103,7 @@ public class AiInsightManager {
         } catch (Exception e) {
             logger.error("[AI-Insight] Failed to save to DB for '{}' — type={}, msg={}",
                 filename, e.getClass().getSimpleName(), e.getMessage(), e);
-            throw new RuntimeException("AI 인사이트 DB 저장 실패: " + e.getMessage(), e);
+            throw new RuntimeException("AI 인사이트 DB 저장 실패", e);   // 원인은 cause 로만 — 문구에 SQL 을 잇지 않는다
         }
     }
 

@@ -12,7 +12,9 @@ import com.heapdump.analyzer.model.HeapAnalysisResult;
 import com.heapdump.analyzer.model.HeapDumpFile;
 import com.heapdump.analyzer.util.AuthUtil;
 import com.heapdump.analyzer.util.FilenameValidator;
+import com.heapdump.analyzer.util.FileDeletes;
 import com.heapdump.analyzer.util.FormatUtils;
+import com.heapdump.analyzer.util.UserFacingIOException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -383,9 +385,9 @@ public class FileManagementService {
         try {
             purgeAnalysis.accept(filename);
         } catch (RuntimeException e) {
-            throw new IOException(failed, e);
+            throw new UserFacingIOException(failed, e);
         }
-        if (preserved.test(filename)) throw new IOException(failed);
+        if (preserved.test(filename)) throw new UserFacingIOException(failed);
     }
 
     private DuplicateNameException preservedAnalysis(String filename, Predicate<String> unusable) {
@@ -422,7 +424,7 @@ public class FileManagementService {
             if (tmpFile.exists()) return tmpFile;
         }
         if (file.exists() && file.isFile()) return file;
-        throw new FileNotFoundException("File not found: " + filename);
+        throw new UserFacingIOException("File not found: " + filename);
     }
 
     /**
@@ -432,64 +434,37 @@ public class FileManagementService {
         String safe = new File(filename).getName();
         File file = new File(config.getDumpFilesDirectory(), safe);
         File tmpFile = new File(tmpDirectory(), safe);
+        File gzFile = new File(config.getDumpFilesDirectory(), safe + ".gz");
 
         logger.info("[Delete] Started: filename={}", safe);
 
-        if (tmpFile.exists()) {
-            long tmpSize = tmpFile.length();
-            if (tmpFile.delete()) {
-                logger.info("[Delete] Tmp file deleted: filename={}, size={}", safe, FormatUtils.formatBytes(tmpSize));
-            } else {
-                logger.warn("[Delete] Failed to delete tmp file: {}", safe);
-            }
-        }
-
-        File gzFile = new File(config.getDumpFilesDirectory(), safe + ".gz");
-
         if (!file.exists() && !tmpFile.exists() && !gzFile.exists()) {
             logger.warn("[Delete] Heap dump file not found: {}", safe);
-            throw new FileNotFoundException("File not found: " + safe);
+            throw new UserFacingIOException("File not found: " + safe);
         }
 
-        if (file.exists()) {
-            long fileSize = file.length();
-            if (!file.delete()) {
-                logger.error("[Delete] Failed to delete heap dump file: {}", safe);
-                throw new IOException("Failed to delete: " + safe);
-            }
-            logger.info("[Delete] Heap dump file deleted: filename={}, size={}", safe, FormatUtils.formatBytes(fileSize));
-        }
-
-        if (gzFile.exists()) {
-            long gzSize = gzFile.length();
-            if (gzFile.delete()) {
-                logger.info("[Delete] Compressed file deleted: filename={}, size={}", gzFile.getName(), FormatUtils.formatBytes(gzSize));
-            } else {
-                logger.warn("[Delete] Failed to delete compressed file: {}", gzFile.getName());
-            }
+        // 하나라도 못 지우면 성공으로 답하지 않는다 — 원본·압축본·작업 복사본 모두 덤프 내용이다(보안 조치 S6-005, 함정 151)
+        FileDeletes del = new FileDeletes(logger, "Delete");
+        for (File f : new File[]{file, gzFile, tmpFile}) {
+            if (!f.exists()) continue;
+            long size = f.length();
+            if (del.file(f)) logger.info("[Delete] File deleted: filename={}, size={}", f.getName(), FormatUtils.formatBytes(size));
         }
 
         // 관련 MAT 인덱스 파일 삭제 (예: heapdump.a2s.index, heapdump.threads 등)
         // 보안 조사 S3-008: 종전엔 '{base}.' 로 시작하는 파일을 전부 지워 app.hprof 삭제가 app.prod.hprof·app.20261215.hprof.gz 까지 지웠다.
         String baseName = stripExtension(safe);
-        File parentDir = dumpFilesDirectory();
-        File[] relatedFiles = parentDir.listFiles((dir, name) -> isMatArtifactOf(baseName, name));
+        File[] relatedFiles = dumpFilesDirectory().listFiles((dir, name) -> isMatArtifactOf(baseName, name));
         int relatedCount = 0;
         if (relatedFiles != null) {
             for (File related : relatedFiles) {
-                if (related.isFile()) {
-                    if (related.delete()) {
-                        relatedCount++;
-                        logger.debug("[Delete] Related file deleted: {}", related.getName());
-                    } else {
-                        logger.warn("[Delete] Failed to delete related file: {}", related.getName());
-                    }
-                }
+                if (related.isFile() && del.file(related)) relatedCount++;
             }
         }
         if (relatedCount > 0) {
             logger.info("[Delete] {} related index files deleted for '{}'", relatedCount, safe);
         }
+        del.requireAllDeleted("나머지는 지웠고 분석 결과는 그대로 있습니다.");
 
         logger.info("[Delete] Completed: heap dump file deleted for '{}', analysis data preserved in data/", safe);
     }
@@ -708,7 +683,7 @@ public class FileManagementService {
         long usableSpace = gzFile.getParentFile().getUsableSpace();
 
         if (usableSpace < gzSize * 3) {
-            throw new IOException("디스크 여유 공간 부족으로 압축 해제 불가: 여유=" +
+            throw new UserFacingIOException("디스크 여유 공간 부족으로 압축 해제 불가: 여유=" +
                     FormatUtils.formatBytes(usableSpace) + ", 압축파일=" + FormatUtils.formatBytes(gzSize));
         }
 

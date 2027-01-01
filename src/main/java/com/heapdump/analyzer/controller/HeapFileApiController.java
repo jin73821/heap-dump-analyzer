@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.service.CoreDumpAnalyzerService;
 import com.heapdump.analyzer.service.HeapDumpAnalyzerService;
 import com.heapdump.analyzer.util.AuthUtil;
@@ -85,7 +86,7 @@ public class HeapFileApiController {
                 success++;
             } catch (Exception e) {
                 failed++;
-                errors.add(raw + ": " + e.getMessage());
+                errors.add(raw + ": " + PublicErrors.only(logger, "삭제하지 못했습니다", e));
                 logger.warn("[BulkDeleteFile] action=delete FAILED file='{}' by={} — {}", raw, who, e.getMessage());
             }
         }
@@ -163,7 +164,7 @@ public class HeapFileApiController {
         } catch (IOException e) {
             logger.error("[Upload API] IO error for '{}' by={}: {}", AuthUtil.logSafe(originalName), who, e.getMessage(), e);
             resp.put("status", "error");
-            resp.put("message", "Upload failed: " + e.getMessage());
+            resp.put("message", PublicErrors.text(logger, "Upload failed", e));
             return ResponseEntity.status(500).body(resp);
         }
     }
@@ -306,7 +307,7 @@ public class HeapFileApiController {
             return classifyError(400, e.getMessage());
         } catch (IOException e) {
             logger.error("[ClassifyFile] 파일 이동 실패 file={} type={} by={} — {}", filename, fileType, who0, e.getMessage());
-            return classifyError(500, "파일을 옮기지 못했습니다: " + e.getMessage());
+            return classifyError(500, PublicErrors.text(logger, "파일을 옮기지 못했습니다", e));
         }
         try {
             String who = who0;
@@ -321,7 +322,7 @@ public class HeapFileApiController {
             logger.error("[ClassifyFile] Failed for '{}' type={} by={}: {}", filename, fileType, who0, e.getMessage());
             Map<String, Object> err = new HashMap<>();
             err.put("status", "error");
-            err.put("message", "분류 저장 실패: " + e.getMessage());
+            err.put("message", PublicErrors.text(logger, "분류 저장 실패", e));
             return ResponseEntity.status(500).body(err);
         }
     }
@@ -405,7 +406,7 @@ public class HeapFileApiController {
         } catch (IOException e) {
             logger.error("[FilePair] Failed for '{}' by={}: {}", filename, AuthUtil.who(authentication), e.getMessage());
             resp.put("status", "error");
-            resp.put("message", "페어링 저장 실패: " + e.getMessage());
+            resp.put("message", PublicErrors.text(logger, "페어링 저장 실패", e));
             return ResponseEntity.status(500).body(resp);
         }
     }
@@ -427,7 +428,7 @@ public class HeapFileApiController {
         } catch (IOException e) {
             logger.error("[FilePair] Unpair failed for '{}' by={}: {}", filename, who, e.getMessage());
             resp.put("status", "error");
-            resp.put("message", "페어링 해제 실패: " + e.getMessage());
+            resp.put("message", PublicErrors.text(logger, "페어링 해제 실패", e));
             return ResponseEntity.status(500).body(resp);
         }
     }

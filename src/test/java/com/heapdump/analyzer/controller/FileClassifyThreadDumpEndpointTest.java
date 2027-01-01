@@ -197,7 +197,7 @@ class FileClassifyThreadDumpEndpointTest {
         touch(heapDir, "b.txt");
         Mockito.when(td.adoptFile(eq(new File(heapDir, "b.txt")), anyString(), any())).thenThrow(new IOException("Disk quota exceeded"));
         classify("b.txt", "threaddump", "heapdump").andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.message").value(containsString("Disk quota exceeded")));
+                .andExpect(jsonPath("$.message").value(containsString("디스크 공간이 부족")));
     }
 
     @Test

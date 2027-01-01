@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.HeapAnalysisResult;
 import com.heapdump.analyzer.model.HeapDumpFile;
@@ -779,9 +780,9 @@ public class HeapDumpViewController {
                     admin ? null : (authentication != null ? authentication.getName() : ""));
             logger.info("[DeleteHistory] Success: {} (deleteHeapDump={}, by={})", filename, deleteHeapDump, who);
             redirectAttributes.addFlashAttribute("success", "히스토리 삭제 완료: " + filename);
-        } catch (IOException e) {
+        } catch (Exception e) {
             logger.error("[DeleteHistory] Failed for '{}' by={}: {}", filename, who, e.getMessage());
-            redirectAttributes.addFlashAttribute("error", "히스토리 삭제 실패: " + e.getMessage());
+            redirectAttributes.addFlashAttribute("error", PublicErrors.text(logger, "히스토리 삭제 실패", e));
         }
         if (referer != null && referer.contains("/files")) {
             return "redirect:/files";
@@ -833,7 +834,7 @@ public class HeapDumpViewController {
             redirectAttributes.addFlashAttribute("error", e.getMessage());
         } catch (IOException e) {
             logger.error("[Upload] IO error for '{}' by={}: {}", AuthUtil.logSafe(originalName), who, e.getMessage(), e);
-            redirectAttributes.addFlashAttribute("error", "Upload failed: " + e.getMessage());
+            redirectAttributes.addFlashAttribute("error", PublicErrors.text(logger, "Upload failed", e));
         }
         return "redirect:/";
     }
@@ -1090,9 +1091,9 @@ public class HeapDumpViewController {
             analyzerService.deleteFile(filename);
             logger.info("[Delete] Success: {} (by={})", filename, who);
             redirectAttributes.addFlashAttribute("success", "Deleted: " + filename);
-        } catch (IOException e) {
+        } catch (Exception e) {
             logger.error("[Delete] Failed for '{}' by={}: {}", filename, who, e.getMessage());
-            redirectAttributes.addFlashAttribute("error", "Delete failed: " + e.getMessage());
+            redirectAttributes.addFlashAttribute("error", PublicErrors.text(logger, "Delete failed", e));
         }
         if (referer != null && referer.contains("/files")) {
             return "redirect:/files";
@@ -1143,7 +1144,7 @@ public class HeapDumpViewController {
             kpi            = aggregator.buildKpiDiff(baseResult, targetResult);
         } catch (Exception ex) {
             logger.error("[Compare] 비교 데이터 구성 실패 base={} target={}: {}", base, target, ex.getMessage(), ex);
-            model.addAttribute("error", "비교 데이터 구성 중 오류가 발생했습니다: " + ex.getMessage());
+            model.addAttribute("error", PublicErrors.text(logger, "비교 데이터 구성 중 오류가 발생했습니다", ex));
             return "compare";
         }
 

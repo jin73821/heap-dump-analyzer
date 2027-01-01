@@ -741,7 +741,8 @@
                 .catch(function (e) { failed('GC 로그 삭제', e); failures++; })
                 .then(function () {
                     if (--left === 0) {
-                        if (failures) toast(failures + '개를 삭제하지 못했습니다.', 'danger');
+                        // 새로고침에 묻히지 않게 다음 화면에서 보인다
+                        if (failures) Common.flashToast('GC 로그 ' + failures + '개를 삭제하지 못했습니다. 목록에 남은 파일을 확인하세요.', 'error');
                         setTimeout(function () { window.location.reload(); }, 400);
                     }
                 });

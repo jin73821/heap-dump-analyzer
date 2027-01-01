@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.util.StoreFiles;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.GcLogResult;
@@ -759,7 +760,7 @@ public class GcLogAnalyzerService {
                 peeks.add(peek(f, m == null || m.getRemoteMtime() == null ? null
                         : m.getRemoteMtime().atZone(ZoneId.systemDefault()).toEpochSecond()));
             } catch (IOException io) {
-                throw new IllegalArgumentException(n + " 을(를) 읽지 못했습니다: " + io.getMessage());
+                throw new IllegalArgumentException(n + PublicErrors.text(logger, " 을(를) 읽지 못했습니다", io));
             }
             total += f.length();
         }
@@ -939,7 +940,7 @@ public class GcLogAnalyzerService {
                 // 한 그룹의 실패가 나머지를 막지 않는다 — 이유는 응답에 실어 화면이 설명하게 한다.
                 logger.warn("[GcLog] action=autogroup-failed rep={} members={} error={}",
                         g.representative(), members.size(), ex.getMessage());
-                outcomes.add(new GroupOutcome(g, false, ex.getMessage(), null));
+                outcomes.add(new GroupOutcome(g, false, PublicErrors.only(logger, "묶지 못했습니다", ex), null));
             }
         }
         logger.info("[GcLog] action=autogroup files={} groups={} linked={} singles={} skipped={} apply={} by={}",
@@ -1045,7 +1046,7 @@ public class GcLogAnalyzerService {
                 probes.add(probe(e));
             } catch (IOException | IllegalArgumentException ex) {
                 logger.debug("[GcLog] 제안용 지문 생성 실패 file={} : {}", e.getFilename(), ex.toString());
-                if (e == x) return singleSuggestion(x, series, "로그를 읽지 못했습니다: " + ex.getMessage(), 1, excluded);
+                if (e == x) return singleSuggestion(x, series, PublicErrors.text(logger, "로그를 읽지 못했습니다", ex), 1, excluded);
             }
         }
         if (probes.size() < 2) return singleSuggestion(x, series, null, probes.size(), excluded);
@@ -1481,8 +1482,8 @@ public class GcLogAnalyzerService {
             fail(e, ex.code() + ": " + ex.getMessage(), p, t0);
         } catch (Exception ex) {
             // 예상 밖 예외는 위치가 있어야 고칠 수 있다 — 메시지만 남기면 NPE 가 어디서 났는지 알 수 없다(2026-09-14 실제 사례)
-            logger.warn("[GcLog] action=analyze-failed file={} unexpected exception", filename, ex);
-            fail(e, "내부 오류로 분석하지 못했습니다 (" + ex.getClass().getSimpleName() + ": " + ex.getMessage() + ")", p, t0);
+            logger.warn("[GcLog] action=analyze-failed file={} unexpected exception: {}", filename, ex.toString());   // 스택은 아래 오류 번호와 함께
+            fail(e, PublicErrors.text(logger, "내부 오류로 분석하지 못했습니다", ex), p, t0);
         }
     }
 
@@ -1630,6 +1631,13 @@ public class GcLogAnalyzerService {
     public void delete(String safeFilename, boolean deleteFile) {
         JobProgress p = jobs.remove(safeFilename);
         if (p != null && p.future != null) p.future.cancel(true);
+        // 원본부터 지운다 — 못 지우면 기록·결과를 그대로 두고 던진다(보안 조치 S6-005, 함정 151)
+        if (deleteFile) {
+            com.heapdump.analyzer.util.FileDeletes del = new com.heapdump.analyzer.util.FileDeletes(logger, "GcLog");
+            File f = fileOf(safeFilename);
+            if (f.isFile()) del.file(f);
+            del.requireAllDeleted("분석 결과와 기록은 그대로 두었습니다.");
+        }
         resultCache.remove(safeFilename);
         detailRepository.deleteByFilename(safeFilename);
         aiInsight.deleteAiInsight(gcInsightKey(safeFilename));
@@ -1639,8 +1647,6 @@ public class GcLogAnalyzerService {
         e.ifPresent(this::clearMemberLinks);
         detachFromGroup(safeFilename);
         if (deleteFile) {
-            File f = fileOf(safeFilename);
-            if (f.isFile() && !f.delete()) logger.warn("[GcLog] 파일 삭제 실패: {}", f);
             e.ifPresent(repository::delete);
         } else {
             e.ifPresent(x -> { x.setStatus(GcLogAnalysisEntity.STATUS_NOT_ANALYZED); x.setSeverity(null); x.setErrorMessage(null); repository.save(x); });

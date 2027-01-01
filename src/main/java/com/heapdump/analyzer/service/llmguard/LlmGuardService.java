@@ -445,6 +445,12 @@ public class LlmGuardService {
         return acc;
     }
 
+    /** 입력 규칙으로 걸리는 값을 모두 가린다 — 거부·확인 없이 보내야 하는 앞선 이력용(S8-006). 입력 점검이 꺼져 있으면 그대로. */
+    public String maskInputText(String s) {
+        if (s == null || s.isEmpty() || !isInputCheckActive()) return s;
+        return GuardEngine.maskAll(rules.get(), GuardEngine.Mode.INPUT, s, null).text;
+    }
+
     /** 읽기 시점 가림(배포 이전 저장분) — 기록 없음, 데이터는 바꾸지 않는다(호출자가 복사본에 쓴다). */
     public String maskForDisplay(String s) {
         return maskText(s).text();

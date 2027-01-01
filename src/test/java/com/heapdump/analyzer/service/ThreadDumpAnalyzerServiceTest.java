@@ -225,11 +225,12 @@ class ThreadDumpAnalyzerServiceTest {
     @Test
     void 예상_못_한_예외는_INTERNAL() throws Exception {
         upload("npe.txt", fixture("jdk21-truncated.txt"));
-        Mockito.when(detailRepo.save(Mockito.any(ThreadDumpResultDetailEntity.class))).thenThrow(new IllegalStateException("boom"));
+        Mockito.when(detailRepo.save(Mockito.any(ThreadDumpResultDetailEntity.class))).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("insert into x"));
         service.submitAnalysis("npe.txt", "tester");
         await("npe.txt");
         assertEquals("INTERNAL", rows.get("npe.txt").getErrorCode());
-        assertTrue(rows.get("npe.txt").getErrorMessage().contains("IllegalStateException"));
+        String msg = rows.get("npe.txt").getErrorMessage();
+        assertTrue(msg.contains("오류 번호") && !msg.contains("insert into"), msg);
     }
 
     @Test
@@ -424,6 +425,30 @@ class ThreadDumpAnalyzerServiceTest {
         service.delete("a.txt", true, "admin");
         assertFalse(service.fileOf("a.txt").exists());
         assertFalse(rows.containsKey("a.txt"));
+    }
+
+    @Test
+    void 원본을_못_지우면_기록과_결과를_남기고_던진다() throws Exception {
+        upload("a.txt", fixture("jdk21-truncated.txt"));
+        service.submitAnalysis("a.txt", "tester");
+        await("a.txt");
+        ThreadDumpAnalyzerService stuck = withUndeletable("a.txt");
+        var e = assertThrows(com.heapdump.analyzer.util.UserFacingException.class, () -> stuck.delete("a.txt", true, "admin"));
+        assertTrue(e.getMessage().contains("지우지 못한 파일") && !e.getMessage().contains(root.toString()), e.getMessage());
+        assertEquals(ThreadDumpAnalysisEntity.STATUS_SUCCESS, rows.get("a.txt").getStatus());
+        assertTrue(details.containsKey("a.txt"));
+    }
+
+    /** 지워지지 않는 파일 — {@code toPath()} 가 비어 있지 않은 디렉토리를 가리킨다(root 로 도는 시험에서는 권한으로 막을 수 없다). */
+    private ThreadDumpAnalyzerService withUndeletable(String name) throws Exception {
+        java.nio.file.Path stuck = Files.createDirectories(root.resolve("stuck"));
+        Files.writeString(stuck.resolve("x"), "x");
+        java.io.File f = new java.io.File(service.fileOf(name).getPath()) {
+            @Override public java.nio.file.Path toPath() { return stuck; }
+        };
+        ThreadDumpAnalyzerService spy = Mockito.spy(service);
+        Mockito.doReturn(f).when(spy).fileOf(name);
+        return spy;
     }
 
     @Test

@@ -364,6 +364,28 @@ class SosReportAnalyzerServiceTest {
     // ── 삭제 ────────────────────────────────────────────────────
 
     @Test
+    @DisplayName("삭제 — 원본을 못 지우면 기록·결과를 남기고 던진다(S6-005)")
+    void deleteFailureKeepsRecord() throws Exception {
+        analyzed(OOM_LOG);
+        SosReportAnalyzerService stuck = withUndeletable(NAME);
+        assertThrows(com.heapdump.analyzer.util.UserFacingException.class, () -> stuck.delete(NAME, true, "tester"));
+        assertEquals(SosReportAnalysisEntity.STATUS_SUCCESS, rows.get(NAME).getStatus());
+        assertFalse(details.isEmpty());
+    }
+
+    /** 지워지지 않는 파일 — {@code toPath()} 가 비어 있지 않은 디렉토리를 가리킨다(root 로 도는 시험에서는 권한으로 막을 수 없다). */
+    private SosReportAnalyzerService withUndeletable(String name) throws Exception {
+        java.nio.file.Path stuck = Files.createDirectories(root.resolve("stuck"));
+        Files.writeString(stuck.resolve("x"), "x");
+        java.io.File f = new java.io.File(service.fileOf(name).getPath()) {
+            @Override public java.nio.file.Path toPath() { return stuck; }
+        };
+        SosReportAnalyzerService spy = Mockito.spy(service);
+        Mockito.doReturn(f).when(spy).fileOf(name);
+        return spy;
+    }
+
+    @Test
     @DisplayName("삭제 — 결과·색인·AI 해석을 함께 지운다. 파일을 남기면 미분석으로 돌아가고 옛 요약은 지운다")
     void deleteRemovesEverything() throws Exception {
         analyzed(OOM_LOG);

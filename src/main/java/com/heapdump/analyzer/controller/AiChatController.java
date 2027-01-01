@@ -1,5 +1,9 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.ChatAttachments;
+import com.heapdump.analyzer.util.ChatMessages;
+import com.heapdump.analyzer.util.StreamCancelledException;
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.model.entity.AiChatMessage;
 import com.heapdump.analyzer.model.entity.AiChatSession;
 import com.heapdump.analyzer.model.entity.AnalysisHistoryEntity;
@@ -294,6 +298,10 @@ public class AiChatController {
         if (role == null || content == null || content.trim().isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", "role/content 필수"));
         }
+        if (!ChatMessages.isAllowedRole(role)) {   // 저장한 메시지는 다음 턴의 이력이 된다(S8-006)
+            return ResponseEntity.badRequest().body(Map.of("success", false, "errorCode", ChatMessages.CODE_INVALID,
+                    "error", "role 은 user 또는 assistant 여야 합니다."));
+        }
         // 외부 검사·가림보다 앞 — assistant 는 checkText 를 거치지 않는다(S8-002, 함정 146)
         if (LlmGuardService.exceedsInputLimit(content)) {
             logger.warn("[AI-Chat] action=save-message result=REJECTED reason=INPUT_TOO_LONG sessionId={} chars={} by={}",
@@ -374,51 +382,56 @@ public class AiChatController {
             return emitter;
         }
 
-        List<Map<String, String>> messages = (List<Map<String, String>>) body.get("messages");
-        String context = body.get("context") != null ? String.valueOf(body.get("context")) : "";
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> attachments = body.containsKey("attachments")
-            ? (List<Map<String, Object>>) body.get("attachments")
-            : Collections.emptyList();
-
-        if (messages == null || messages.isEmpty()) {
-            SseJson.sendError(emitter, "EMPTY_MESSAGES", "메시지가 비어있습니다.");
+        // 역할·형식 검사가 입력 점검보다 앞이다 — 점검은 마지막 user 메시지만 본다(S8-006, 함정 155)
+        ChatMessages.Parsed parsed = ChatMessages.parse(body.get("messages"));
+        if (!parsed.ok()) {
+            logger.warn("[AI-Chat-Stream] action=reject code={} sessionId={} by={}", parsed.code(), sessionId, AuthUtil.who(authentication));
+            SseJson.sendError(emitter, parsed.code(), parsed.error());
             return emitter;
         }
+        String context = body.get("context") != null ? String.valueOf(body.get("context")) : "";
 
-        // 파일 첨부 지원 여부 검증
+        // 꺼져 있으면 첨부를 풀어 보지도 않는다
+        Object rawAttachments = body.get("attachments");
+        if (rawAttachments instanceof List<?> ra && !ra.isEmpty() && !llmConfig.isLlmFileAttachEnabled()) {
+            logger.warn("[AI-Chat-Attach] 첨부 거부 — FILE_ATTACH_DISABLED, sessionId={}", sessionId);
+            SseJson.sendError(emitter, "FILE_ATTACH_DISABLED", "파일 첨부 기능이 비활성화 상태입니다. LLM 설정에서 활성화하세요.");
+            return emitter;
+        }
+        ChatAttachments.Parsed files = ChatAttachments.parse(rawAttachments);
+        if (!files.ok()) {
+            logger.warn("[AI-Chat-Attach] 첨부 거부 — {}, sessionId={}, by={}", files.code(), sessionId, AuthUtil.who(authentication));
+            SseJson.sendError(emitter, files.code(), files.error());
+            return emitter;
+        }
+        final List<Map<String, Object>> attachments = files.files();
         if (!attachments.isEmpty()) {
-            if (!llmConfig.isLlmFileAttachEnabled()) {
-                logger.warn("[AI-Chat-Attach] 첨부 거부 — FILE_ATTACH_DISABLED, sessionId={}", sessionId);
-                SseJson.sendError(emitter, "FILE_ATTACH_DISABLED", "파일 첨부 기능이 비활성화 상태입니다. LLM 설정에서 활성화하세요.");
-                return emitter;
-            }
-            boolean hasImage = false;
-            for (Map<String, Object> att : attachments) {
-                String mediaType = (String) att.get("mediaType");
-                String attName = (String) att.get("name");
-                boolean isImage = mediaType != null && mediaType.startsWith("image/");
-                boolean isText = isTextAttachment(mediaType, attName);
-                if (!isImage && !isText) {
-                    logger.warn("[AI-Chat-Attach] 첨부 거부 — FILE_TYPE_INVALID, sessionId={}, mediaType={}, name={}", sessionId, mediaType, attName);
-                    SseJson.sendError(emitter, "FILE_TYPE_INVALID", "이미지(JPEG/PNG/GIF/WEBP) 또는 텍스트/로그 파일만 첨부 가능합니다.");
-                    return emitter;
-                }
-                if (isImage) hasImage = true;
-                Number size = (Number) att.get("size");
-                if (size != null && size.longValue() > 5L * 1024 * 1024) {
-                    logger.warn("[AI-Chat-Attach] 첨부 거부 — FILE_TOO_LARGE, sessionId={}, size={}", sessionId, size.longValue());
-                    SseJson.sendError(emitter, "FILE_TOO_LARGE", "파일 크기는 5MB 이하여야 합니다.");
-                    return emitter;
-                }
-            }
             // 이미지 첨부는 Vision 지원 provider 가 필요(텍스트/로그 전용은 모든 provider 에서 본문 주입으로 처리)
-            if (hasImage && !llmConfig.isFileAttachCapable()) {
+            if (files.hasImage() && !llmConfig.isFileAttachCapable()) {
                 logger.warn("[AI-Chat-Attach] 첨부 거부 — FILE_ATTACH_UNSUPPORTED(image), sessionId={}, provider={}", sessionId, llmConfig.getLlmProvider());
                 SseJson.sendError(emitter, "FILE_ATTACH_UNSUPPORTED", "현재 LLM provider가 이미지 첨부(Vision)를 지원하지 않습니다. 텍스트/로그 파일은 첨부 가능합니다.");
                 return emitter;
             }
-            logger.info("[AI-Chat-Attach] 첨부 파일 {}개 검증 완료 — sessionId={}, provider={}, hasImage={}", attachments.size(), sessionId, llmConfig.getLlmProvider(), hasImage);
+            logger.info("[AI-Chat-Attach] 첨부 파일 {}개 검증 완료 — sessionId={}, provider={}, hasImage={}", attachments.size(), sessionId, llmConfig.getLlmProvider(), files.hasImage());
+        }
+
+        // 앞선 이력은 클라이언트 값을 쓰지 않는다 — 저장할 때 점검한 DB 값을 읽고, 클라이언트 목록은 몇 개를 쓸지만 정한다
+        int wantedHistory = parsed.messages().size() - 1;
+        List<Map<String, String>> messages = new ArrayList<>(wantedHistory == 0 ? List.of()
+                : ChatMessages.history(messageRepo.findBySessionIdOrderByCreatedAtAsc(sessionId), wantedHistory, guard::maskForDisplay));
+        messages.add(parsed.last());
+
+        String systemPrompt = llmConfig.getLlmChatSystemPrompt();
+        if (!context.trim().isEmpty()) {
+            systemPrompt += "\n\n아래는 사용자가 현재 보고 있는 힙 덤프 분석 결과입니다. "
+                + "이 데이터를 참고하여 질문에 답하세요:\n\n" + context;
+        }
+        // 총량 상한 — 저장·RAG·호출량 차감보다 앞(S8-005)
+        if (llmConfig.exceedsInputBudget(systemPrompt, parsed.last().get("content"), attachments)) {
+            logger.warn("[AI-Chat-Stream] action=reject code=INPUT_TOO_LONG sessionId={} contextLen={} by={}",
+                    sessionId, context.length(), AuthUtil.who(authentication));
+            SseJson.sendError(emitter, InputVerdict.CODE_TOO_LONG, llmConfig.inputTooLongMessage());
+            return emitter;
         }
 
         // 민감정보 입력 점검 — 저장·RAG·호출량 게이트보다 앞(거부돼도 호출량을 차감하지 않는다)
@@ -472,21 +485,20 @@ public class AiChatController {
             }
         }
 
-        String systemPrompt = llmConfig.getLlmChatSystemPrompt();
-        if (!context.trim().isEmpty()) {
-            systemPrompt += "\n\n아래는 사용자가 현재 보고 있는 힙 덤프 분석 결과입니다. "
-                + "이 데이터를 참고하여 질문에 답하세요:\n\n" + context;
-        }
         // RAG 컨텍스트 주입 (활성화 시 마지막 사용자 메시지로 검색)
         if (lastUserMsg != null) {
             String ragContext = ragService.fetchContextForLlm(lastUserMsg.get("content"));
-            if (!ragContext.isEmpty()) systemPrompt += ragContext;
+            // 서버가 덧붙이는 참고 자료는 자리가 없으면 그것만 뺀다 — 질문을 거부할 일은 아니다
+            if (!ragContext.isEmpty() && !llmConfig.exceedsInputBudget(systemPrompt + ragContext, lastUserMsg.get("content"), attachments)) {
+                systemPrompt += ragContext;
+            }
         }
         // OOM 컨텍스트 주입 (세션에 바인딩된 분석에 OOM 스레드가 감지된 경우)
         String sessionFilename = opt.get().getFilename();
         if (sessionFilename != null && !sessionFilename.isEmpty()) {
             String oomSection = analyzerService.buildOomPromptSection(sessionFilename);
-            if (!oomSection.isEmpty()) {
+            if (!oomSection.isEmpty()
+                    && !llmConfig.exceedsInputBudget(systemPrompt + "\n\n" + oomSection, lastUserMsg.get("content"), attachments)) {
                 systemPrompt += "\n\n" + oomSection;
                 logger.info("[AI-Chat-Stream] OOM context injected for session {} ({}): {} char(s)",
                     sessionId, sessionFilename, oomSection.length());
@@ -505,21 +517,20 @@ public class AiChatController {
         //   모든 사용자가 "system" 버킷을 공유하게 된다.
         new Thread(new org.springframework.security.concurrent.DelegatingSecurityContextRunnable(() -> {
             LlmGuardContext.bind(guardCtx);
+            StringBuilder fullText = new StringBuilder();
             try {
                 emitter.send(SseEmitter.event().name("start")
                     .data("{\"model\":\"" + (model != null ? model : "") + "\"}"));
 
-                // onChunk 로 받은 조각(이미 가린 값)을 이어 붙여 저장한다 — LlmConfigService 가 끝부분(홀드백)을
+                // fullText: onChunk 로 받은 조각(이미 가린 값)을 이어 붙여 저장한다 — LlmConfigService 가 끝부분(홀드백)을
                 // onDone 보다 먼저 onChunk 로 내보내므로 여기서 빠지지 않는다.
-                StringBuilder fullText = new StringBuilder();
-
                 llmConfig.callLlmChatStream(llmMessages, finalSystemPrompt, finalAttachments,
                     chunk -> {
                         try {
                             fullText.append(chunk);
                             emitter.send(SseEmitter.event().name("chunk").data(SseJson.chunk(chunk)));
                         } catch (Exception e) {
-                            logger.warn("[AI-Chat-Stream] Chunk 전송 실패 — sessionId={}", sid);
+                            throw new StreamCancelledException(e);   // 받을 사람이 없다 — LLM 연결까지 끊는다(S8-005)
                         }
                     },
                     (ft, latencyMs) -> {
@@ -575,9 +586,12 @@ public class AiChatController {
                         SseJson.sendError(emitter, errorCode, errorMsg);
                     }
                 );
+            } catch (StreamCancelledException gone) {
+                logger.info("[AI-Chat-Stream] action=cancelled reason=client-disconnect sessionId={} receivedChars={}", sid, fullText.length());
+                savePartialAnswer(sid, model, fullText.toString());
             } catch (Exception e) {
                 logger.error("[AI-Chat-Stream] 스트리밍 스레드 에러 — sessionId={}, error={}", sid, e.getMessage(), e);
-                SseJson.sendError(emitter, "INTERNAL_ERROR", e.getMessage());
+                SseJson.sendError(emitter, "INTERNAL_ERROR", PublicErrors.only(logger, "AI 응답을 처리하지 못했습니다", e));
             } finally {
                 LlmGuardContext.clear();
             }
@@ -587,32 +601,23 @@ public class AiChatController {
         return emitter;
     }
 
-    // ── 첨부 파일 타입 헬퍼 ──────────────────────────────────────
-
-    private static final Set<String> TEXT_ATTACH_EXTENSIONS = new HashSet<>(Arrays.asList(
-        ".log", ".txt", ".text", ".csv", ".tsv", ".json", ".xml", ".md", ".markdown",
-        ".yaml", ".yml", ".properties", ".conf", ".ini", ".out", ".trace", ".gc", ".diff", ".patch"));
-
-    /**
-     * 이미지가 아닌 텍스트/로그 계열 첨부 허용 판정. 브라우저가 .log 등에 빈/octet-stream MIME 을
-     * 주는 경우가 많아 MIME 과 확장자 기반 판정을 병행한다.
-     */
-    private static boolean isTextAttachment(String mediaType, String name) {
-        if (mediaType != null) {
-            String mt = mediaType.toLowerCase();
-            if (mt.startsWith("text/") || mt.equals("application/json") || mt.equals("application/xml")
-                || mt.equals("application/x-yaml") || mt.equals("application/yaml")
-                || mt.equals("application/x-ndjson")) {
-                return true;
-            }
+    /** 브라우저가 떠난 뒤 — 그때까지 받은(이미 가린) 답을 남긴다. 다시 열면 질문만 있고 답이 없는 대화가 되지 않게. */
+    private void savePartialAnswer(Long sessionId, String model, String text) {
+        if (text.isBlank()) return;
+        try {
+            AiChatMessage m = new AiChatMessage();
+            m.setSessionId(sessionId);
+            m.setRole("assistant");
+            m.setContent(text + "\n\n(연결이 끊겨 여기까지만 받았습니다)");
+            messageRepo.save(m);
+            sessionRepo.findById(sessionId).ifPresent(s -> {
+                s.setMessageCount(s.getMessageCount() + 1);
+                if (model != null) s.setModel(model);
+                sessionRepo.save(s);
+            });
+        } catch (RuntimeException e) {
+            logger.warn("[AI-Chat-Stream] 중단된 답변 저장 실패 — sessionId={}", sessionId, e);
         }
-        if (name != null) {
-            String n = name.toLowerCase();
-            for (String ext : TEXT_ATTACH_EXTENSIONS) {
-                if (n.endsWith(ext)) return true;
-            }
-        }
-        return false;
     }
 
     // ── 권한 헬퍼 ───────────────────────────────────────────────

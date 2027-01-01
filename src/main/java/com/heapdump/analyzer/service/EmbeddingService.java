@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -160,7 +161,7 @@ public class EmbeddingService {
             return result;
         } catch (Exception e) {
             result.put("success", false);
-            result.put("error", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            result.put("error", PublicErrors.forViewer(logger, "임베딩 연결 실패", e));
             return result;
         }
     }
@@ -224,8 +225,7 @@ public class EmbeddingService {
             return result;
         } catch (Exception e) {
             result.put("success", false);
-            result.put("error", "[" + e.getClass().getSimpleName() + "] "
-                    + (e.getMessage() == null ? "" : e.getMessage()));
+            result.put("error", PublicErrors.forViewer(logger, "사이드카 연결 실패", e));
             return result;
         }
     }

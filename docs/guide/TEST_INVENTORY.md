@@ -1,6 +1,8 @@
 # 단위 테스트 영역별 내역
 
-CLAUDE.md 의 Build 절에서 분리한 목록(2026-11-03). 전체 건수는 `mvn test` 기준 2044건(라이브 4건·PS 가이드 원본 샘플 1건 skip). 병렬로 돌리려면 `mvn test -DforkCount=3 -DreuseForks=true`.
+CLAUDE.md 의 Build 절에서 분리한 목록(2026-11-03). 전체 건수는 `mvn test` 기준 2076건(라이브 4건·PS 가이드 원본 샘플 1건 skip). 병렬로 돌리려면 `mvn test -DforkCount=3 -DreuseForks=true`.
+
+(**보안 조치 S6-005·006·009 · S8-005·006 32**(2027-01-01, BACKEND_NOTES.md 함정 151~153 · LLM_RAG.md 함정 154·155 — 삭제 실패 7 `HeapDeleteFailureTest` 4 · `CoreDumpRevisionTest` 1 · `ThreadDumpAnalyzerServiceTest` 1 · `SosReportAnalyzerServiceTest` 1 / 예외 문구 6 `PublicErrorsTest` 4 · `ExceptionMessageLeakGuardTest` 2 / 역할별 설정 응답 2 `SettingsSecretMaskRoleTest` / 채팅 입력 17 `ChatInputParsingTest` 4 · `LlmInputLimitTest` 5 · `AiChatGuardFlowTest` 6 · `AiChatPromptSecurityFlowTest` 2))
 
 (**설정 화면 하단 저장 바·이탈 경고 5**(2026-12-25, FRONTEND.md 함정 149 — `SettingsSaveBarTest`: 바가 설정 패널 안에 있음 1 · 일반 사용자 화면엔 없음 1 · 경고 판정 공유와 세션 만료 예외 1 · 저장 단위별 기준값 배선 1 · 시크릿 칸 자동 채움 차단 1))
 

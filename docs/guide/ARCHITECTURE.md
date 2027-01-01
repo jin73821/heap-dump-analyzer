@@ -55,6 +55,8 @@
 **Utils:**
 - `AuthUtil.isAdmin(Authentication)` — static, 모든 컨트롤러 공용
 - `UniqueNames` — 겹친 이름에 시각을 붙이는 규칙과 저장소별 '이미 쓰이는 이름' 판정 · `StoreFiles.moveNoReplace` — 저장소로 옮기는 원자적 이동 · `DuplicateNameException` — 409 용 제안 이름 (2026-12-23, 함정 145). 전송 전 확인 API 는 `UploadNameController`
+- `PublicErrors` — 응답에 실을 오류 문구(사용자용이면 그대로, 아니면 고정 문구 + 오류 번호) · `UserFacing`/`UserFacingException`/`UserFacingIOException` — 사용자에게 보여도 되는 예외 표지 · `FileDeletes` — 삭제와 실패 알림 (2027-01-01, 함정 151·152)
+- `ChatMessages`·`ChatAttachments` — 채팅 요청의 역할·개수·첨부 크기 검사 · `StreamCancelledException` — 받는 쪽이 끊긴 스트림 (2027-01-01, 함정 154·155)
 - `FilenameValidator.validate(name)` — null/empty/../slash/null byte 차단 + 확장자 whitelist
 - `FormatUtils.formatBytes(long)` — 통일 포맷 (controller/service/model 모두 위임)
 - `HttpHeaderValues` (2026-10-29) — **파일명이 들어가는 응답 헤더 값의 단일 출처**: `attachment/inline/contentDisposition(type,name)` → `filename="ASCII 대체값"; filename*=UTF-8''…`(RFC 5987 자체 인코더 — `URLEncoder` 금지) · `pathSegment(name)` → `redirect:` 경로 인코딩. 결과는 언제나 순수 ASCII. 다운로드 7곳·리다이렉트 9곳이 쓴다 — **파일명을 헤더·`redirect:` 에 직접 붙이지 말 것**(함정 71, `DownloadFrontContractTest.serverSourcesUseHelper` 가 소스를 훑는다)

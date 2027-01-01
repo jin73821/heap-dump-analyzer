@@ -1,5 +1,6 @@
 package com.heapdump.analyzer.service;
 
+import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.model.SosReportResult;
 import com.heapdump.analyzer.util.ProcessTrees;
 import org.slf4j.Logger;
@@ -118,7 +119,7 @@ public final class XsosRunner {
             return x;
         } catch (IOException e) {
             x.setStatus("FAILED");
-            x.setMessage("xsos 를 실행하지 못했습니다: " + e.getMessage());
+            x.setMessage(PublicErrors.text(logger, "xsos 를 실행하지 못했습니다", e));
             return x;
         } catch (InterruptedException e) {
             if (p != null) ProcessTrees.destroyTree(p, logger, "xsos-interrupted");

@@ -225,7 +225,7 @@ final class ThreadDumpAnalyzer {
         } catch (ThreadDumpException e) {
             throw e;
         } catch (RuntimeException | StackOverflowError e) {
-            diag.getRuleFailures().add(new ThreadDumpResult.RuleFailure(name, e.getClass().getSimpleName() + ": " + e.getMessage()));
+            diag.getRuleFailures().add(new ThreadDumpResult.RuleFailure(name, e.getClass().getSimpleName()));
             logger.warn("[ThreadDump] action=rule-failed rule={} — {}", name, e.toString(), e);
         }
     }
