@@ -2,6 +2,7 @@ package com.heapdump.analyzer.service;
 
 import com.heapdump.analyzer.util.PublicErrors;
 import com.heapdump.analyzer.util.StoreFiles;
+import com.heapdump.analyzer.util.UserFacingException;
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.GcLogResult;
 import com.heapdump.analyzer.model.entity.AnalysisHistoryEntity;
@@ -892,8 +893,10 @@ public class GcLogAnalyzerService {
      * {@link #submitAnalysis} 가 저장된 구성을 그대로 이어 붙여 분석한다.
      * <p>⚠ 호스트네임을 요구하지 않는다 — 묶기는 분석이 아니다(함정 66).
      * <p>한 그룹이 실패해도 나머지는 묶는다. 업로드 직후 배치라 전부 잃으면 사용자가 손으로 다시 해야 한다.
+     * <p>⚠ 메서드 전체를 {@code synchronized} 로 되돌리지 말 것 — 파일을 읽는 동안({@link #probe}) 모든 사용자의
+     * {@link #submitAnalysis} 가 막힌다(보안 조치 S7-003). 묶는 순간에만 잠그고 상태를 다시 확인한다.
      */
-    public synchronized AutoGroupResult autoGroup(List<String> filenames, String who, boolean apply) {
+    public AutoGroupResult autoGroup(List<String> filenames, String who, boolean apply) {
         List<Map<String, String>> skipped = new ArrayList<>();
         List<GcLogGroupPlanner.Probe> probes = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
@@ -931,7 +934,10 @@ public class GcLogAnalyzerService {
             List<String> members = new ArrayList<>(g.members());
             members.remove(g.representative());
             try {
-                linkCombined(g.representative(), members, who, "auto");
+                synchronized (this) {
+                    requireStillGroupable(g.members());
+                    linkCombined(g.representative(), members, who, "auto");
+                }
                 String name = repository.findByFilename(g.representative())
                         .map(GcLogAnalysisEntity::getAnalysisName).orElse(null);
                 outcomes.add(new GroupOutcome(g, true, null, name));
@@ -946,6 +952,15 @@ public class GcLogAnalyzerService {
         logger.info("[GcLog] action=autogroup files={} groups={} linked={} singles={} skipped={} apply={} by={}",
                 probes.size(), plan.groups().size(), linked, plan.singles().size(), skipped.size(), apply, who);
         return new AutoGroupResult(outcomes, plan.singles(), plan.singleReasons(), skipped);
+    }
+
+    /** 판정하는 동안 누가 분석하거나 묶은 파일이 있으면 그 묶음은 건너뛴다 — 잠금을 쥔 채 부른다. */
+    private void requireStillGroupable(List<String> names) {
+        for (String name : names) {
+            if (skipReason(repository.findByFilename(name).orElse(null)) != null) {
+                throw new UserFacingException("그 사이 상태가 바뀐 파일이 있습니다: " + name);
+            }
+        }
     }
 
     /** 자동 판정 대상에서 뺄 이유. 대상이면 null. */

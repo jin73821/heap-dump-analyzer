@@ -210,7 +210,7 @@ public class SosReportAnalyzerService {
         File target = fileOf(safe);
         if (target.exists()) throw new UploadRejectedException("DUPLICATE_NAME", 409, "같은 이름의 sosreport 가 이미 있습니다: " + safe);
         File tmpDir = tmpDir();
-        if (!tmpDir.isDirectory() && !tmpDir.mkdirs()) throw new IOException("임시 디렉토리를 만들 수 없습니다: " + tmpDir);
+        if (!tmpDir.mkdirs() && !tmpDir.isDirectory()) throw new IOException("임시 디렉토리를 만들 수 없습니다: " + tmpDir);
         File tmp = new File(tmpDir, UUID.randomUUID() + ".part");
         try {
             body.transferTo(tmp);
@@ -229,7 +229,7 @@ public class SosReportAnalyzerService {
 
     private void moveIntoStore(File tmp, File target, String safe) throws IOException {
         File dir = dumpFilesDir();
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
+        if (!dir.mkdirs() && !dir.isDirectory()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
         try {
             StoreFiles.moveNoReplace(tmp.toPath(), target.toPath());      // 동시에 같은 이름이 올라오면 뒤쪽이 진다
         } catch (FileAlreadyExistsException e) {
@@ -408,7 +408,7 @@ public class SosReportAnalyzerService {
             };
             File archive = fileOf(filename);
             File tmp = tmpDir();
-            if (!tmp.isDirectory() && !tmp.mkdirs()) throw new IOException("임시 디렉토리를 만들 수 없습니다: " + tmp);
+            if (!tmp.mkdirs() && !tmp.isDirectory()) throw new IOException("임시 디렉토리를 만들 수 없습니다: " + tmp);
             long free = tmp.getUsableSpace();
             long need = config.getSosReportExtractMinFreeBytes();
             if (free < need) {

@@ -23,8 +23,8 @@ public final class UnifiedGcLogParser implements GcLogParser {
 
     private static final int MAX_OPEN = 64;
 
-    /** 괄호 내용 — {@code (System.gc())} 처럼 한 단계 중첩을 허용한다. */
-    private static final String P = "(?:[^()]|\\([^()]*\\))*";
+    private static final String P = GcLogSupport.PAREN_BODY;
+    private static final String NUM = "(\\d++(?:\\.\\d++)?+)";
     private static final Pattern GC_ID = Pattern.compile("^GC\\((\\d+)\\) (.*)$");
     private static final Pattern UPTIME_S = Pattern.compile("^(\\d+(?:\\.\\d+)?)s$");
     private static final Pattern MILLIS = Pattern.compile("^(\\d+)ms$");
@@ -37,12 +37,16 @@ public final class UnifiedGcLogParser implements GcLogParser {
      * 예: {@code Pause Young (Normal) (G1 Evacuation Pause) 14M->2M(258M) 3.363ms},
      * {@code Pause Full (Ergonomics) 100M->50M(258M) 120.5ms}, {@code Concurrent Mark Cycle 45.1ms},
      * ZGC {@code Garbage Collection (Allocation Rate) 1024M(50%)->512M(25%)}.
+     *
+     * <p>⚠ 이름·크기·소요 사이의 공백을 <b>한 곳에서만</b> 먹어야 한다(보안 조치 S7-003, 함정 157). 이름이
+     * {@code [A-Za-z ]*?} 로 끝 공백까지 먹을 수 있으면 {@code \s+}·{@code \s*} 와 나눠 갖는 경우의 수가 세제곱이 되어,
+     * 공백 4천 자짜리 한 줄이 2분 가까이 돈다. 그래서 이름은 낱말 단위로 먹고, 괄호 바로 앞의 남는 공백만 따로 받는다.
      */
     private static final Pattern EVENT_MSG = Pattern.compile(
-            "^(Pause [A-Za-z][A-Za-z ]*?|Concurrent [A-Za-z][A-Za-z ]*?|Garbage Collection|Major Collection|Minor Collection)"
-            + "((?: \\(" + P + "\\))*)"
-            + "(?:\\s+(\\d+(?:\\.\\d+)?)([KMGTB])(?:\\(\\d+%\\))?->(\\d+(?:\\.\\d+)?)([KMGTB])(?:\\((\\d+(?:\\.\\d+)?)([KMGTB])\\))?(?:\\(\\d+%\\))?)?"
-            + "\\s*(?:(\\d+(?:\\.\\d+)?)ms)?\\s*$");
+            "^((?:Pause|Concurrent) [A-Za-z]++(?: ++[A-Za-z]++)*+(?: +(?= \\())?|Garbage Collection|Major Collection|Minor Collection)"
+            + "((?: \\(" + P + "\\))*+)"
+            + "(?:\\s++" + NUM + "([KMGTB])(?:\\(\\d++%\\))?+->" + NUM + "([KMGTB])(?:\\(" + NUM + "([KMGTB])\\))?+(?:\\(\\d++%\\))?+)?+"
+            + "\\s*+(?:" + NUM + "ms)?+\\s*+$");
     private static final Pattern PAREN = Pattern.compile("\\((" + P + ")\\)");
     private static final Pattern REGIONS = Pattern.compile("^(Eden|Survivor|Old|Humongous|Archive) regions: (\\d+)->(\\d+)(?:\\((\\d+)\\))?");
     private static final Pattern GEN = Pattern.compile(

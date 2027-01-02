@@ -1,5 +1,62 @@
 # Heap Dump Analyzer — 변경 이력 (CHANGELOG)
 
+## [2027-01-02] v2.8.3 — 거부 이유를 화면에 제대로 표시
+
+**요청:** "거부, 중단시 프론트에 에러 내용이 표시됩니까?" → "진행하고 2.8.3으로 배포 및 재기동 하세요."
+
+**버전:** 2.8.2 → **2.8.3** · **2027-01-02 15:55 운영 반영**(미커밋) · 테스트 2113건(새 3건, skip 5) — 통과. 아래 폴더 수정 뒤에는 관련 시험(스레드 덤프·sosreport·같은 이름 업로드)만 다시 돌렸다.
+
+- **AI 채팅(결과 화면·AI 채팅 화면):** 상한을 넘으면 "네트워크 오류: HTTP 413" 대신 "대화나 첨부가 너무 큽니다. 새 대화를 시작하거나 첨부를 줄여 주세요."
+- **계정 신청:** 서버가 `error` 로 준 이유를 보여 준다("요청 내용이 너무 큽니다.").
+- **힙 분석 대기열 거부:** 제목이 "분석을 시작하지 못했습니다"이고 "파일 확인 단계에서 실패"가 붙지 않는다. 서버가 `notStarted` 로 구분해 보낸다.
+- **첫 동시 업로드 오류(함께 고침):** 임시·저장 폴더가 아직 없을 때 스레드 덤프나 sosreport 를 동시에 올리면 한쪽이 "임시 디렉토리를 만들 수 없습니다"로 실패했다. `UploadSameNameTest` 가 가끔 실패하던 원인이다.
+- **대상 파일:** `AnalysisProgress` · `HeapDumpAnalyzerService` · `ThreadDumpAnalyzerService` · `SosReportAnalyzerService` · `common.js`·`analyze.js` · `ai-chat.html`·`analyze.html`·`login.html`·`progress.html`·`account-memo.html`·`banner.html`·`index.html` · `pom.xml` · 시험 `RejectMessageFrontTest`(신규)·`HeapAnalysisQueueTest`
+- **확인:** 헤드리스 Chrome 에서 템플릿과 JS 를 흉내 서버에 붙여 네 화면의 문구를 확인했다. 운영에 로그인해 보지는 않았다.
+
+## [2027-01-02] 보안 조치 — 앱을 멈추게 하던 요청 네 가지 (S7-001 · S7-002 · S7-004 · S7-006, 함께 S7-013)
+
+**요청:** "S7-002, S7-001, S7-004, S7-006를 개선 진행하세요."
+
+**버전:** 2.8.2 유지 · **2027-01-02 15:04 운영 반영**(미커밋) · 테스트 2110건(새 21건, skip 5) — 두 묶음으로 나눠 실행, `UploadSameNameTest` 2건이 동시 실행 중 실패했고 단독 재실행은 14건 모두 통과(전부터 있던 불안정)
+
+- **요청 본문 상한(S7-002):** 계정 신청 16KB · 폼 64KB · 일반 API 4MB · 메모·누수 규칙 가져오기 16MB · 채팅 8MB(첨부가 켜져 있으면 세션 채팅 32MB). 넘으면 413. 길이를 밝히지 않은 요청은 읽는 도중 끊는다.
+- **힙 분석 대기열(S7-001·013):** 차면 "대기 중인 분석이 많아 지금은 시작할 수 없습니다"로 거부한다. 종전엔 웹 요청 스레드가 묶였다. 없는 파일은 대기열에 넣지 않고, 같은 파일을 동시에 요청해도 하나만 실행한다. 시작 전에 취소하면 대기 건수와 자리가 바로 돌아온다.
+- **스레드 덤프 형식 확인(S7-004):** 따옴표가 반복되는 줄도 길이에 비례하는 시간에 판정하고, 60초에 끊는다. 조작한 1GB 가 약 53분(계산)에서 7.8초(실측)가 됐다.
+- **gdb 출력(S7-006):** 스택은 스레드마다 1,000프레임, 출력은 섹션 3MB·전체 8MB 까지만 받고, 줄였으면 결과의 신뢰도 경고에 표시한다. 재귀로 죽은 코어가 60초에 끝나지 않던 것이 0.6초에 끝난다.
+- **대상 파일:** 신규 `RequestBodyLimitFilter`·`RequestBodyLimitConfig`·`RequestBodyTooLargeException`·`GdbOutputCollector` · 수정 `GlobalExceptionHandler`·`HeapDumpAnalyzerService`·`ThreadDumpFormatDetector`·`ThreadDumpAnalyzerService`·`CoreDumpAnalyzerService`·`core-dump-progress.js`·`core-dump/progress.html` · 시험 4종 신규 · 함정 158~161(`AUTH_SECURITY.md`·`BACKEND_NOTES.md`·`THREAD_DUMP.md`) · `TEST_INVENTORY.md` · `CLAUDE.md` · 보안 문서
+- **확인하지 않은 것:** 로그인이 필요한 힙·코어 분석 화면은 직접 열어 보지 않았다.
+
+## [2027-01-01] 보안 조치 — 조작한 GC 로그 한 줄이 분석을 멈추던 문제 (S7-003)
+
+**요청:** "S7-003 조치 진행하세요."
+
+**버전:** 2.8.2 유지 · **2027-01-01 15:01 운영 반영**(미커밋) · `mvn test` 2089건(새 10건, skip 5) — 실패 0
+
+- **정규식:** 공백·숫자·괄호가 길게 이어져도 입력 길이에 비례하는 시간에 끝나게 고쳤다. 종전에 한 줄도 110초 안에 못 끝내던 줄 2,000개가 0.95초에 끝난다. 긴 괄호에서 나던 `StackOverflowError` 도 없어졌다.
+- **시간 제한·취소:** 2,000줄마다에 더해 1초마다 확인한다.
+- **자동 묶기:** 파일을 읽는 동안 다른 사용자의 분석 시작을 막지 않는다. 판정하는 사이 분석되거나 묶인 파일이 있으면 그 묶음은 건너뛰고 이유를 보여 준다.
+- **분석 결과는 그대로다:** 고치기 전 정규식과 무작위 100만 건을 대조했고, 실제·시험용 로그 32개의 결과도 같았다.
+- **대상 파일:** `UnifiedGcLogParser` · `Jdk8GcLogParser` · `GcLogSupport` · `GcLogEngine` · `GcLogAnalyzerService` · 시험 `GcLogRegexCostTest`(신규)·`GcLogGroupLinkServiceTest` · `GC_LOG.md`(함정 157) · `TEST_INVENTORY.md` · `CLAUDE.md` · 보안 문서
+- **확인하지 않은 것:** 로그인이 필요한 GC 로그 화면은 직접 열어 보지 않았다.
+
+## [2027-01-01] 보안 조사 S7 (안정성·자원 고갈) 완료 — 코드 변경 없음
+
+**요청:** "S7 조사 진행하세요."
+
+- **결과:** 상 0 · 중 6 · 하 11 · 정보 3. 결과 문서는 나머지 항목 조치 뒤 공개한다. 조치한 항목은 위에 따로 적었다.
+- **대상 파일:** `docs/security/SECURITY_REVIEW_PLAN.md`(진행표) · `docs/CHANGELOG.md`
+
+## [2027-01-01] 보안 조치 — Prompt Security APP-ID 재입력 · 검사하지 못한 첨부 거부 (S8-009 · S8-010)
+
+**요청:** "사내 hosts에 내부 주소를 등록할 예정입니다. 남은 코드 조치 두개 진행하세요."
+
+**버전:** 2.8.2 유지 · **2027-01-01 13:23 운영 반영**(미커밋) · `mvn test` 2079건(새 3건, skip 5) — 실패 0
+
+- **APP-ID(S8-010):** Prompt Security 주소의 서버(프로토콜·호스트·포트)를 바꾸면 APP-ID 를 다시 입력해야 저장과 연결 시험이 된다. 같은 서버의 경로 변경, 사용 토글, 다른 항목 저장은 그대로다. `hosts` 에서 같은 이름의 주소만 바꾸는 것도 해당하지 않는다.
+- **첨부(S8-009):** 내용을 풀 수 없는 첨부는 검사를 건너뛰지 않고 거부한다.
+- **대상 파일:** `PromptSecurityService` · `PromptSecurityAdminController` · `LlmConfigService`(서버 비교 함수 공개) · `llm-settings.html` · `prompt-security-admin.js`(주석) · 테스트 2종 · `LLM_RAG.md`(함정 156) · `TEST_INVENTORY.md` · `CLAUDE.md` · 보안 문서
+- **확인:** 가짜 PS 서버 두 대로 단위 테스트했다. 실제 사내 PS 로는 확인하지 않았다.
+
 ## [2027-01-01] 보안 조치 — 삭제 실패 표시 · 예외 문구 · 설정 조회 범위 · 채팅 입력 상한과 역할 검사 (S6-005 · S6-006 · S6-009 · S8-005 · S8-006)
 
 **요청:** "S6-005·006·009, S8-005·006 개선 진행하세요."

@@ -29,12 +29,12 @@ Always respond in Korean (한국어). Code and technical identifiers remain in E
 
 | 문서 | 함정 번호 |
 |---|---|
-| `FRONTEND.md` | 4 · 6 · 7 · 8 · 11 · 12 · 13 · 14 · 17 · 18 · 19 · 22 · 23 · 26 · 30 · 33 · 35 · 36 · 59 · 65 · 92 · 96 · 97 · 102 · 111 · 112 · 116 · 119 · 123 · 136 · 149 |
-| `AUTH_SECURITY.md` | 1 · 2 · 3 · 15 · 21 · 27 · 38 · 47 · 69 · 70 · 93 · 99 · 104 · 105 · 106 · 108 · 120 · 122 · 129 · 130 · 132 · 135 |
-| `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 · 98 · 100 · 101 · 103 · 107 · 109 · 113 · 114 · 115 · 117 · 118 · 133 · 134 · 144 · 145 · 151 · 152 · 153 |
-| `LLM_RAG.md` | 31 · 32 · 39 · 40 · 41 · 42 · 43 · 44 · 81 · 82 · 83 · 84 · 85 · 86 · 87 · 88 · 89 · 94 · 110 · 124 · 125 · 126 · 127 · 128 · 131 · 146 · 147 · 148 · 150 · 154 · 155 |
-| `GC_LOG.md` | 49 · 50 · 51 · 52 · 53 · 54 · 55 · 57 · 58 · 60 · 61 · 62 · 63 · 64 · 66 · 67 · 68 · 121 |
-| `THREAD_DUMP.md` | 72 · 73 · 74 · 75 · 76 · 77 · 78 · 79 · 80 · 90 · 91 · 95 |
+| `FRONTEND.md` | 4 · 6 · 7 · 8 · 11 · 12 · 13 · 14 · 17 · 18 · 19 · 22 · 23 · 26 · 30 · 33 · 35 · 36 · 59 · 65 · 92 · 96 · 97 · 102 · 111 · 112 · 116 · 119 · 123 · 136 · 149 · 162 |
+| `AUTH_SECURITY.md` | 1 · 2 · 3 · 15 · 21 · 27 · 38 · 47 · 69 · 70 · 93 · 99 · 104 · 105 · 106 · 108 · 120 · 122 · 129 · 130 · 132 · 135 · 158 |
+| `BACKEND_NOTES.md` | 5 · 9 · 10 · 16 · 20 · 24 · 25 · 28 · 29 · 34 · 37 · 45 · 46 · 48 · 56 · 71 · 98 · 100 · 101 · 103 · 107 · 109 · 113 · 114 · 115 · 117 · 118 · 133 · 134 · 144 · 145 · 151 · 152 · 153 · 159 · 161 |
+| `LLM_RAG.md` | 31 · 32 · 39 · 40 · 41 · 42 · 43 · 44 · 81 · 82 · 83 · 84 · 85 · 86 · 87 · 88 · 89 · 94 · 110 · 124 · 125 · 126 · 127 · 128 · 131 · 146 · 147 · 148 · 150 · 154 · 155 · 156 |
+| `GC_LOG.md` | 49 · 50 · 51 · 52 · 53 · 54 · 55 · 57 · 58 · 60 · 61 · 62 · 63 · 64 · 66 · 67 · 68 · 121 · 157 |
+| `THREAD_DUMP.md` | 72 · 73 · 74 · 75 · 76 · 77 · 78 · 79 · 80 · 90 · 91 · 95 · 160 |
 | `SOSREPORT.md` | 137 · 138 · 139 · 140 · 141 · 142 · 143 |
 
 새 규약·함정은 해당 영역 문서에 넣는다. 함정은 마지막 번호 다음 번호를 쓰고 위 색인에도 추가한다. 소스 주석이 번호로 참조하므로 **기존 번호를 바꾸거나 재사용하지 말 것.**
@@ -59,11 +59,11 @@ Java Spring Boot **4.1.3** + Java **17** (런타임 OpenJDK 21) 웹앱. 분석 �
 
 ```bash
 mvn clean package -DskipTests           # 빌드 (10~13초)
-mvn test                                 # 단위 테스트 전체 2076건 (라이브 4건·PS 가이드 원본 샘플 1건 기본 skip, 약 80초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
+mvn test                                 # 단위 테스트 전체 2113건 (라이브 4건·PS 가이드 원본 샘플 1건 기본 skip, 약 80초). 영역별 내역은 docs/guide/TEST_INVENTORY.md
 mvn test -Dtest=HttpHeaderValuesTest     # 단일 클래스
 mvn test -Dtest='HttpHeaderValuesTest#메서드명'   # 단일 메서드
 mvn test -Dtest=ChromaLiveIntegrationTest -Dchroma.live=true   # Chroma 라이브 통합 (실행 중인 Chroma 스택 필요)
-java -jar target/heap-analyzer-2.8.2.jar   # 버전은 pom.xml <version>과 항상 일치
+java -jar target/heap-analyzer-2.8.3.jar   # 버전은 pom.xml <version>과 항상 일치
 bash restart.sh                          # 운영(18080) 재기동
 ```
 
@@ -113,6 +113,7 @@ Spring MVC + JPA + MariaDB. **하이브리드 저장**: 메타데이터 + 분석
 - **새 ADMIN 변경 API:** `SecurityConfig` authorize 에 넣는다. CSRF 는 2026-12-12 부터 POST/PUT/PATCH/DELETE 전부에 저절로 걸린다 — **GET 인데 작업을 시작하는 경로만 `STATE_CHANGING_GET_PATHS` 에 추가**한다. 관리·변경 작업은 `[Domain] action=… by={who}` 감사 로그를 남긴다(AUTH_SECURITY.md 'CSRF').
 - **저장소(`dumpfiles/`)로 옮길 땐 `util/StoreFiles.moveNoReplace`, 겹친 이름을 바꿀 땐 `util/UniqueNames` 만 쓴다.** `Files.move` 는 `REPLACE_EXISTING` 이 없어도 동시 이동에서 덮어쓴다. 새 업로드 화면은 `/js/upload-name.js` 로 전송 전에 이름을 확인한다 (함정 145).
 - **새 업로드(MultipartFile) API 는 `MultipartGuardFilter.UPLOAD_PATHS` 에도 넣는다.** 안 넣으면 415 로 막힌다 (AUTH_SECURITY.md 'multipart 가드').
+- **로그인 없이 부르는 JSON API 나 4MB 넘는 JSON 본문을 받는 API 는 `RequestBodyLimitFilter` 에 경로를 넣는다.** 안 넣으면 4MB 를 넘을 때 413 이다 (함정 158).
 - **아카이브(tar·xz·gz)를 풀거나 읽는 새 코드는 `util/SafeArchive` 를 거친다.** 받은 순서대로 한 번에 풀면 링크를 거쳐 루트 밖에 쓰인다 (함정 138). **실제 sosreport·덤프를 테스트 픽스처로 커밋하지 않는다** (함정 142).
 - **올린 파일을 외부 도구에 먹일 땐 그 도구가 입력을 실행하지 않는지 먼저 확인한다.** xsos 는 sosreport 안의 파일을 `source`·`eval` 한다 — `XsosRunner` 의 bubblewrap 격리를 벗기거나 끄는 설정을 만들지 말 것 (함정 143).
 - **원격 수집 종류를 추가하면 `RemoteDumpService` 의 종류별 분기를 모두 고친다.** 모르는 종류는 힙 저장소로 들어간다 (함정 141).

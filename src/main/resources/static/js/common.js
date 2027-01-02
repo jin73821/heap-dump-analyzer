@@ -145,6 +145,17 @@
     }
 
     /**
+     * AI 채팅 전송이 HTTP 오류로 끝났을 때의 Error. 사용자가 고칠 수 있는 원인이면 userMessage 를 단다 —
+     * 413(본문 상한 초과)을 '네트워크 오류' 로 보이면 같은 내용을 계속 다시 보내게 된다.
+     */
+    Common.chatHttpError = function (status) {
+        var err = new Error('HTTP ' + status);
+        err.status = status;
+        if (status === 413) err.userMessage = '대화나 첨부가 너무 큽니다. 새 대화를 시작하거나 첨부를 줄여 주세요.';
+        return err;
+    };
+
+    /**
      * fetch 옵션에 CSRF 헤더 자동 부착.
      * @example Common.fetchJSON('/api/x', { method: 'POST', body: '...' })
      */

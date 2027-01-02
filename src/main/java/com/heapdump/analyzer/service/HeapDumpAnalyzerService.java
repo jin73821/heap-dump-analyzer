@@ -98,7 +98,7 @@ public class HeapDumpAnalyzerService {
     private final ObjectMapper    objectMapper = new ObjectMapper();
 
     // 비동기 실행 스레드 풀 (application.properties에서 설정, @PostConstruct에서 초기화)
-    private ExecutorService executor;
+    private java.util.concurrent.ThreadPoolExecutor executor;
 
     // 분석 동시 실행 제한: 한 번에 1개만 실행, 나머지는 큐 대기
     private final java.util.concurrent.Semaphore analysisSemaphore = new java.util.concurrent.Semaphore(1);
@@ -268,17 +268,8 @@ public class HeapDumpAnalyzerService {
         executor = new java.util.concurrent.ThreadPoolExecutor(
                 core, max, 60L, TimeUnit.SECONDS,
                 new java.util.concurrent.LinkedBlockingQueue<>(queue),
-                (r, ex) -> {
-                    logger.error("[ThreadPool] ★ 스레드 풀 고갈! 태스크가 거부되었습니다. "
-                            + "active={}, poolSize={}, queueSize={}, completedTasks={}",
-                            ex.getActiveCount(), ex.getPoolSize(),
-                            ex.getQueue().size(), ex.getCompletedTaskCount());
-                    logger.error("[ThreadPool] → application.properties의 analysis.thread-pool 설정을 늘려주세요.");
-                    // CallerRunsPolicy 대체: 호출 스레드(Tomcat)에서 직접 실행하여 태스크 유실 방지
-                    if (!ex.isShutdown()) {
-                        r.run();
-                    }
-                });
+                // 가득 차면 거부한다. 종전엔 요청 스레드(Tomcat)에서 직접 실행해, 분석 슬롯을 기다리는 동안 웹 스레드가 모두 묶였다(S7-001)
+                new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
     }
 
     // ── 시작 시 디스크 결과 복원 ──────────────────────────────────
@@ -2973,290 +2964,339 @@ public class HeapDumpAnalyzerService {
     public Future<?> analyzeWithProgress(String filename, SseEmitter emitter) {
         final String safe = new File(filename).getName();
 
-        // 동일 파일 중복 분석 방지: 이미 실행 중인 태스크가 있으면 즉시 ALREADY_ANALYZING 전송 후 종료
-        Future<?> existingTask = activeTasks.get(safe);
-        if (existingTask != null && !existingTask.isDone()) {
-            logger.info("[Analysis] Duplicate blocked: {} is already in progress", safe);
-            try {
-                emitter.send(SseEmitter.event().name("progress")
-                        .data(objectMapper.writeValueAsString(AnalysisProgress.alreadyAnalyzing(safe))));
-                emitter.complete();
-            } catch (Exception e) {
-                try { emitter.completeWithError(e); }
-                catch (Exception completeErr) { logger.debug("[Analysis] 중복 안내 SSE 종료 실패: {}", completeErr.toString()); }
+        // 없는 파일은 대기열에 넣지 않는다 — 넣으면 슬롯을 기다린 뒤에야 없다는 것을 안다(S7-001)
+        if (!isInProgress(safe) && !hasAnalysisSource(safe)) {
+            logger.info("[Analysis] Rejected: {} — 파일 없음", safe);
+            closeWith(emitter, AnalysisProgress.error(safe, "파일을 찾을 수 없습니다: " + safe));
+            return null;
+        }
+
+        // 등록(putIfAbsent)이 제출보다 먼저다 — 확인하고 제출한 뒤에 등록하면 동시 요청이 둘 다 실행된다(S7-013)
+        final java.util.concurrent.atomic.AtomicBoolean claimed = new java.util.concurrent.atomic.AtomicBoolean();
+        final Future<?>[] self = new Future<?>[1];
+        java.util.concurrent.FutureTask<Void> task = new java.util.concurrent.FutureTask<>(() -> {
+            if (claimed.compareAndSet(false, true)) runAnalysisTask(safe, emitter, self[0]);
+        }, null) {
+            /** 시작하기 전에 취소된 작업은 본문의 finally 가 돌지 않는다 — 대기 건수·등록·대기열 자리를 여기서 돌려준다. */
+            @Override protected void done() {
+                if (!claimed.compareAndSet(false, true)) return;
+                queueSize.decrementAndGet();
+                activeTasks.remove(safe, this);
+                executor.remove(this);
+                completeQuietly(emitter);
             }
-            return null;  // cancelTask 클로저의 null 체크로 기존 태스크 취소 방지
+        };
+        self[0] = task;
+
+        Future<?> running = activeTasks.putIfAbsent(safe, task);
+        if (running != null && !(running.isDone() && activeTasks.replace(safe, running, task))) {
+            logger.info("[Analysis] Duplicate blocked: {} is already in progress", safe);
+            closeWith(emitter, AnalysisProgress.alreadyAnalyzing(safe));
+            return null;  // null = 새로 시작하지 않음
         }
 
         queueSize.incrementAndGet();
-        Future<?> future = executor.submit(() -> {
-            long startTime = System.currentTimeMillis();
-            File tmpFile = new File(tmpDirectory(), safe);
-            boolean analysisSuccess = false;
-            boolean semaphoreAcquired = false;
-            try {
-                // ── 큐 대기: 세마포어를 즉시 획득할 수 없으면 대기 상태를 SSE로 전송 ──
-                if (!analysisSemaphore.tryAcquire()) {
-                    logger.info("[Analysis] Queued: {} (queue size: {}, running: {})",
-                            safe, queueSize.get(), currentAnalysisFilename);
-                    // 즉시 첫 QUEUED 상태 전송 (3초 대기 없이)
-                    sendProgress(emitter, AnalysisProgress.queued(safe,
-                            queueSize.get() - 1, currentAnalysisFilename));
-                    // 대기 중 SSE 업데이트를 주기적으로 전송
-                    while (!analysisSemaphore.tryAcquire(3, java.util.concurrent.TimeUnit.SECONDS)) {
-                        int pos = queueSize.get() - 1; // 현재 실행 중인 것 제외
-                        String current = currentAnalysisFilename;
-                        sendProgress(emitter, AnalysisProgress.queued(safe, pos, current));
-                        if (Thread.currentThread().isInterrupted()) {
-                            throw new InterruptedException("Cancelled while queued");
-                        }
-                    }
-                    logger.info("[Analysis] Dequeued, starting: {} (waited {}ms)",
-                            safe, System.currentTimeMillis() - startTime);
-                }
-                semaphoreAcquired = true;
-                currentAnalysisFilename = safe;
-                // Observer 로그 캐시 리셋 (새 분석 시작 시 이전 로그 제거)
-                logCache.put(safe, new java.util.concurrent.ConcurrentLinkedDeque<>());
+        try {
+            executor.execute(task);
+        } catch (RejectedExecutionException e) {
+            claimed.set(true);   // 아래에서 직접 정리한다
+            queueSize.decrementAndGet();
+            activeTasks.remove(safe, task);
+            logger.warn("[Analysis] action=analyze-rejected reason=queue-full file={} active={} waiting={} — analysis.thread-pool.* 로 늘릴 수 있다",
+                    safe, executor.getActiveCount(), executor.getQueue().size());
+            closeWith(emitter, AnalysisProgress.rejected(safe, "대기 중인 분석이 많아 지금은 시작할 수 없습니다. 잠시 뒤 다시 시도해 주세요."));
+            return null;
+        }
+        return task;
+    }
 
-                sendProgress(emitter, AnalysisProgress.step(safe, 3, "힙 덤프 파일 확인 중..."));
+    /** 분석할 원본이 있는가 — {@link #runAnalysisTask} 가 찾는 자리(dumpfiles 의 원본·.gz, 옛 루트)와 같아야 한다. */
+    private boolean hasAnalysisSource(String safe) {
+        return new File(config.getDumpFilesDirectory(), safe).exists()
+                || new File(config.getDumpFilesDirectory(), safe + ".gz").exists()
+                || new File(config.getHeapDumpDirectory(), safe).exists();
+    }
 
-                // dumpfiles에서 원본 파일 탐색
-                File sourceFile = new File(config.getDumpFilesDirectory(), safe);
-                File gzFile = new File(config.getDumpFilesDirectory(), safe + ".gz");
+    /** 시작하지 않는 요청에 한 번 알리고 닫는다. Observer 캐시에 남기지 않는다 — 돌고 있는 분석의 상태를 덮거나, 없는 이름이 쌓인다. */
+    private void closeWith(SseEmitter emitter, AnalysisProgress progress) {
+        try {
+            emitter.send(SseEmitter.event().name("progress").data(objectMapper.writeValueAsString(progress)));
+            emitter.complete();
+        } catch (Exception e) {
+            try { emitter.completeWithError(e); }
+            catch (Exception completeErr) { logger.debug("[Analysis] 안내 SSE 종료 실패: {}", completeErr.toString()); }
+        }
+    }
 
-                if (sourceFile.exists() && gzFile.exists()) {
-                    long gzSize = gzFile.length();
-                    if (gzFile.delete()) {
-                        logger.info("[Analysis] 중복 .gz 파일 삭제: {} ({})", gzFile.getName(), formatBytes(gzSize));
-                    }
-                } else if (!sourceFile.exists() && gzFile.exists()) {
-                    sendProgress(emitter, AnalysisProgress.step(safe, 4, "압축 해제 중..."));
-                    decompressDumpFile(gzFile, sourceFile);
-                    logger.info("[Analysis] Decompressed .gz file for re-analysis: {}", safe);
-                } else if (!sourceFile.exists()) {
-                    // fallback: 기존 heapdumps 루트 디렉토리 탐색 (마이그레이션 호환)
-                    sourceFile = new File(config.getHeapDumpDirectory(), safe);
-                    if (!sourceFile.exists()) {
-                        sendProgress(emitter, AnalysisProgress.error(safe, "파일을 찾을 수 없습니다: " + safe));
-                        emitter.complete();
-                        return;
-                    }
-                    logger.info("[Analysis] File found in legacy root dir: {}", safe);
-                }
+    private static void completeQuietly(SseEmitter emitter) {
+        try { emitter.complete(); }
+        catch (Exception e) { logger.debug("[Analysis] SSE complete 실패(이미 닫힘): {}", e.toString()); }
+    }
 
-                // 디스크 여유 공간 체크 후 tmp로 copy
-                long freeSpace = tmpDirectory().getUsableSpace();
-                long sourceSize = sourceFile.length();
-                if (freeSpace < sourceSize * 2) {  // 압축 여유분 포함
-                    String msg = String.format("디스크 여유 공간 부족: 필요 %s, 여유 %s",
-                            formatBytes(sourceSize * 2), formatBytes(freeSpace));
-                    sendProgress(emitter, AnalysisProgress.error(safe, msg));
-                    emitter.complete();
-                    return;
-                }
-
-                sendProgress(emitter, AnalysisProgress.step(safe, 4, "분석용 임시 파일 복사 중..."));
-                Files.copy(sourceFile.toPath(), tmpFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                logger.info("[Analysis] Copied to tmp: {} ({}) → tmp/", safe, formatBytes(sourceSize));
-
-                File dumpFile = tmpFile;  // MAT CLI는 tmp 파일로 실행
-
-                sendProgress(emitter, AnalysisProgress.step(safe, 5, "파일 확인 완료"));
-
-                // MAT CLI 사전 검증
-                if (!config.isMatCliReady()) {
-                    String matErr = config.getMatCliStatusMessage();
-                    logger.error("[Analysis] MAT CLI is not ready: {}", matErr);
-                    sendProgress(emitter, AnalysisProgress.error(safe,
-                            "MAT CLI를 사용할 수 없습니다: " + matErr
-                            + " — 관리자에게 MAT CLI 설치 상태를 확인해 주세요."));
-                    emitter.complete();
-                    return;
-                }
-
-                File resultDir = resultDirectory(safe);
-                Files.createDirectories(resultDir.toPath());
-
-                sendProgress(emitter, AnalysisProgress.step(safe, 10,
-                        "MAT CLI 초기화 중... (" + formatSize(dumpFile.length()) + ")"));
-
-                String matLog = runMatCliWithProgress(dumpFile.getAbsolutePath(), safe, resultDir, emitter);
-
-                sendProgress(emitter, AnalysisProgress.parsing(safe, 85, "분석 리포트 파싱 중..."));
-                Thread.sleep(300);
-
-                String base = stripExtension(safe);
-                moveZipsToResultDir(base, resultDir);
-                moveArtifactsToResultDir(base, safe, resultDir);
-
-                sendProgress(emitter, AnalysisProgress.parsing(safe, 88, "Overview 파싱 중..."));
-                MatParseResult parsed = parser.parse(resultDir.getAbsolutePath(), base);
-                if (!parsed.hasData()) {
-                    // heapDumpDir fallback은 정확히 base 이름이 일치하는 ZIP만 사용
-                    // (다른 분석 결과의 ZIP을 잘못 매칭하는 것을 방지)
-                    logger.warn("ZIP not in resultDir, fallback to heapDumpDir (strict match for base='{}')", base);
-                    parsed = parser.parse(config.getHeapDumpDirectory(), base);
-                    if (!parsed.hasData()) {
-                        logger.warn("[Analysis] No matching ZIPs found for '{}' in heapDumpDir either", base);
-                    }
-                }
-
-                sendProgress(emitter, AnalysisProgress.parsing(safe, 93, "Top Components 분석 중..."));
-                Thread.sleep(200);
-                sendProgress(emitter, AnalysisProgress.parsing(safe, 96, "Leak Suspects 분석 중..."));
-                Thread.sleep(200);
-                sendProgress(emitter, AnalysisProgress.parsing(safe, 99, "결과 조립 중..."));
-
-                // dumpfiles의 원본 파일 참조 (크기 정보 등에 사용)
-                File originalFile = new File(config.getDumpFilesDirectory(), safe);
-                if (!originalFile.exists()) {
-                    originalFile = new File(config.getHeapDumpDirectory(), safe);  // fallback
-                }
-
-                HeapAnalysisResult result = buildResult(safe, originalFile, parsed, matLog);
-                result.setOriginalFileSize(originalFile.length());
-                result.setAnalysisTime(System.currentTimeMillis() - startTime);
-
-                // OOM 감지 시: 힙의 OutOfMemoryError 인스턴스에서 실제 throw 된 정확한 종류 추출
-                // (preallocated 템플릿 배제 — 스레드 local 참조와 교집합). dumpFile(tmp) 은 finally 전까지 존재.
-                // <init> 프레임이 없는 종류(네이티브 스레드 생성 실패 / 다이렉트 버퍼)도 잡기 위해
-                // OOM-prone 프레임이 있는 스레드가 있으면 함께 실행.
-                if (result.getOomThreadCount() > 0 || hasOomProneThread(result)) {
-                    sendProgress(emitter, AnalysisProgress.parsing(safe, 99, "OOM 종류 정밀 분석 중..."));
-                    enrichThrownOomMessage(result, dumpFile, resultDir);
-                }
-
-                // System Properties 추출 (JDK/OS/WAS 식별·버전). dumpFile(tmp)·인덱스 존재 구간.
-                sendProgress(emitter, AnalysisProgress.parsing(safe, 99, "System Properties 추출 중..."));
-                enrichSystemProperties(result, dumpFile, resultDir);
-
-                // Class Histogram 500행 확장 (Overview 는 25행). tmp 덤프·인덱스가 아직 있는 구간에서 1회.
-                sendProgress(emitter, AnalysisProgress.parsing(safe, 99, "Class Histogram 확장 조회 중 (최대 500 클래스)..."));
-                enrichWideHistogram(result, dumpFile, resultDir, base);
-
-                // Heap 데이터가 없으면 분석 실패로 처리
-                boolean hasHeapData = result.getTotalHeapSize() > 0 || result.getUsedHeapSize() > 0;
-                if (!hasHeapData) {
-                    result.setAnalysisStatus(HeapAnalysisResult.AnalysisStatus.ERROR);
-                    result.setErrorMessage("Heap data not available — MAT ZIP 파싱 결과에 힙 데이터가 없습니다.");
-                    resultCache.put(safe, result);
-                    persistResult(result, resultDir);
-                    saveAnalysisToDb(result);
-                    analysisSuccess = true;
-                    sendProgress(emitter, AnalysisProgress.error(safe, "Heap data not available"));
-                    logger.warn("[Analysis] No heap data for {}, marked as ERROR", safe);
-                } else {
-                    result.setAnalysisStatus(HeapAnalysisResult.AnalysisStatus.SUCCESS);
-                    resultCache.put(safe, result);
-                    persistResult(result, resultDir);
-                    saveAnalysisToDb(result);
-                    analysisSuccess = true;
-
-                    // 취소가 분석 성공 직후 경계 구간에 도달한 경우: 후속 압축/precompute 를 건너뛴다.
-                    // (결과는 이미 SUCCESS 로 저장 완료 — precompute 미제출로 "취소 시 미작동" 보장)
+    /** 분석 본문 — 분석 스레드에서 돈다. {@code self} 는 activeTasks 에 등록된 자기 자신이다. */
+    private void runAnalysisTask(String safe, SseEmitter emitter, Future<?> self) {
+        long startTime = System.currentTimeMillis();
+        File tmpFile = new File(tmpDirectory(), safe);
+        boolean analysisSuccess = false;
+        boolean semaphoreAcquired = false;
+        try {
+            // ── 큐 대기: 세마포어를 즉시 획득할 수 없으면 대기 상태를 SSE로 전송 ──
+            if (!analysisSemaphore.tryAcquire()) {
+                logger.info("[Analysis] Queued: {} (queue size: {}, running: {})",
+                        safe, queueSize.get(), currentAnalysisFilename);
+                // 즉시 첫 QUEUED 상태 전송 (3초 대기 없이)
+                sendProgress(emitter, AnalysisProgress.queued(safe,
+                        queueSize.get() - 1, currentAnalysisFilename));
+                // 대기 중 SSE 업데이트를 주기적으로 전송
+                while (!analysisSemaphore.tryAcquire(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                    int pos = queueSize.get() - 1; // 현재 실행 중인 것 제외
+                    String current = currentAnalysisFilename;
+                    sendProgress(emitter, AnalysisProgress.queued(safe, pos, current));
                     if (Thread.currentThread().isInterrupted()) {
-                        logger.info("[Analysis] 취소 감지 — 후속 압축/precompute 건너뜀 (분석 결과는 SUCCESS 저장 완료): {}", safe);
-                    } else {
-                        // 분석 완료 후 dumpfiles 원본 gzip 압축
-                        if (compressAfterAnalysis) {
-                            File dumpOriginal = new File(config.getDumpFilesDirectory(), safe);
-                            if (!dumpOriginal.exists()) {
-                                dumpOriginal = new File(config.getHeapDumpDirectory(), safe);
-                            }
-                            compressDumpFile(dumpOriginal);
-                        }
-
-                        // Dominator Refs 사전계산 (백그라운드 직렬). 압축 후 호출 → .gz 해제 경로 결정적.
-                        precomputeDominatorRefsAsync(safe);
+                        throw new InterruptedException("Cancelled while queued");
                     }
-
-                    sendProgress(emitter, AnalysisProgress.completed(safe, "/analyze/result/" + safe));
-                    logger.info("[Analysis] Done: {} in {}ms", safe, result.getAnalysisTime());
                 }
+                logger.info("[Analysis] Dequeued, starting: {} (waited {}ms)",
+                        safe, System.currentTimeMillis() - startTime);
+            }
+            semaphoreAcquired = true;
+            currentAnalysisFilename = safe;
+            // Observer 로그 캐시 리셋 (새 분석 시작 시 이전 로그 제거)
+            logCache.put(safe, new java.util.concurrent.ConcurrentLinkedDeque<>());
 
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                logger.info("[Analysis] Interrupted (client disconnect or shutdown): {}", safe);
-            } catch (Exception e) {
+            sendProgress(emitter, AnalysisProgress.step(safe, 3, "힙 덤프 파일 확인 중..."));
+
+            // dumpfiles에서 원본 파일 탐색
+            File sourceFile = new File(config.getDumpFilesDirectory(), safe);
+            File gzFile = new File(config.getDumpFilesDirectory(), safe + ".gz");
+
+            if (sourceFile.exists() && gzFile.exists()) {
+                long gzSize = gzFile.length();
+                if (gzFile.delete()) {
+                    logger.info("[Analysis] 중복 .gz 파일 삭제: {} ({})", gzFile.getName(), formatBytes(gzSize));
+                }
+            } else if (!sourceFile.exists() && gzFile.exists()) {
+                sendProgress(emitter, AnalysisProgress.step(safe, 4, "압축 해제 중..."));
+                decompressDumpFile(gzFile, sourceFile);
+                logger.info("[Analysis] Decompressed .gz file for re-analysis: {}", safe);
+            } else if (!sourceFile.exists()) {
+                // fallback: 기존 heapdumps 루트 디렉토리 탐색 (마이그레이션 호환)
+                sourceFile = new File(config.getHeapDumpDirectory(), safe);
+                if (!sourceFile.exists()) {
+                    sendProgress(emitter, AnalysisProgress.error(safe, "파일을 찾을 수 없습니다: " + safe));
+                    emitter.complete();
+                    return;
+                }
+                logger.info("[Analysis] File found in legacy root dir: {}", safe);
+            }
+
+            // 디스크 여유 공간 체크 후 tmp로 copy
+            long freeSpace = tmpDirectory().getUsableSpace();
+            long sourceSize = sourceFile.length();
+            if (freeSpace < sourceSize * 2) {  // 압축 여유분 포함
+                String msg = String.format("디스크 여유 공간 부족: 필요 %s, 여유 %s",
+                        formatBytes(sourceSize * 2), formatBytes(freeSpace));
+                sendProgress(emitter, AnalysisProgress.error(safe, msg));
+                emitter.complete();
+                return;
+            }
+
+            sendProgress(emitter, AnalysisProgress.step(safe, 4, "분석용 임시 파일 복사 중..."));
+            Files.copy(sourceFile.toPath(), tmpFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            logger.info("[Analysis] Copied to tmp: {} ({}) → tmp/", safe, formatBytes(sourceSize));
+
+            File dumpFile = tmpFile;  // MAT CLI는 tmp 파일로 실행
+
+            sendProgress(emitter, AnalysisProgress.step(safe, 5, "파일 확인 완료"));
+
+            // MAT CLI 사전 검증
+            if (!config.isMatCliReady()) {
+                String matErr = config.getMatCliStatusMessage();
+                logger.error("[Analysis] MAT CLI is not ready: {}", matErr);
+                sendProgress(emitter, AnalysisProgress.error(safe,
+                        "MAT CLI를 사용할 수 없습니다: " + matErr
+                        + " — 관리자에게 MAT CLI 설치 상태를 확인해 주세요."));
+                emitter.complete();
+                return;
+            }
+
+            File resultDir = resultDirectory(safe);
+            Files.createDirectories(resultDir.toPath());
+
+            sendProgress(emitter, AnalysisProgress.step(safe, 10,
+                    "MAT CLI 초기화 중... (" + formatSize(dumpFile.length()) + ")"));
+
+            String matLog = runMatCliWithProgress(dumpFile.getAbsolutePath(), safe, resultDir, emitter);
+
+            sendProgress(emitter, AnalysisProgress.parsing(safe, 85, "분석 리포트 파싱 중..."));
+            Thread.sleep(300);
+
+            String base = stripExtension(safe);
+            moveZipsToResultDir(base, resultDir);
+            moveArtifactsToResultDir(base, safe, resultDir);
+
+            sendProgress(emitter, AnalysisProgress.parsing(safe, 88, "Overview 파싱 중..."));
+            MatParseResult parsed = parser.parse(resultDir.getAbsolutePath(), base);
+            if (!parsed.hasData()) {
+                // heapDumpDir fallback은 정확히 base 이름이 일치하는 ZIP만 사용
+                // (다른 분석 결과의 ZIP을 잘못 매칭하는 것을 방지)
+                logger.warn("ZIP not in resultDir, fallback to heapDumpDir (strict match for base='{}')", base);
+                parsed = parser.parse(config.getHeapDumpDirectory(), base);
+                if (!parsed.hasData()) {
+                    logger.warn("[Analysis] No matching ZIPs found for '{}' in heapDumpDir either", base);
+                }
+            }
+
+            sendProgress(emitter, AnalysisProgress.parsing(safe, 93, "Top Components 분석 중..."));
+            Thread.sleep(200);
+            sendProgress(emitter, AnalysisProgress.parsing(safe, 96, "Leak Suspects 분석 중..."));
+            Thread.sleep(200);
+            sendProgress(emitter, AnalysisProgress.parsing(safe, 99, "결과 조립 중..."));
+
+            // dumpfiles의 원본 파일 참조 (크기 정보 등에 사용)
+            File originalFile = new File(config.getDumpFilesDirectory(), safe);
+            if (!originalFile.exists()) {
+                originalFile = new File(config.getHeapDumpDirectory(), safe);  // fallback
+            }
+
+            HeapAnalysisResult result = buildResult(safe, originalFile, parsed, matLog);
+            result.setOriginalFileSize(originalFile.length());
+            result.setAnalysisTime(System.currentTimeMillis() - startTime);
+
+            // OOM 감지 시: 힙의 OutOfMemoryError 인스턴스에서 실제 throw 된 정확한 종류 추출
+            // (preallocated 템플릿 배제 — 스레드 local 참조와 교집합). dumpFile(tmp) 은 finally 전까지 존재.
+            // <init> 프레임이 없는 종류(네이티브 스레드 생성 실패 / 다이렉트 버퍼)도 잡기 위해
+            // OOM-prone 프레임이 있는 스레드가 있으면 함께 실행.
+            if (result.getOomThreadCount() > 0 || hasOomProneThread(result)) {
+                sendProgress(emitter, AnalysisProgress.parsing(safe, 99, "OOM 종류 정밀 분석 중..."));
+                enrichThrownOomMessage(result, dumpFile, resultDir);
+            }
+
+            // System Properties 추출 (JDK/OS/WAS 식별·버전). dumpFile(tmp)·인덱스 존재 구간.
+            sendProgress(emitter, AnalysisProgress.parsing(safe, 99, "System Properties 추출 중..."));
+            enrichSystemProperties(result, dumpFile, resultDir);
+
+            // Class Histogram 500행 확장 (Overview 는 25행). tmp 덤프·인덱스가 아직 있는 구간에서 1회.
+            sendProgress(emitter, AnalysisProgress.parsing(safe, 99, "Class Histogram 확장 조회 중 (최대 500 클래스)..."));
+            enrichWideHistogram(result, dumpFile, resultDir, base);
+
+            // Heap 데이터가 없으면 분석 실패로 처리
+            boolean hasHeapData = result.getTotalHeapSize() > 0 || result.getUsedHeapSize() > 0;
+            if (!hasHeapData) {
+                result.setAnalysisStatus(HeapAnalysisResult.AnalysisStatus.ERROR);
+                result.setErrorMessage("Heap data not available — MAT ZIP 파싱 결과에 힙 데이터가 없습니다.");
+                resultCache.put(safe, result);
+                persistResult(result, resultDir);
+                saveAnalysisToDb(result);
+                analysisSuccess = true;
+                sendProgress(emitter, AnalysisProgress.error(safe, "Heap data not available"));
+                logger.warn("[Analysis] No heap data for {}, marked as ERROR", safe);
+            } else {
+                result.setAnalysisStatus(HeapAnalysisResult.AnalysisStatus.SUCCESS);
+                resultCache.put(safe, result);
+                persistResult(result, resultDir);
+                saveAnalysisToDb(result);
+                analysisSuccess = true;
+
+                // 취소가 분석 성공 직후 경계 구간에 도달한 경우: 후속 압축/precompute 를 건너뛴다.
+                // (결과는 이미 SUCCESS 로 저장 완료 — precompute 미제출로 "취소 시 미작동" 보장)
                 if (Thread.currentThread().isInterrupted()) {
-                    logger.info("[Analysis] Interrupted during processing: {}", safe);
+                    logger.info("[Analysis] 취소 감지 — 후속 압축/precompute 건너뜀 (분석 결과는 SUCCESS 저장 완료): {}", safe);
                 } else {
-                    logger.error("[Analysis] Failed for {}", safe, e);
-                    String errMsg = PublicErrors.only(logger, "분석하지 못했습니다", e);   // DB·SSE 로 나간다(S6-006)
-                    sendProgress(emitter, AnalysisProgress.error(safe, errMsg));
-
-                    // 분석 실패 결과를 resultCache + 디스크에 저장 (파일 삭제 전까지 유지)
-                    try {
-                        File origFile = new File(config.getDumpFilesDirectory(), safe);
-                        if (!origFile.exists()) origFile = new File(config.getHeapDumpDirectory(), safe);
-                        File finalFile = origFile;
-
-                        HeapAnalysisResult errorResult = new HeapAnalysisResult();
-                        errorResult.setFilename(safe);
-                        errorResult.setFileSize(finalFile.exists() ? finalFile.length() : 0);
-                        errorResult.setLastModified(finalFile.exists() ? finalFile.lastModified() : System.currentTimeMillis());
-                        errorResult.setFormat(getExtension(safe).toUpperCase());
-                        errorResult.setAnalysisStatus(HeapAnalysisResult.AnalysisStatus.ERROR);
-                        errorResult.setErrorMessage(errMsg);
-                        errorResult.setAnalysisTime(System.currentTimeMillis() - startTime);
-
-                        // MAT CLI 로그가 있으면 에러 결과에도 포함
-                        File errorResultDir = resultDirectory(safe);
-                        File matLogFile = new File(errorResultDir, MAT_LOG_FILE);
-                        if (matLogFile.exists()) {
-                            try {
-                                errorResult.setMatLog(new String(Files.readAllBytes(matLogFile.toPath()),
-                                        java.nio.charset.StandardCharsets.UTF_8));
-                            } catch (Exception logEx) {
-                                logger.warn("[Analysis] Failed to read mat.log for error result: {}",
-                                        logEx.getMessage() != null ? logEx.getMessage() : logEx.getClass().getSimpleName());
-                            }
+                    // 분석 완료 후 dumpfiles 원본 gzip 압축
+                    if (compressAfterAnalysis) {
+                        File dumpOriginal = new File(config.getDumpFilesDirectory(), safe);
+                        if (!dumpOriginal.exists()) {
+                            dumpOriginal = new File(config.getHeapDumpDirectory(), safe);
                         }
-                        Files.createDirectories(errorResultDir.toPath());
-                        resultCache.put(safe, errorResult);
-                        persistResult(errorResult, errorResultDir);
-                        saveAnalysisToDb(errorResult);
-                        analysisSuccess = true; // tmp 파일 삭제 방지 (이미 이동 완료)
-                        logger.info("[Analysis] Error result saved for: {}", safe);
-                    } catch (Exception saveEx) {
-                        String saveErrMsg = saveEx.toString();   // 로그 전용
-                        logger.warn("[Analysis] Failed to save error result for {}: {}", safe, saveErrMsg);
+                        compressDumpFile(dumpOriginal);
                     }
+
+                    // Dominator Refs 사전계산 (백그라운드 직렬). 압축 후 호출 → .gz 해제 경로 결정적.
+                    precomputeDominatorRefsAsync(safe);
                 }
-            } finally {
-                // 세마포어 해제 및 큐 카운터 감소
-                if (semaphoreAcquired) {
-                    currentAnalysisFilename = null;
-                    analysisSemaphore.release();
+
+                sendProgress(emitter, AnalysisProgress.completed(safe, "/analyze/result/" + safe));
+                logger.info("[Analysis] Done: {} in {}ms", safe, result.getAnalysisTime());
+            }
+
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            logger.info("[Analysis] Interrupted (client disconnect or shutdown): {}", safe);
+        } catch (Exception e) {
+            if (Thread.currentThread().isInterrupted()) {
+                logger.info("[Analysis] Interrupted during processing: {}", safe);
+            } else {
+                logger.error("[Analysis] Failed for {}", safe, e);
+                String errMsg = PublicErrors.only(logger, "분석하지 못했습니다", e);   // DB·SSE 로 나간다(S6-006)
+                sendProgress(emitter, AnalysisProgress.error(safe, errMsg));
+
+                // 분석 실패 결과를 resultCache + 디스크에 저장 (파일 삭제 전까지 유지)
+                try {
+                    File origFile = new File(config.getDumpFilesDirectory(), safe);
+                    if (!origFile.exists()) origFile = new File(config.getHeapDumpDirectory(), safe);
+                    File finalFile = origFile;
+
+                    HeapAnalysisResult errorResult = new HeapAnalysisResult();
+                    errorResult.setFilename(safe);
+                    errorResult.setFileSize(finalFile.exists() ? finalFile.length() : 0);
+                    errorResult.setLastModified(finalFile.exists() ? finalFile.lastModified() : System.currentTimeMillis());
+                    errorResult.setFormat(getExtension(safe).toUpperCase());
+                    errorResult.setAnalysisStatus(HeapAnalysisResult.AnalysisStatus.ERROR);
+                    errorResult.setErrorMessage(errMsg);
+                    errorResult.setAnalysisTime(System.currentTimeMillis() - startTime);
+
+                    // MAT CLI 로그가 있으면 에러 결과에도 포함
+                    File errorResultDir = resultDirectory(safe);
+                    File matLogFile = new File(errorResultDir, MAT_LOG_FILE);
+                    if (matLogFile.exists()) {
+                        try {
+                            errorResult.setMatLog(new String(Files.readAllBytes(matLogFile.toPath()),
+                                    java.nio.charset.StandardCharsets.UTF_8));
+                        } catch (Exception logEx) {
+                            logger.warn("[Analysis] Failed to read mat.log for error result: {}",
+                                    logEx.getMessage() != null ? logEx.getMessage() : logEx.getClass().getSimpleName());
+                        }
+                    }
+                    Files.createDirectories(errorResultDir.toPath());
+                    resultCache.put(safe, errorResult);
+                    persistResult(errorResult, errorResultDir);
+                    saveAnalysisToDb(errorResult);
+                    analysisSuccess = true; // tmp 파일 삭제 방지 (이미 이동 완료)
+                    logger.info("[Analysis] Error result saved for: {}", safe);
+                } catch (Exception saveEx) {
+                    String saveErrMsg = saveEx.toString();   // 로그 전용
+                    logger.warn("[Analysis] Failed to save error result for {}: {}", safe, saveErrMsg);
                 }
-                queueSize.decrementAndGet();
-                activeTasks.remove(safe);
+            }
+        } finally {
+            // tmp 정리는 슬롯을 놓기 전에, 슬롯을 얻은 작업만 한다 — 작업본 이름이 파일 이름이라 다음 분석의 것을 지울 수 있다(S7-013).
+            // 원본은 dumpfiles 에 그대로 있다.
+            if (semaphoreAcquired && tmpFile.exists()) {
+                boolean deleted = tmpFile.delete();
+                // 취소로 방금 종료된 MAT 가 파일 핸들을 놓을 때까지 짧게 재시도 (인터럽트 안전)
+                for (int i = 0; i < 3 && !deleted && tmpFile.exists(); i++) {
+                    try { Thread.sleep(500); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+                    deleted = tmpFile.delete();
+                }
+                if (deleted || !tmpFile.exists()) {
+                    logger.info("[Analysis] Tmp file cleaned up: {}", safe);
+                } else {
+                    logger.error("[Analysis] Tmp file 정리 최종 실패 — 잔존 프로세스/권한 확인 필요: {} ({}, {} bytes)",
+                            safe, tmpFile.getAbsolutePath(), tmpFile.length());
+                }
+            }
+            queueSize.decrementAndGet();
+            activeTasks.remove(safe, self);   // 취소 뒤 새로 등록된 같은 이름의 작업은 건드리지 않는다
+            if (semaphoreAcquired) {
                 // 재진입 경과시간 이어보기용 시작 시각 정리 (취소·오류·정상 종료 모두 포함 — 재실행 시 새 시작 시각 재기록)
                 analysisStartEpoch.remove(safe);
-
-                // tmp 파일 항상 정리 (원본은 dumpfiles에 안전하게 보존)
-                if (tmpFile.exists()) {
-                    boolean deleted = tmpFile.delete();
-                    // 취소로 방금 종료된 MAT 가 파일 핸들을 놓을 때까지 짧게 재시도 (인터럽트 안전)
-                    for (int i = 0; i < 3 && !deleted && tmpFile.exists(); i++) {
-                        try { Thread.sleep(500); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
-                        deleted = tmpFile.delete();
-                    }
-                    if (deleted || !tmpFile.exists()) {
-                        logger.info("[Analysis] Tmp file cleaned up: {}", safe);
-                    } else {
-                        logger.error("[Analysis] Tmp file 정리 최종 실패 — 잔존 프로세스/권한 확인 필요: {} ({}, {} bytes)",
-                                safe, tmpFile.getAbsolutePath(), tmpFile.length());
-                    }
-                }
-                try { emitter.complete(); }
-                catch (Exception completeErr) { logger.debug("[Analysis] 분석 종료 후 SSE complete 실패(이미 닫힘): {}", completeErr.toString()); }
-                deadEmitters.remove(emitter);  // dead-emitter 집합 누수 방지
+                currentAnalysisFilename = null;
+                analysisSemaphore.release();
             }
-        });
-        activeTasks.put(safe, future);
-        return future;
+            completeQuietly(emitter);
+            deadEmitters.remove(emitter);  // dead-emitter 집합 누수 방지
+        }
     }
 
     // ── MAT CLI 실행 ─────────────────────────────────────────────

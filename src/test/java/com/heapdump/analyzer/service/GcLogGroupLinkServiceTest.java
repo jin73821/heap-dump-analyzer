@@ -253,6 +253,53 @@ class GcLogGroupLinkServiceTest {
     }
 
     @Test
+    @DisplayName("묶기 판정이 파일을 읽는 동안 다른 로그의 분석 시작이 막히지 않는다 (S7-003)")
+    void slowProbeDoesNotBlockSubmit() throws Exception {
+        put("gc.log.0", 0, 5, "was01", "c1");
+        put("gc.log", 30, 5, "was01", "c1");
+        put("other.log", 0, 5, "was02", "c9");
+        java.util.concurrent.CountDownLatch probing = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        // 판정이 상한값을 읽는 지점에서 세워 '오래 걸리는 파일 읽기'를 흉내 낸다
+        Mockito.when(config.isGcLogGroupEnabled()).thenAnswer(inv -> {
+            probing.countDown();
+            release.await(20, TimeUnit.SECONDS);
+            return true;
+        });
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var grouping = pool.submit(() -> service.autoGroup(List.of("gc.log", "gc.log.0"), "tester", true));
+            assertTrue(probing.await(10, TimeUnit.SECONDS));
+            var submit = pool.submit(() -> service.submitAnalysis("other.log", "tester"));
+            submit.get(5, TimeUnit.SECONDS).future.get(20, TimeUnit.SECONDS);
+            assertEquals(GcLogAnalysisEntity.STATUS_SUCCESS, store.get("other.log").getStatus());
+            release.countDown();
+            assertTrue(grouping.get(20, TimeUnit.SECONDS).groups().get(0).linked());
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("판정하는 사이 분석된 파일이 있으면 묶지 않고 이유를 돌려준다 (S7-003)")
+    void stateChangedWhileProbingIsNotLinked() throws Exception {
+        GcLogAnalysisEntity first = put("gc.log.0", 0, 5, "was01", "c1");
+        put("gc.log", 30, 5, "was01", "c1");
+        Mockito.when(config.isGcLogGroupEnabled()).thenAnswer(inv -> {
+            first.setStatus(GcLogAnalysisEntity.STATUS_SUCCESS);
+            return true;
+        });
+
+        GcLogAnalyzerService.AutoGroupResult r = service.autoGroup(List.of("gc.log", "gc.log.0"), "tester", true);
+
+        assertFalse(r.groups().get(0).linked());
+        assertTrue(r.groups().get(0).error().contains("gc.log.0"), r.groups().get(0).error());
+        assertNull(store.get("gc.log").getMemberCount());
+        assertNull(store.get("gc.log.0").getPartOf());
+    }
+
+    @Test
     @DisplayName("미리보기(apply=false)는 아무것도 쓰지 않는다")
     void previewDoesNotWrite() throws Exception {
         put("gc.log.0", 0, 5, "was01", "c1");

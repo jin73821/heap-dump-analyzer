@@ -1,12 +1,15 @@
 package com.heapdump.analyzer.controller;
 
+import com.heapdump.analyzer.util.ClientIp;
 import com.heapdump.analyzer.util.PublicErrors;
+import com.heapdump.analyzer.util.RequestBodyTooLargeException;
 import com.heapdump.analyzer.util.UserFacingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseBody;
@@ -56,6 +59,22 @@ public class GlobalExceptionHandler {
         body.put("error", e.getMessage());
         body.put("message", e.getMessage());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body);
+    }
+
+    /** 길이를 밝히지 않은 본문이 읽는 도중 상한을 넘었다(S7-002) — 413. 그 밖의 읽기 실패는 다시 던져 종전 처리(400)에 맡긴다. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, Object>> handleUnreadable(HttpMessageNotReadableException e, HttpServletRequest request) {
+        if (!RequestBodyTooLargeException.causedBy(e)) throw e;
+        logger.warn("[Security] action=body-rejected path={} method={} contentLength=-1 ip={}",
+                request.getRequestURI(), request.getMethod(), ClientIp.resolve(request));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", false);
+        body.put("code", RequestBodyTooLargeException.CODE);
+        body.put("error", RequestBodyTooLargeException.MESSAGE);
+        return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE)
+                .header("Connection", "close")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body);
     }

@@ -157,4 +157,45 @@ class PromptSecurityAdminControllerTest {
         assertEquals(List.of("appId", "failOpen"), ch);
         assertFalse(ch.toString().contains("secret-value"));
     }
+
+    private String test(String json) throws Exception {
+        return mvc.perform(post("/api/admin/prompt-security/test").principal(admin).contentType(MediaType.APPLICATION_JSON)
+                .content(json)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    @DisplayName("서버가 바뀌면 저장·시험 모두 저장된 APP-ID 를 쓰지 않는다 — 새 서버로 요청이 가지 않는다(S8-010)")
+    void serverChangeNeedsAppId() throws Exception {
+        save(full(",\"appId\":\"stored-app-id\""));
+        try (FakePromptSecurity other = new FakePromptSecurity()) {
+            String moved = full("").replace(fake.protectUrl(), other.protectUrl());
+            assertTrue(test(moved).contains("PS_APP_ID_REENTRY_REQUIRED"));
+            assertTrue(save(moved).contains("PS_APP_ID_REENTRY_REQUIRED"));
+            assertTrue(save(moved.replace("\"enabled\":true", "\"enabled\":false")).contains("PS_APP_ID_REENTRY_REQUIRED"), "꺼 둔 채 주소만 바꾸는 우회");
+            assertTrue(save(full("").replace(fake.fileUrl(), other.fileUrl())).contains("PS_APP_ID_REENTRY_REQUIRED"), "파일 검사 주소로도 APP-ID 가 간다");
+            assertTrue(test(full(",\"appId\":\"****p-id\"").replace(fake.protectUrl(), other.protectUrl())).contains("PS_APP_ID_REENTRY_REQUIRED"), "마스킹 문자열은 새 값이 아니다");
+            assertTrue(other.calls.isEmpty(), "저장된 APP-ID 가 다른 서버로 갔다");
+            assertEquals(fake.protectUrl(), ps.getProtectUrl());
+            assertEquals(fake.fileUrl(), ps.getFileUrl());
+
+            // 새 APP-ID 를 함께 주면 시험·저장 모두 된다
+            String typed = full(",\"appId\":\"new-app-id\"").replace(fake.protectUrl(), other.protectUrl());
+            assertTrue(test(typed).contains("\"success\":true"));
+            assertEquals("new-app-id", other.calls.get(0).appId);
+            assertTrue(save(typed).contains("\"success\":true"));
+            assertEquals(other.protectUrl(), ps.getProtectUrl());
+        }
+    }
+
+    @Test
+    @DisplayName("같은 서버 안에서 경로만 바꾸거나 다른 항목·사용 토글만 바꿀 때는 APP-ID 를 묻지 않는다")
+    void sameServerKeepsAppId() throws Exception {
+        save(full(",\"appId\":\"stored-app-id\""));
+        assertTrue(save(full("").replace("/api/protect", "/v2/protect")).contains("\"success\":true"));
+        assertTrue(save("{\"enabled\":false}").contains("\"success\":true"));
+        assertTrue(save("{\"failOpen\":false}").contains("\"success\":true"));
+        assertTrue(ps.isAppIdSet());
+        assertTrue(save(full(",\"clearAppId\":true").replace("\"enabled\":true", "\"enabled\":false")
+                .replace(fake.protectUrl(), "http://other.example/api/protect")).contains("\"success\":true"), "지우면서 바꾸는 것은 된다");
+    }
 }

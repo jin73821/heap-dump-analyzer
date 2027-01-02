@@ -681,11 +681,13 @@ public class CoreDumpAnalyzerService {
                         sysrootDir.getAbsolutePath(), sysrootService.countFiles(sysrootDir));
             }
             sendProgress(emitter, AnalysisProgress.step(filename, 15, "GDB 실행 중..."));
-            String rawOutput = runGdb(coreCopy, execCopy, sysrootDir, solibSearchPath, emitter, filename);
+            GdbOutputCollector gdb = runGdb(coreCopy, execCopy, sysrootDir, solibSearchPath, emitter, filename);
+            String rawOutput = gdb.text();
 
             // 6. 출력 파싱
             sendProgress(emitter, AnalysisProgress.step(filename, 85, "GDB 출력 파싱 중..."));
             CoreDumpAnalysisResult result = parseGdbOutput(rawOutput, filename, executableName);
+            appendOutputLimitWarnings(result, gdb);
             result.setSysrootUsed(sysrootDir != null);
             if (sysrootDir != null) {
                 result.setSysrootPath(sysrootDir.getAbsolutePath());
@@ -796,7 +798,7 @@ public class CoreDumpAnalyzerService {
 
     // ── GDB 실행 ──────────────────────────────────────────────────
 
-    private String runGdb(File corePath, File execPath, File sysrootDir, String solibSearchPath,
+    private GdbOutputCollector runGdb(File corePath, File execPath, File sysrootDir, String solibSearchPath,
                           SseEmitter emitter, String filename)
             throws Exception {
         List<String> cmd = buildGdbCommand(corePath, execPath, sysrootDir, solibSearchPath);
@@ -808,17 +810,16 @@ public class CoreDumpAnalyzerService {
         pb.environment().put("LC_ALL", "C");
 
         Process process = pb.start();
-        StringBuilder rawOutput = new StringBuilder();
+        GdbOutputCollector rawOutput = new GdbOutputCollector(SECTION_PREFIX);
 
-        // stdout 읽기 — daemon thread (pitfall #9)
+        // stdout 읽기 — daemon thread (pitfall #9). 상한까지만 모은다(S7-006)
         Thread reader = new Thread(() -> {
-            try (BufferedReader br = new BufferedReader(
-                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    rawOutput.append(line).append("\n");
-                    String logLine = line;
-                    sendProgress(emitter, buildLogProgress(filename, logLine));
+            try (InputStream in = process.getInputStream()) {
+                rawOutput.collect(in, batch -> sendProgress(emitter, buildLogProgress(filename, batch)));
+                if (rawOutput.totalLimitHit()) {
+                    logger.warn("[CoreDump] GDB 출력 상한({}자) 초과 — gdb 를 종료하고 모은 만큼만 분석: {}",
+                            GdbOutputCollector.MAX_TOTAL_CHARS, filename);
+                    com.heapdump.analyzer.util.ProcessTrees.destroyTree(process, logger, "gdb-output-limit " + filename);
                 }
             } catch (IOException e) {
                 logger.debug("[CoreDump] GDB reader 종료: {}", e.getMessage());
@@ -849,8 +850,31 @@ public class CoreDumpAnalyzerService {
             logger.error("[CoreDump] GDB 출력 없음 — GDB 설치 여부 및 파일 형식 확인 필요: {}", corePath.getName());
         }
 
-        return rawOutput.toString();
+        return rawOutput;
     }
+
+    /** 스택·출력 상한에 걸렸으면 결과에 알린다 — 없는 프레임을 '없었다' 로 읽지 않게. */
+    static void appendOutputLimitWarnings(CoreDumpAnalysisResult result, GdbOutputCollector gdb) {
+        List<String> w = new ArrayList<>();
+        if (hasLimitFrames(result.getMainBacktrace())
+                || (result.getAllThreads() != null && result.getAllThreads().stream().anyMatch(t -> hasLimitFrames(t.getBacktrace())))) {
+            w.add("스택이 " + String.format("%,d", GDB_BACKTRACE_LIMIT) + "프레임 이상이라 안쪽(최근 호출)부터 "
+                    + String.format("%,d", GDB_BACKTRACE_LIMIT) + "개까지만 표시합니다 — 끝없는 재귀 호출일 수 있습니다.");
+        }
+        if (!gdb.cutSections().isEmpty()) {
+            w.add("gdb 출력이 너무 길어 일부를 생략했습니다: " + String.join(", ", gdb.cutSections())
+                    + (gdb.totalLimitHit() ? " 이후 전부" : ""));
+        }
+        if (w.isEmpty()) return;
+        List<String> all = new ArrayList<>(w);
+        if (result.getQualityWarnings() != null) all.addAll(result.getQualityWarnings());
+        result.setQualityWarnings(all);
+    }
+
+    private static boolean hasLimitFrames(List<GdbStackFrame> bt) { return bt != null && bt.size() >= GDB_BACKTRACE_LIMIT; }
+
+    /** 스레드마다 보여 줄 최대 프레임 수. 재귀로 죽은 코어는 제한이 없으면 10분이 지나도 첫 {@code bt} 가 끝나지 않는다. */
+    static final int GDB_BACKTRACE_LIMIT = 1000;
 
     // --batch 모드는 (gdb) 프롬프트를 출력하지 않으므로 echo 마커로 섹션 경계를 표시
     private static final String SECTION_PREFIX = "===SECTION:";
@@ -888,6 +912,7 @@ public class CoreDumpAnalyzerService {
 
         cmd.add("-ex"); cmd.add("set pagination off");
         cmd.add("-ex"); cmd.add("set print elements 50");
+        cmd.add("-ex"); cmd.add("set backtrace limit " + GDB_BACKTRACE_LIMIT);
         if (!hasExec) { cmd.add("-ex"); cmd.add("core-file " + corePath.getAbsolutePath()); }
 
         cmd.addAll(Arrays.asList(

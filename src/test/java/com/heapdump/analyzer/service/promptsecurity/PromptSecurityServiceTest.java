@@ -511,4 +511,21 @@ class PromptSecurityServiceTest {
         bad.protectUrl = "";
         assertThrows(IllegalArgumentException.class, () -> ps.apply(bad));
     }
+
+    @Test
+    @DisplayName("채팅 입력 — 풀 수 없는 첨부는 건너뛰지 않고 거부한다(줄바꿈 든 base64 포함, 두 모드 모두, S8-009)")
+    void undecodableAttachmentDenied() {
+        String wrapped = Base64.getMimeEncoder(4, "\n".getBytes(StandardCharsets.UTF_8)).encodeToString(new byte[]{1, 2, 3, 4, 5, 6});
+        for (PsMode mode : PsMode.values()) {
+            ps.apply(settings(mode, true));
+            for (Object data : new Object[]{wrapped, "%%%", 7, null}) {
+                Map<String, Object> att = new java.util.HashMap<>(Map.of("name", "a.png", "mediaType", "image/png"));
+                att.put("data", data);
+                PromptSecurityService.ChatScreen s = ps.screenChatInput("alice", chat("q"), List.of(att));
+                assertFalse(s.allowed, mode + " " + data);
+                assertEquals("FILE_INVALID", s.code);
+            }
+        }
+        assertTrue(fake.calls.isEmpty(), "거부한 요청의 프롬프트까지 검사로 나갔다");
+    }
 }

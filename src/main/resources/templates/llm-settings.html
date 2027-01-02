@@ -535,6 +535,7 @@
                     <label for="psAppId">APP-ID</label>
                     <input type="password" id="psAppId" maxlength="256" autocomplete="new-password" spellcheck="false">
                     <div class="lg-hint"><span id="psAppIdState"></span>
+                        <span>· URL 의 서버(프로토콜·호스트·포트)를 바꾸면 다시 입력해야 합니다.</span>
                         <label class="ps-inline"><input type="checkbox" id="psClearAppId"> 저장된 APP-ID 지우기</label></div>
                 </div>
                 <div class="lg-form-row ps-sep">
@@ -1165,7 +1166,7 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 <!-- 탭 전환·민감정보 탐지 관리 — 관리자 전용(일반 사용자 HTML 에는 이 스크립트가 없다) -->
 <script th:if="${isAdmin}" src="/js/llm-guard-admin.js?v=2026-12-25"></script>
-<script th:if="${isAdmin}" src="/js/prompt-security-admin.js?v=2026-12-29"></script>
+<script th:if="${isAdmin}" src="/js/prompt-security-admin.js?v=2027-01-01"></script>
 
 </body>
 </html>

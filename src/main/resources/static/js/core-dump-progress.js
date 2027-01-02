@@ -222,7 +222,7 @@
             if (percent >= 85 && percent < 92) { setStep('gdb', 'done', 'GDB 실행 완료'); setStep('parse', 'active'); }
             if (percent >= 92 && percent < 100) { setStep('parse', 'done', '파싱 완료'); setStep('save', 'active'); }
 
-            if (d.logLine) appendLog(d.logLine);
+            if (d.logLine) d.logLine.split('\n').forEach(appendLog);   // 서버가 여러 줄을 묶어 보낸다
 
             if (status === 'COMPLETED') {
                 evtSource.close(); endAnalysisLive();

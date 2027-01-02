@@ -1,6 +1,10 @@
 # 단위 테스트 영역별 내역
 
-CLAUDE.md 의 Build 절에서 분리한 목록(2026-11-03). 전체 건수는 `mvn test` 기준 2076건(라이브 4건·PS 가이드 원본 샘플 1건 skip). 병렬로 돌리려면 `mvn test -DforkCount=3 -DreuseForks=true`.
+CLAUDE.md 의 Build 절에서 분리한 목록(2026-11-03). 전체 건수는 `mvn test` 기준 2113건(라이브 4건·PS 가이드 원본 샘플 1건 skip). 병렬로 돌리려면 `mvn test -DforkCount=3 -DreuseForks=true`.
+
+(**보안 조치 S7-003 10**(2027-01-01, GC_LOG.md 함정 157 — `GcLogRegexCostTest` 8: 고치기 전 정규식과 무작위 대조 2 · 조작한 줄·32KB 이벤트 시간 2 · 긴 괄호 스택 3 · 1초마다 시간 제한 확인 1 / `GcLogGroupLinkServiceTest` 2: 판정 중 다른 분석 시작이 막히지 않음 1 · 판정 사이 상태가 바뀌면 묶지 않음 1))
+
+(**보안 조치 S8-009·010 3**(2027-01-01, LLM_RAG.md 함정 156 — 서버 변경 시 APP-ID 재입력 1 · 같은 서버·토글은 묻지 않음 1 `PromptSecurityAdminControllerTest` · 풀 수 없는 첨부 거부 1 `PromptSecurityServiceTest`))
 
 (**보안 조치 S6-005·006·009 · S8-005·006 32**(2027-01-01, BACKEND_NOTES.md 함정 151~153 · LLM_RAG.md 함정 154·155 — 삭제 실패 7 `HeapDeleteFailureTest` 4 · `CoreDumpRevisionTest` 1 · `ThreadDumpAnalyzerServiceTest` 1 · `SosReportAnalyzerServiceTest` 1 / 예외 문구 6 `PublicErrorsTest` 4 · `ExceptionMessageLeakGuardTest` 2 / 역할별 설정 응답 2 `SettingsSecretMaskRoleTest` / 채팅 입력 17 `ChatInputParsingTest` 4 · `LlmInputLimitTest` 5 · `AiChatGuardFlowTest` 6 · `AiChatPromptSecurityFlowTest` 2))
 
@@ -45,3 +49,7 @@ CLAUDE.md 의 Build 절에서 분리한 목록(2026-11-03). 전체 건수는 `mv
 **2026-12-23 보안 조치(S6-002·003·004·016·017) 추가 49건:** `LineSafeEncoderTest` 14(줄바꿈 6종 · 예외 문구 패턴 5종 · 순환 원인 · 제어문자 · spring.factories 등록) · `SettingsFileTest` 8(원자적 쓰기 · `.bak` 복구 · 권한·심볼릭 링크 유지 · `ulimit` 으로 쓰기가 끊긴 별도 JVM · 동시 저장) · `SettingsPersistOutcomeTest` 22(설정 API 20종의 `persisted` · 결과를 버리는 컨트롤러 없음 · 화면 헬퍼 사용) · `AccountChangeSessionTerminationTest` +3 · `ConcurrentLoginWiringTest` +1 · `PasswordResetRequiredTest` +1.
 
 **화면 소개 모달 16**(2026-12-24, `PageIntroModalTest` — 코어 덤프·GC 로그·스레드 덤프·sosreport 공용. 계정별 저장: 화면별로 숨김/해제하고 다른 화면 열은 건드리지 않음 4 · 같은 값은 저장 안 함 1 · 계정 없음·조회 실패는 띄우지 않음 1 · 화면 키 4종과 모르는 키 거부 1 / 화면: body 속성이 모델을 따름 4 · 도움말 버튼 위치와 모달 마크업(화면 키·4장·점 4개·인라인 핸들러 없음) 4 · 스크립트가 계정 API 로 저장하고 브라우저 저장소를 쓰지 않음 + 조각이 쓰는 클래스가 CSS 에 있음 1).
+
+**2027-01-02 보안 조치(S7-001·002·004·006·013) 추가 21건:** `RequestBodyLimitFilterTest` 6(실제 Tomcat 으로 비인증 413·chunked 중단·깨진 JSON 은 400 유지 · 경로별 상한 · 필터 순서 · `permitAll` API 대조) · `HeapAnalysisQueueTest` 6(가득 차면 거부 · 없는 파일 · .gz·옛 루트 · 동시 20건 중 1건 · 취소 뒷정리 · 남의 작업본 보존) · `ThreadDumpSniffCostTest` 3(정규식과 무작위 60만 건 대조 · 조작한 줄 비용 · 시간 상한) · `GdbOutputLimitTest` 6(작은 출력 동일 · 섹션·전체·줄 상한 · 8MB 파싱 · 경고 · 실제 재귀 코어).
+
+**2027-01-02 v2.8.3 추가 3건:** `RejectMessageFrontTest`(AI 채팅 413 안내 · 계정 신청 사유 · 대기열 거부를 단계 실패로 표시하지 않음).

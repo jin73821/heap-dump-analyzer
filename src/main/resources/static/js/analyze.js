@@ -4763,7 +4763,7 @@ function doStreamRequest(typing, attachments, ackToken, turn) {
         })
     })
     .then(function(response) {
-        if (!response.ok) throw new Error('HTTP ' + response.status);
+        if (!response.ok) throw Common.chatHttpError(response.status);
         hideChatTyping(typing);
         typing = null;
 
@@ -4889,7 +4889,7 @@ function doStreamRequest(typing, attachments, ackToken, turn) {
     .catch(function(e) {
         if (typing) hideChatTyping(typing);
         if (streamBubble) removeStreamBubble(streamBubble);
-        renderChatError('네트워크 오류: ' + e.message);
+        renderChatError(e.userMessage || ('네트워크 오류: ' + e.message));
         _aiChatMessages.pop();
         _aiChatSending = false;
         getChatSendBtn().disabled = false;

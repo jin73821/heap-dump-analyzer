@@ -23,8 +23,7 @@ public final class Jdk8GcLogParser implements GcLogParser {
     private static final int MAX_EVENT_CHARS = 32 * 1024;
     private static final int MAX_EVENT_LINES = 400;
 
-    /** 괄호 내용 — {@code (System.gc())} 처럼 한 단계 중첩을 허용한다. */
-    private static final String P = "(?:[^()]|\\([^()]*\\))*";
+    private static final String P = GcLogSupport.PAREN_BODY;
     private static final Pattern PREFIX = Pattern.compile(
             "^(?:(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}[+-]\\d{4}): )?(?:(\\d+\\.\\d+): )?(.*)$");
     private static final Pattern JRE_HEADER = Pattern.compile("^(?:Java HotSpot\\(TM\\)|OpenJDK) .*JRE \\(([^)]+)\\)");
@@ -33,13 +32,19 @@ public final class Jdk8GcLogParser implements GcLogParser {
     private static final Pattern OUTER_SECS = Pattern.compile(", (\\d+(?:\\.\\d+)?) secs\\]$");
     private static final Pattern CONC_END = Pattern.compile("^\\[GC concurrent-([\\w-]+?)-end, (\\d+(?:\\.\\d+)?) secs\\]");
     private static final Pattern CMS_CONC = Pattern.compile("^\\[CMS-concurrent-([\\w-]+?): (\\d+(?:\\.\\d+)?)/(\\d+(?:\\.\\d+)?) secs\\]");
-    private static final Pattern G1_PAUSE = Pattern.compile("^\\[GC pause(?: \\((" + P + ")\\))?((?: \\(" + P + "\\))*)");
+    private static final Pattern G1_PAUSE = Pattern.compile("^\\[GC pause(?: \\((" + P + ")\\))?((?: \\(" + P + "\\))*+)");
     private static final Pattern FULL = Pattern.compile("^\\[Full GC(?: \\((" + P + ")\\))?");
     private static final Pattern GC = Pattern.compile("^\\[GC(?:--)?(?: \\((" + P + ")\\))?");
     private static final Pattern PAREN = Pattern.compile("\\((" + P + ")\\)");
-    /** {@code 33280K->5100K(38400K)} · {@code 24.0M(24.0M)->10.2M(256.0M)} · {@code 0.0B->4096.0K(…)} */
+    private static final String NUM = "(\\d++(?:\\.\\d++)?+)";
+    /**
+     * {@code 33280K->5100K(38400K)} · {@code 24.0M(24.0M)->10.2M(256.0M)} · {@code 0.0B->4096.0K(…)}
+     *
+     * <p>{@code (?<!\d)} 는 숫자열의 첫 자리에서만 시작하게 한다. 없으면 긴 숫자열을 자리마다 다시 훑는다 —
+     * 이벤트 본문은 여러 줄을 이은 {@value #MAX_EVENT_CHARS}자까지라 제곱 시간이 크다(보안 조치 S7-003, 함정 157).
+     */
     private static final Pattern TRIPLE = Pattern.compile(
-            "(\\d+(?:\\.\\d+)?)([KMGTB]?)(?:\\((\\d+(?:\\.\\d+)?)([KMGTB]?)\\))?->(\\d+(?:\\.\\d+)?)([KMGTB]?)\\((\\d+(?:\\.\\d+)?)([KMGTB]?)\\)");
+            "(?<!\\d)" + NUM + "([KMGTB]?)(?:\\(" + NUM + "([KMGTB]?)\\))?->" + NUM + "([KMGTB]?)\\(" + NUM + "([KMGTB]?)\\)");
     private static final Pattern LABEL_BEFORE = Pattern.compile("(?<![A-Za-z0-9.])([A-Za-z][A-Za-z ]*?)(?: \\([^)]*\\))?: $");
     private static final String SIZE = "(\\d+(?:\\.\\d+)?)([KMGTB]?)";
     /** CMS 시작·재마킹 시점의 점유량 {@code [1 CMS-initial-mark: old(oldCap)] heap(heapCap)} — before→after 가 아니라 순간값이다. */
@@ -49,7 +54,7 @@ public final class Jdk8GcLogParser implements GcLogParser {
      * {@code [CMS2026-…: 12.3: [CMS-concurrent-mark: 1.6/1.6 secs] [Times: …]} 뒤 다음 줄에 {@code  (concurrent mode failure): …} 를 쓴다.
      */
     private static final Pattern NESTED_CMS_CONC = Pattern.compile(
-            "(?:(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}[+-]\\d{4}): )?(?:(\\d+\\.\\d+): )?"
+            "(?:(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}[+-]\\d{4}): )?(?:(?<!\\d)(\\d++\\.\\d++): )?"
                     + "\\[CMS-concurrent-([\\w-]+?)(?:: (\\d+(?:\\.\\d+)?)/(\\d+(?:\\.\\d+)?) secs)?\\](?: ?\\[Times: [^\\]]*\\])?");
     /** {@code PrintTenuringDistribution} 출력 — CMS 는 {@code [ParNew} 와 {@code : 크기} 사이에 끼어 세대 라벨을 끊는다. */
     private static final Pattern TENURING = Pattern.compile(

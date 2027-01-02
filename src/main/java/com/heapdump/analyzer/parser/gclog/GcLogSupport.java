@@ -12,6 +12,14 @@ final class GcLogSupport {
 
     private GcLogSupport() {}
 
+    /**
+     * 괄호 내용 — {@code (System.gc())} 처럼 한 단계 중첩을 허용한다. 두 파서가 함께 쓴다.
+     *
+     * <p>⚠ 소유 한정자({@code *+})를 벗기지 말 것. {@code (?:[^()]|\([^()]*\))*} 로 쓰면 글자마다 재귀해
+     * 4천 자짜리 괄호 하나로 {@code StackOverflowError} 가 난다(보안 조치 S7-003, 함정 157).
+     */
+    static final String PAREN_BODY = "[^()]*+(?:\\([^()]*+\\)[^()]*+)*+";
+
     /** {@code 2026-09-14T00:52:33.485+0900} — JDK 8 DateStamps 와 통합 로깅 {@code time}/{@code utctime} 공통. */
     static final Pattern ISO_TS = Pattern.compile(
             "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}[+-]\\d{4}");

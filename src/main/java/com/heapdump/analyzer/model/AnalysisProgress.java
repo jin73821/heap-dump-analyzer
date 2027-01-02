@@ -117,6 +117,9 @@ public class AnalysisProgress {
         return p;
     }
 
+    /** ERROR 인데 분석을 시작하지도 않았다(대기열 가득 참) — 화면이 어느 단계의 실패로 표시하지 않는다 */
+    private boolean notStarted;
+
     /** 경고 메시지 (분석은 계속 진행) */
     private String warningMessage;
 
@@ -146,6 +149,14 @@ public class AnalysisProgress {
         p.percent      = 0;
         p.message      = "분석 실패";
         p.errorMessage = errorMessage;
+        return p;
+    }
+
+    /** 분석을 시작하지 못하고 거부됨. 분석하다 실패한 것과 구분한다. */
+    public static AnalysisProgress rejected(String filename, String errorMessage) {
+        AnalysisProgress p = error(filename, errorMessage);
+        p.message    = "분석을 시작하지 못했습니다";
+        p.notStarted = true;
         return p;
     }
 }

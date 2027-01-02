@@ -2,6 +2,7 @@ package com.heapdump.analyzer.service.promptsecurity;
 
 import com.heapdump.analyzer.config.HeapDumpConfig;
 import com.heapdump.analyzer.model.entity.LlmGuardLog;
+import com.heapdump.analyzer.service.LlmConfigService;
 import com.heapdump.analyzer.service.llmguard.LlmGuardLogService;
 import com.heapdump.analyzer.service.llmguard.LlmGuardService;
 import com.heapdump.analyzer.util.LlmGuardContext;
@@ -65,6 +66,12 @@ public class PromptSecurityService {
     /** 차단(PS block, 또는 PROTECT·fail-closed 에서 검사 실패) 응답 코드 — 비-레이트리밋 코드라 HTTP 200 유지. */
     public static final String CODE_BLOCKED = "PROMPT_SECURITY_BLOCKED";
     public static final String CODE_ERROR = "PROMPT_SECURITY_ERROR";
+    public static final String CODE_APP_ID_REENTRY = "PS_APP_ID_REENTRY_REQUIRED";
+    /** 내용을 풀 수 없는 첨부 — 검사하지 못하므로 보내지 않는다(S8-009). 채팅 첨부 검사와 같은 코드다. */
+    static final String CODE_FILE_INVALID = "FILE_INVALID";
+
+    static final String MSG_FILE_INVALID = "첨부 내용을 읽을 수 없어 보안 검사(Prompt Security)를 하지 못했습니다. 파일을 다시 첨부하세요.";
+    static final String MSG_APP_ID_REENTRY = "Prompt Security 서버 주소가 바뀌었습니다. 저장된 APP-ID 는 새 서버로 보내지 않습니다 — APP-ID 를 다시 입력하세요.";
 
     static final String MSG_PROMPT_BLOCKED = "입력 내용이 보안 정책(Prompt Security)에 따라 차단되었습니다. "
             + "개인정보·중요정보나 허용되지 않는 요청이 들어 있는지 확인해 주세요.";
@@ -284,17 +291,43 @@ public class PromptSecurityService {
         return null;
     }
 
-    /** 설정 적용(검증 후). 영속화는 facade({@code HeapDumpAnalyzerService.setPromptSecuritySettings})가 한다. */
-    public void apply(Settings s) {
+    /** PS 주소의 서버를 바꾸면서 새 APP-ID 를 함께 주지 않았을 때(보안 조치 S8-010). */
+    public static class AppIdReentryRequiredException extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        AppIdReentryRequiredException() {
+            super(MSG_APP_ID_REENTRY);
+        }
+    }
+
+    /**
+     * 저장된 APP-ID 는 저장된 두 주소(검사·파일 검사)의 서버로만 보낸다 — 아니면 주소만 바꿔 화면에서 가려 둔 값을
+     * 다른 서버로 빼낼 수 있다. LLM API Key 의 규칙(S5-015)과 같은 판정이다.
+     */
+    private boolean isKnownServer(String url) {
+        return LlmConfigService.sameServer(protectUrl, url) || LlmConfigService.sameServer(fileUrl, url);
+    }
+
+    /**
+     * 설정 적용(검증 후). 저장된 APP-ID 가 있는데 서버가 바뀌면 새 APP-ID 가 있어야 한다.
+     * 새 APP-ID 를 주소보다 먼저 쓴다 — {@link #callProtect}·{@link #callFile} 은 주소를 먼저 읽으므로 '새 주소 + 옛 APP-ID' 조합이 생기지 않는다.
+     * 영속화는 facade({@code HeapDumpAnalyzerService.setPromptSecuritySettings})가 한다.
+     *
+     * @throws AppIdReentryRequiredException 새 APP-ID 가 필요한데 없을 때 — 아무것도 바꾸지 않는다
+     */
+    public synchronized void apply(Settings s) {
         String err = validate(s);
         if (err != null) throw new IllegalArgumentException(err);
-        this.enabled = s.enabled;
-        this.protectUrl = s.protectUrl.trim();
-        this.fileUrl = s.fileUrl.trim();
+        if (s.appId == null && appId.isSet() && !(isKnownServer(s.protectUrl) && isKnownServer(s.fileUrl))) {
+            throw new AppIdReentryRequiredException();
+        }
         if (s.appId != null) {
             this.appId.set(s.appId.trim());
             this.appIdUnsealed = false;   // 새 값은 저장 시 ENC 로 봉인된다
         }
+        this.enabled = s.enabled;
+        this.protectUrl = s.protectUrl.trim();
+        this.fileUrl = s.fileUrl.trim();
         this.checkPrompt = s.checkPrompt;
         this.checkResponse = s.checkResponse;
         this.checkFile = s.checkFile;
@@ -571,15 +604,17 @@ public class PromptSecurityService {
      */
     public ChatScreen screenChatInput(String user, List<Map<String, String>> messages, List<Map<String, Object>> attachments) {
         if (!isActive() || messages == null || messages.isEmpty()) return ChatScreen.pass(messages);
-        if (attachments != null) {
+        if (attachments != null && checkFile) {
             for (Map<String, Object> att : attachments) {
-                if (att == null || !(att.get("data") instanceof String)) continue;
+                if (att == null) continue;
                 byte[] bytes;
                 try {
-                    bytes = Base64.getDecoder().decode((String) att.get("data"));
+                    if (!(att.get("data") instanceof String data)) throw new IllegalArgumentException("data 가 문자열이 아님");
+                    bytes = Base64.getDecoder().decode(data);
                 } catch (IllegalArgumentException e) {
-                    logger.debug("[PromptSecurity] 첨부 base64 해제 실패 — 파일 검사 건너뜀(LLM 쪽도 같은 값을 쓰지 못한다): {}", e.toString());
-                    continue;
+                    // 건너뛰면 검사 없이 나간다 — 이미지는 받은 문자열을 그대로 LLM 에 넘긴다(S8-009). 모드와 관계없이 거부한다
+                    logger.warn("[PromptSecurity] action=file-rejected reason=undecodable by={}", user);
+                    return new ChatScreen(false, null, null, CODE_FILE_INVALID, MSG_FILE_INVALID);
                 }
                 String name = att.get("name") != null ? String.valueOf(att.get("name")) : "file";
                 String mt = att.get("mediaType") != null ? String.valueOf(att.get("mediaType")) : null;
@@ -653,7 +688,8 @@ public class PromptSecurityService {
     }
 
     PsVerdict callProtect(PsVerdict.Target target, String user, String text) {
-        return callProtect(protectUrl, conn(), target, user, text);
+        String url = protectUrl;   // 주소를 APP-ID 보다 먼저 읽는다(apply 참고)
+        return callProtect(url, conn(), target, user, text);
     }
 
     private PsVerdict callProtect(String url, PromptSecurityClient.Conn c, PsVerdict.Target target, String user, String text) {
@@ -672,8 +708,8 @@ public class PromptSecurityService {
     }
 
     PsVerdict callFile(String name, String mediaType, byte[] data) {
+        String url = fileUrl;   // 주소를 APP-ID 보다 먼저 읽는다(apply 참고)
         PromptSecurityClient.Conn c = conn();
-        String url = fileUrl;
         PromptSecurityClient.Result up = PromptSecurityClient.postFile(url, name, mediaType, data, filePolicyName, c);
         if (up.failure != null) return up.failure;
         PsResponseParser.JobStart js = PsResponseParser.parseJobStart(up.status, up.body);
@@ -700,7 +736,7 @@ public class PromptSecurityService {
     // ── 관리자: 연결 시험 ──────────────────────────────────────────
 
     /**
-     * 저장 전 폼 값으로 {@code /api/protect} 를 1회 부른다. {@code form.appId} 가 비면 저장된 APP-ID 를 쓴다.
+     * 저장 전 폼 값으로 {@code /api/protect} 를 1회 부른다. {@code form.appId} 가 비면 저장된 APP-ID 를 쓰되, 저장된 주소와 같은 서버일 때만이다(S8-010).
      * 기록하지 않는다(시험 문구는 관리자가 넣은 값).
      */
     public Map<String, Object> testConnection(Settings form, String text, String user) {
@@ -712,7 +748,15 @@ public class PromptSecurityService {
             m.put("error", err);
             return m;
         }
-        String id = form.appId != null && !form.appId.trim().isEmpty() ? form.appId.trim() : appId.usable();
+        boolean typed = form.appId != null && !form.appId.trim().isEmpty();
+        if (!typed && appId.isSet() && !isKnownServer(form.protectUrl)) {
+            m.put("success", false);
+            m.put("errorCode", CODE_APP_ID_REENTRY);
+            m.put("error", MSG_APP_ID_REENTRY);
+            logger.warn("[PromptSecurity] action=test result=REJECTED reason=app-id-reentry-required by={}", user);
+            return m;
+        }
+        String id = typed ? form.appId.trim() : appId.usable();
         if (id == null || id.trim().isEmpty()) {
             m.put("success", false);
             m.put("errorCode", "NO_APP_ID");

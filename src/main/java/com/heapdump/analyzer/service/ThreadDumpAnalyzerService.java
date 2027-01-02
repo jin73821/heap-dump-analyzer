@@ -180,10 +180,13 @@ public class ThreadDumpAnalyzerService {
                 config.getThreadDumpMaxThreadsPerSnapshot(), config.getThreadDumpMaxSnapshots());
     }
 
-    /** 파일 전체를 훑어 스레드 덤프인지 판정한다(gz 해제, 첫 양성에서 끝). */
+    /** 파일 전체를 훑어 스레드 덤프인지 판정한다(gz 해제, 첫 양성에서 끝). 시간 상한을 넘기면 {@code UserFacingIOException}. */
     public ThreadDumpFormatDetector.Sniff sniff(File f) throws IOException {
         try (InputStream in = new FileInputStream(f)) {
             return ThreadDumpFormatDetector.scan(in, config.getThreadDumpMaxFileBytes(), config.getThreadDumpMaxLineChars());
+        } catch (ThreadDumpFormatDetector.ScanTimeoutException e) {
+            logger.warn("[ThreadDump] 형식 확인 중단 file={} size={} — {}", f.getName(), f.length(), e.getMessage());
+            throw new com.heapdump.analyzer.util.UserFacingIOException("파일이 너무 커서 스레드 덤프인지 확인하지 못했습니다. 덤프가 있는 부분만 잘라 다시 올려 주세요.");
         } catch (java.util.zip.ZipException e) {
             logger.debug("[ThreadDump] gzip 판별 실패 file={} — {}", f.getName(), e.getMessage());
             return new ThreadDumpFormatDetector.Sniff(ThreadDumpFormatDetector.Kind.UNKNOWN, 0);
@@ -209,7 +212,7 @@ public class ThreadDumpAnalyzerService {
             throw new UploadRejectedException("DUPLICATE_NAME", 409, "같은 이름의 스레드 덤프가 이미 있습니다: " + safe);
         }
         File tmpDir = tmpDir();
-        if (!tmpDir.isDirectory() && !tmpDir.mkdirs()) throw new IOException("임시 디렉토리를 만들 수 없습니다: " + tmpDir);
+        if (!tmpDir.mkdirs() && !tmpDir.isDirectory()) throw new IOException("임시 디렉토리를 만들 수 없습니다: " + tmpDir);
         File tmp = new File(tmpDir, UUID.randomUUID() + ".part");
         try {
             body.transferTo(tmp);
@@ -221,7 +224,7 @@ public class ThreadDumpAnalyzerService {
                         ThreadDumpFormatDetector.unsupportedMessage(sniff.kind()));
             }
             File dir = dumpFilesDir();
-            if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
+            if (!dir.mkdirs() && !dir.isDirectory()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
             try {
                 StoreFiles.moveNoReplace(tmp.toPath(), target.toPath());      // 동시에 같은 이름이 올라오면 뒤쪽이 진다
             } catch (FileAlreadyExistsException e) {
@@ -272,9 +275,9 @@ public class ThreadDumpAnalyzerService {
         HeapThreadService.ExportSource src = heapThreads.exportSource(heapFilename);
         byte[] bytes = src.text().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         File dir = dumpFilesDir();
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
+        if (!dir.mkdirs() && !dir.isDirectory()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
         File tmpDir = tmpDir();
-        if (!tmpDir.isDirectory() && !tmpDir.mkdirs()) throw new IOException("임시 디렉토리를 만들 수 없습니다: " + tmpDir);
+        if (!tmpDir.mkdirs() && !tmpDir.isDirectory()) throw new IOException("임시 디렉토리를 만들 수 없습니다: " + tmpDir);
         File tmp = new File(tmpDir, "export-" + UUID.randomUUID() + ".part");
         String first = validateFilename(exportName(src.baseName(), 1));
         try {
@@ -351,7 +354,7 @@ public class ThreadDumpAnalyzerService {
                     + " 스레드 덤프로 분류할 수 없습니다.");
         }
         File dir = dumpFilesDir();
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
+        if (!dir.mkdirs() && !dir.isDirectory()) throw new IOException("저장 디렉토리를 만들 수 없습니다: " + dir);
         try {
             StoreFiles.moveNoReplace(source.toPath(), target.toPath());
         } catch (FileAlreadyExistsException ex) {   // 확인과 이동 사이에 같은 이름이 들어왔다

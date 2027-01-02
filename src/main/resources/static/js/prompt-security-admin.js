@@ -5,6 +5,7 @@
  * window.PromptSecurityAdmin.load() 를 부른다. API 는 /api/admin/prompt-security/** (SecurityConfig ADMIN + CSRF).
  *
  * APP-ID 칸 규약(RAG 시크릿 칸과 같다): 빈 칸 = 저장값 유지, '지우기' 체크 = 삭제, 그 밖 = 새 값.
+ * URL 의 서버가 바뀌면 저장·시험 모두 새 APP-ID 가 있어야 한다 — 판정은 서버가 한다(PS_APP_ID_REENTRY_REQUIRED, S8-010).
  * 서버는 마스킹 문자열만 돌려주며, 그 값은 placeholder 로만 쓴다(칸에 채우지 않는다).
  *
  * 사용 토글(2026-12-22): 누르는 즉시 반영하고 결과를 모달로 알린다.

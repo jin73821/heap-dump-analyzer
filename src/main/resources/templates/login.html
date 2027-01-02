@@ -358,7 +358,7 @@ function submitSignup() {
         } else {
             btn.disabled = false;
             btn.textContent = '신청';
-            showSignupMsg((res.body && res.body.message) || '신청 처리에 실패했습니다.', 'error');
+            showSignupMsg((res.body && (res.body.message || res.body.error)) || '신청 처리에 실패했습니다.', 'error');
         }
     }).catch(function() {
         btn.disabled = false;

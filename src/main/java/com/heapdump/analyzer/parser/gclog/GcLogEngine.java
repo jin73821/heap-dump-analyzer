@@ -28,6 +28,8 @@ public final class GcLogEngine {
     public static final int AROUND_LINES = 20;
     private static final int RING = 400;
     private static final int PROGRESS_EVERY = 2000;
+    /** 줄 수와 별개로 이 간격마다 진행 콜백을 부른다 — 시간 제한·취소가 콜백에서만 걸리므로 느린 줄이 이어져도 제때 듣게 한다(S7-003). */
+    private static final long PROGRESS_INTERVAL_NANOS = 1_000_000_000L;
     /** 이어 붙이기에서 조각마다 따로 모으는 원문 샘플 줄 수(앞·뒤 각각). */
     private static final int SEG_SAMPLE_LINES = 30;
 
@@ -84,6 +86,7 @@ public final class GcLogEngine {
         int seqBase = 0;
         int dropped = 0;
         boolean limitHit = false;
+        long lastProgress = System.nanoTime();
 
         // 조각이 2개 이상이면 형식을 먼저 훑는다 — 헤더 없는 회전본은 단독으로 UNKNOWN 이 나오는데
         // 그것 때문에 전체를 거부하면 안 된다(그룹 형식을 물려받는다). 단일 입력은 다시 열 수 없어 건너뛴다.
@@ -186,7 +189,10 @@ public final class GcLogEngine {
                         int lastIncluded = lineNo;
                         aroundRemain = Math.max(0, ml + AROUND_LINES - lastIncluded);
                     }
-                    if (progress != null && lines % PROGRESS_EVERY == 0) progress.report(rawTotal + raw.count, lines, analyzerEvents(analyzer));
+                    if (progress != null && (lines % PROGRESS_EVERY == 0 || System.nanoTime() - lastProgress >= PROGRESS_INTERVAL_NANOS)) {
+                        progress.report(rawTotal + raw.count, lines, analyzerEvents(analyzer));
+                        lastProgress = System.nanoTime();
+                    }
                 }
                 countedTotal += counted.count;
             }

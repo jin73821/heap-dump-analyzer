@@ -222,7 +222,7 @@ public class LlmConfigService {
     }
 
     /** 두 주소가 같은 서버인지 — 실제 연결과 같은 {@link java.net.URL} 로 해석한다. 해석할 수 없으면 다른 서버로 본다. */
-    static boolean sameServer(String a, String b) {
+    public static boolean sameServer(String a, String b) {
         if (a == null || b == null) return false;
         if (a.trim().equals(b.trim())) return true;
         try {

@@ -610,7 +610,7 @@
         <div class="error-header">
             <div class="error-header-icon">&#10007;</div>
             <div>
-                <h3>분석 실패</h3>
+                <h3 id="errorTitle">분석 실패</h3>
                 <div class="error-failed-step" id="errorFailedStep"></div>
             </div>
         </div>
@@ -842,7 +842,7 @@
 
 <!-- ── Footer ─────────────────────────────────────────────── -->
 <div class="progress-footer">
-    &copy; 2026 Heap Dump Analyzer v2.8.2 | Powered by Eclipse MAT CLI
+    &copy; 2026 Heap Dump Analyzer v2.8.3 | Powered by Eclipse MAT CLI
 </div>
 
 <!-- ── SSE 진행 상황 처리 스크립트 (성능 최적화) ───────────── -->
@@ -1431,7 +1431,12 @@
                 completeSubProgress('topcomp');
                 completeSubProgress('suspects');
             }
-            if (status === 'ERROR') {
+            if (status === 'ERROR' && data.notStarted) {
+                // 대기열이 차서 시작하지 않았다 — 어느 단계의 실패도 아니므로 '단계에서 실패' 를 붙이지 않는다
+                setStep('file', 'waiting');
+                document.getElementById('errorTitle').textContent = message;
+                errorFailedStep.textContent = '';
+            } else if (status === 'ERROR') {
                 // 실패한 단계 찾기
                 const stepNames = { file: '파일 확인', mat: 'MAT CLI 실행', overview: 'Overview 리포트',
                                     topcomp: 'Top Components 리포트', suspects: 'Leak Suspects 리포트',
